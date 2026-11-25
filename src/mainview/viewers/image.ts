@@ -61,6 +61,14 @@ export function createImageTab(path: string, ctx: ViewerContext): TabView {
 		key: fileKey(ctx.files.id, path),
 		state: () => ({ kind: "file", path }),
 		el,
+		zoom(direction) {
+			if (direction === 0) {
+				zoom = "fit";
+				apply();
+			} else {
+				step(direction > 0 ? 1.25 : 1 / 1.25);
+			}
+		},
 		onShow: apply,
 		async reload() {
 			// The timestamp defeats the webview's memory cache after an edit.

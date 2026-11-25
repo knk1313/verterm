@@ -63,5 +63,10 @@ export default defineConfig({
 		toggleNotifications: ["cmd+i"],
 		openBrowser: ["cmd+shift+l"],
 		focusTerminal: ["ctrl+`"],
+		commandPalette: ["cmd+shift+p"],
+		zoomIn: ["cmd+="],
+		zoomOut: ["cmd+-"],
+		zoomReset: ["cmd+0"],
+		clearTerminal: ["cmd+k"],
 	},
 });

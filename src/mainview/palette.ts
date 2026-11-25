@@ -1,4 +1,5 @@
-// Quick open (Cmd+P): fuzzy-find a file of the current workspace by name.
+// The floating picker behind quick open (Cmd+P) and the command palette
+// (Cmd+Shift+P): type to filter, arrows to move, Enter to choose.
 
 import type { RootApi } from "./api";
 import { h } from "./dom";
@@ -8,9 +9,9 @@ import { baseName, dirName } from "./paths";
 
 const LIMIT = 60;
 
-/** Score `path` against a lower-cased query; null if it does not match. Higher is better. */
-function score(path: string, query: string): number | null {
-	const lower = path.toLowerCase();
+/** Score `text` against a lower-cased query; null if it does not match. Higher is better. */
+function score(text: string, query: string): number | null {
+	const lower = text.toLowerCase();
 	const nameStart = lower.lastIndexOf("/") + 1;
 	const inName = lower.indexOf(query, nameStart);
 	if (inName >= 0) {
@@ -28,69 +29,87 @@ function score(path: string, query: string): number | null {
 		const next = lower.indexOf(ch, at + 1);
 		if (next < 0) return null;
 		run = next === at + 1 ? run + 1 : 0;
-		const boundary = next === 0 || "/._-".includes(lower[next - 1]!);
+		const boundary = next === 0 || "/._- ".includes(lower[next - 1]!);
 		total += 1 + run * 3 + (boundary ? 6 : 0) + (next >= nameStart ? 2 : 0);
 		at = next;
 	}
 	return total - lower.length * 0.05;
 }
 
-/** Best matches for `query`, best first. An empty query returns the first files. */
-export function rankFiles(files: string[], query: string, limit = LIMIT): string[] {
+function rank<T>(items: T[], text: (item: T) => string, query: string, limit: number): T[] {
 	const needle = query.trim().toLowerCase().replace(/\s+/g, "");
-	if (!needle) return files.slice(0, limit);
-	const scored: [number, string][] = [];
-	for (const file of files) {
-		const value = score(file, needle);
-		if (value !== null) scored.push([value, file]);
+	if (!needle) return items.slice(0, limit);
+	const scored: [number, T][] = [];
+	for (const item of items) {
+		const value = score(text(item), needle);
+		if (value !== null) scored.push([value, item]);
 	}
 	return scored
-		.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]))
+		.sort((a, b) => b[0] - a[0] || text(a[1]).localeCompare(text(b[1])))
 		.slice(0, limit)
-		.map(([, file]) => file);
+		.map(([, item]) => item);
 }
 
-let openPalette: (() => void) | null = null;
+/** Best matches for `query`, best first. An empty query returns the first files. */
+export function rankFiles(files: string[], query: string, limit = LIMIT): string[] {
+	return rank(files, (file) => file, query, limit);
+}
 
-/** Show the palette. The file list is fetched once per opening. */
-export function quickOpen(files: RootApi, onPick: (path: string) => void) {
-	if (openPalette) {
-		openPalette(); // toggles: a second Cmd+P closes it
+interface PickerItem {
+	/** Main text. */
+	label: string;
+	/** Dimmed text after the label (folder, description). */
+	detail?: string;
+	/** Right-aligned hint (keyboard shortcut). */
+	hint?: string;
+	icon?: string;
+	/** What the query is matched against (defaults to the label). */
+	search?: string;
+	run(): void;
+}
+
+let closeOpenPicker: (() => void) | null = null;
+
+/** Show a picker. Calling it again while one is open just closes that one (toggle). */
+function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, emptyText: string) {
+	if (closeOpenPicker) {
+		closeOpenPicker();
 		return;
 	}
-	const input = h("input.palette-input", { type: "text", placeholder: "ファイル名で検索", spellcheck: "false" });
+	const input = h("input.palette-input", { type: "text", placeholder, spellcheck: "false" });
 	const list = h("div.palette-list");
 	const backdrop = h("div.palette-backdrop", null, h("div.palette", null, input, list));
-	let all: string[] = [];
-	let shown: string[] = [];
+	let all: PickerItem[] | null = null;
+	let shown: PickerItem[] = [];
 	let selected = 0;
 
 	const close = () => {
 		backdrop.remove();
-		openPalette = null;
+		closeOpenPicker = null;
 		overlayClosed();
 	};
-	const pick = (path: string | undefined) => {
+	const pick = (item: PickerItem | undefined) => {
 		close();
-		if (path) onPick(path);
+		item?.run();
 	};
 	const render = () => {
-		shown = rankFiles(all, input.value);
+		shown = rank(all ?? [], (item) => item.search ?? item.label, input.value, LIMIT);
 		selected = Math.min(selected, Math.max(0, shown.length - 1));
 		list.replaceChildren(
 			...(shown.length
-				? shown.map((path, index) => {
+				? shown.map((item, index) => {
 						const row = h(
 							`div.palette-row${index === selected ? ".selected" : ""}`,
 							null,
-							h("span.tree-icon", { html: iconFor(path) }),
-							h("span.palette-name", null, baseName(path)),
-							h("span.palette-dir", null, dirName(path)),
+							item.icon ? h("span.tree-icon", { html: item.icon }) : null,
+							h("span.palette-name", null, item.label),
+							h("span.palette-dir", null, item.detail ?? ""),
+							item.hint ? h("span.palette-hint", null, item.hint) : null,
 						);
-						row.addEventListener("click", () => pick(path));
+						row.addEventListener("click", () => pick(item));
 						return row;
 					})
-				: [h("div.palette-empty", null, all.length ? "一致するファイルがありません" : "読み込み中…")]),
+				: [h("div.palette-empty", null, all === null ? "読み込み中…" : emptyText)]),
 		);
 		list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 	};
@@ -100,6 +119,7 @@ export function quickOpen(files: RootApi, onPick: (path: string) => void) {
 		render();
 	});
 	input.addEventListener("keydown", (event) => {
+		if (event.isComposing) return; // Enter that confirms an IME conversion is not "choose"
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
 			selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length);
@@ -119,17 +139,56 @@ export function quickOpen(files: RootApi, onPick: (path: string) => void) {
 
 	document.body.append(backdrop);
 	overlayOpened();
-	openPalette = close;
+	closeOpenPicker = close;
 	render();
 	input.focus();
-	files
-		.files()
-		.then((found) => {
-			all = found;
-			if (openPalette === close) render();
+	load()
+		.then((items) => {
+			all = items;
+			if (closeOpenPicker === close) render();
 		})
 		.catch((error) => {
 			close();
 			toast(error instanceof Error ? error.message : String(error), "error");
 		});
+}
+
+/** Quick open: fuzzy-find a file of the workspace by name. */
+export function quickOpen(files: RootApi, onPick: (path: string) => void) {
+	openPicker(
+		"ファイル名で検索",
+		async () =>
+			(await files.files()).map((path) => ({
+				label: baseName(path),
+				detail: dirName(path),
+				icon: iconFor(path),
+				search: path,
+				run: () => onPick(path),
+			})),
+		"一致するファイルがありません",
+	);
+}
+
+export interface Command {
+	title: string;
+	/** Shortcut as shown to the user, if any. */
+	shortcut?: string;
+	/** Extra words to match (the action's id). */
+	keywords?: string;
+	run(): void;
+}
+
+/** Command palette: every action by name, with its shortcut. */
+export function commandPalette(commands: Command[]) {
+	openPicker(
+		"コマンドを検索",
+		async () =>
+			commands.map((command) => ({
+				label: command.title,
+				hint: command.shortcut,
+				search: `${command.title} ${command.keywords ?? ""}`,
+				run: command.run,
+			})),
+		"一致するコマンドがありません",
+	);
 }

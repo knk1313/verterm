@@ -26,6 +26,8 @@ const SYMBOLS: Record<string, string[]> = {
 	"]": ["]", "}"],
 	"\\": ["\\", "|"],
 	"`": ["`", "~"],
+	"=": ["=", "+", ";"], // ";" is where "+" lives on JIS keyboards
+	"-": ["-", "_"],
 };
 
 function parse(chord: string, isMac: boolean): Chord | null {
@@ -72,6 +74,31 @@ function createKeymap(
 		}
 	}
 	return (event) => table.find(([, chord]) => matches(chord, event))?.[0] ?? null;
+}
+
+const KEY_LABELS: Record<string, string> = {
+	left: "←",
+	right: "→",
+	up: "↑",
+	down: "↓",
+	enter: "Enter",
+	tab: "Tab",
+};
+
+/** Human-readable form of a configured chord for this platform ("⌘⇧D", "Ctrl+Shift+Alt+D"). */
+export function formatChord(chord: string, isMac: boolean): string {
+	const parts = chord.toLowerCase().split("+").map((part) => part.trim());
+	const key = parts.pop() ?? "";
+	const label = KEY_LABELS[key] ?? key.toUpperCase();
+	const has = (name: string) => parts.includes(name);
+	if (isMac) {
+		return `${has("ctrl") ? "⌃" : ""}${has("alt") ? "⌥" : ""}${has("shift") ? "⇧" : ""}${has("cmd") ? "⌘" : ""}${label}`;
+	}
+	// Same translation as parse(): Cmd -> Ctrl+Shift, the chord's own Shift -> Alt.
+	const ctrl = has("ctrl") || has("cmd");
+	const shift = has("cmd") || (has("shift") && !has("cmd"));
+	const alt = has("alt") || (has("cmd") && has("shift"));
+	return [ctrl && "Ctrl", shift && "Shift", alt && "Alt", label].filter(Boolean).join("+");
 }
 
 /**

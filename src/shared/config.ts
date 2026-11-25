@@ -50,7 +50,7 @@ export interface GreenConfig {
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
-	 * Keys: a-z, 0-9, [, ], \\, tab, enter, left, right, up, down.
+	 * Keys: a-z, 0-9, [, ], \\, `, =, -, tab, enter, left, right, up, down.
 	 * Windows/Linux have no Cmd key: there "cmd" means Ctrl+Shift and a chord's
 	 * own "shift" becomes Alt (so cmd+shift+d is Ctrl+Shift+Alt+D), which keeps
 	 * plain Ctrl+letter free for the shell.
@@ -82,7 +82,12 @@ export type KeyAction =
 	| "jumpToUnread"
 	| "toggleNotifications"
 	| "openBrowser"
-	| "focusTerminal";
+	| "focusTerminal"
+	| "commandPalette"
+	| "zoomIn"
+	| "zoomOut"
+	| "zoomReset"
+	| "clearTerminal";
 
 type DeepPartial<T> = {
 	[K in keyof T]?: T[K] extends (infer U)[] | null

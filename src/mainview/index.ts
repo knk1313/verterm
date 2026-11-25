@@ -4,13 +4,47 @@ import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
 import { h } from "./dom";
 import { toast } from "./overlay";
-import { quickOpen } from "./palette";
-import { bindShortcuts } from "./shortcuts";
+import { type Command, commandPalette, quickOpen } from "./palette";
+import { bindShortcuts, formatChord } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
 import { runSmoke } from "./smoke";
 import { applyTheme } from "./theme";
 import { startWatcher } from "./watcher";
 import { WorkspaceManager } from "./workspaces";
+import { zoomText } from "./zoom";
+
+/** Names shown in the command palette. */
+const ACTION_TITLES: Record<KeyAction, string> = {
+	newWorkspace: "新しいワークスペース",
+	closeWorkspace: "ワークスペースを閉じる",
+	nextWorkspace: "次のワークスペース",
+	prevWorkspace: "前のワークスペース",
+	newTab: "新しいターミナル",
+	closeTab: "タブを閉じる",
+	nextTab: "次のタブ",
+	prevTab: "前のタブ",
+	splitRight: "右に分割",
+	splitDown: "下に分割",
+	focusLeft: "左のペインへ移動",
+	focusRight: "右のペインへ移動",
+	focusUp: "上のペインへ移動",
+	focusDown: "下のペインへ移動",
+	toggleSidebar: "ワークスペース一覧の表示を切り替える",
+	toggleFilePanel: "ファイルパネルの表示を切り替える",
+	openFolder: "フォルダーを開く",
+	quickOpen: "ファイルを名前で開く",
+	searchFiles: "全文検索",
+	find: "このタブの中を検索",
+	jumpToUnread: "最新の未読通知へ移動",
+	toggleNotifications: "通知の一覧",
+	openBrowser: "ブラウザーを右に開く",
+	focusTerminal: "ターミナルにフォーカス",
+	commandPalette: "コマンドパレット",
+	zoomIn: "拡大",
+	zoomOut: "縮小",
+	zoomReset: "拡大率を元に戻す",
+	clearTerminal: "ターミナルの画面を消去",
+};
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
@@ -64,7 +98,26 @@ async function main() {
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
 		openBrowser: () => void workspaces.openBrowser(current()),
 		focusTerminal: () => layout().focusTerminal(),
+		commandPalette: () => commandPalette(commands),
+		// PDFs and images zoom themselves; everything else follows the text size.
+		zoomIn: () => zoom(1),
+		zoomOut: () => zoom(-1),
+		zoomReset: () => zoom(0),
+		clearTerminal: () => layout().activeView?.clear?.(),
 	};
+	const zoom = (direction: 1 | -1 | 0) => {
+		const view = layout().activeView;
+		if (view?.zoom) view.zoom(direction);
+		else zoomText(direction);
+	};
+	const commands: Command[] = (Object.keys(ACTION_TITLES) as KeyAction[])
+		.filter((action) => action !== "commandPalette")
+		.map((action) => ({
+			title: ACTION_TITLES[action],
+			keywords: action,
+			shortcut: boot.config.keys[action]?.[0] ? formatChord(boot.config.keys[action][0]!, isMac) : undefined,
+			run: () => actions[action](),
+		}));
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
 		selectWorkspace: (index) => workspaces.select(index),

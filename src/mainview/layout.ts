@@ -26,6 +26,13 @@ export interface TabView {
 	save?(): Promise<void>;
 	/** Scroll to a 1-based line, optionally selecting a range on it. */
 	goToLine?(line: number, column?: number, length?: number): void;
+	/**
+	 * Tab-specific zoom (PDF pages, images). Views without it follow the
+	 * window-wide text size instead. direction: 1 in, -1 out, 0 reset.
+	 */
+	zoom?(direction: 1 | -1 | 0): void;
+	/** Clear the screen (terminals). */
+	clear?(): void;
 	/** What to remember about this tab for the next launch (null = do not restore). */
 	state?(): TabState | null;
 	focus?(): void;

@@ -35,7 +35,7 @@ export interface FileEditor {
 // One Dark supplies only the syntax colours; the editor chrome uses Green's own surfaces.
 const chrome = EditorView.theme(
 	{
-		"&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "12.5px" },
+		"&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "calc(12.5px * var(--zoom, 1))" },
 		".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.6" },
 		".cm-gutters": { backgroundColor: "var(--bg)", color: "#5a5a5a", borderRight: "1px solid var(--border)" },
 		".cm-activeLine": { backgroundColor: "rgba(255, 255, 255, 0.035)" },
@@ -180,7 +180,16 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			banner.hidden = true;
 			setDirty(false);
 		} catch (error) {
-			if (!view) host.replaceChildren(errorBox(error));
+			if (!view) {
+				host.replaceChildren(errorBox(error));
+				return;
+			}
+			// The file was there and now is not (deleted, moved, or renamed).
+			// Keep the text: saving writes it back.
+			mtimeMs = undefined;
+			showBanner("ディスク上にファイルがありません（削除または移動されました）。保存すると、この内容で作り直します。", [
+				["保存する", () => void save(true)],
+			]);
 		}
 	};
 
