@@ -48,3 +48,9 @@ export function normalizePath(path: string): string {
 	}
 	return `/${parts.join("/")}`;
 }
+
+/** Backslashes to forward slashes ("D:\\a\\b" -> "D:/a/b"). */
+export const toPosix = (path: string) => path.replace(/\\/g, "/");
+
+/** "/x", "D:/x" or "D:\\x". */
+export const isAbsolutePath = (path: string) => /^(\/|[A-Za-z]:[\\/])/.test(path);

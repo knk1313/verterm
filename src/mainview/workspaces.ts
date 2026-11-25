@@ -14,7 +14,7 @@ import type {
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { PaneLayout, type TabView } from "./layout";
-import { normalizePath } from "./paths";
+import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
@@ -91,7 +91,12 @@ export class WorkspaceManager {
 			files,
 			git: null,
 			pullRequest: null,
-			explorer: new Explorer(files, root.path, (path) => void this.openFile(workspace, path)),
+			explorer: new Explorer(
+				files,
+				root.path,
+				(path) => void this.openFile(workspace, path),
+				() => workspace.layout.activeView?.focus?.(),
+			),
 			layout: new PaneLayout({
 				createTerminal: () => {
 					lastTerminal = this.createTerminal(workspace);
@@ -171,7 +176,11 @@ export class WorkspaceManager {
 		}
 		const { view, loaded } = this.createFileView(workspace, path);
 		this.place(workspace, view);
-		void loaded.then(() => jump(view));
+		void loaded.then(() => {
+			jump(view);
+			// The editor did not exist yet when the tab was activated: give it the keyboard now.
+			if (workspace === this.active && workspace.layout.activeView === view) view.focus?.();
+		});
 		return { view, loaded };
 	}
 
@@ -324,8 +333,9 @@ export class WorkspaceManager {
 
 	/** Root-relative path of `text` (as printed in a terminal whose directory is `cwd`) if that file exists. */
 	async resolveTerminalPath(workspace: Workspace, cwd: string, text: string): Promise<string | null> {
-		const absolute = normalizePath(text.startsWith("/") ? text : `${cwd}/${text}`);
-		const root = workspace.root.path;
+		// Compare in one canonical form so Windows paths (D:\a\b) work too.
+		const absolute = normalizePath(toPosix(isAbsolutePath(text) ? text : `${cwd}/${text}`));
+		const root = normalizePath(toPosix(workspace.root.path));
 		if (!isInside(absolute, root) || absolute === root) return null;
 		const relative = absolute.slice(root.length).replace(/^\/+/, "");
 		const info = await workspace.files.stat(relative).catch(() => null);

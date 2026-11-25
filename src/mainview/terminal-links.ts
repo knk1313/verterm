@@ -11,11 +11,13 @@ export interface PathLinkHost {
 }
 
 // A run of path characters, optionally followed by :line or :line:column.
-const CANDIDATE = /[\w@.+~/-]+(?::\d+(?::\d+)?)?/g;
+// Backslashes and a drive letter are included for Windows output.
+const CANDIDATE = /(?:[A-Za-z]:)?[\w@.+~/\\-]+(?::\d+(?::\d+)?)?/g;
 
 /** Split "a/b.ts:12:3" into the path and its position. */
 export function parsePathToken(token: string): { path: string; line?: number; column?: number } {
-	const match = /^(.*?)(?::(\d+)(?::(\d+))?)?$/.exec(token)!;
+	// The lazy path part may itself contain a drive colon ("D:\\x.ts:3").
+	const match = /^((?:[A-Za-z]:)?.*?)(?::(\d+)(?::(\d+))?)?$/.exec(token)!;
 	return {
 		path: match[1]!,
 		line: match[2] ? Number(match[2]) : undefined,
@@ -27,7 +29,7 @@ export function parsePathToken(token: string): { path: string; line?: number; co
 function plausible(path: string, line: string, index: number): boolean {
 	if (path.length < 3 || path.includes("//")) return false;
 	if (line.slice(Math.max(0, index - 3), index).includes(":")) return false; // tail of a URL
-	return path.includes("/") || /\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(path);
+	return /[/\\]/.test(path) || /\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(path);
 }
 
 export function registerPathLinks(term: Terminal, host: PathLinkHost) {
