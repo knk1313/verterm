@@ -8,11 +8,13 @@
 import type { ClientBootstrap, SmokeReport } from "../shared/config";
 import { api } from "./api";
 import { rankFiles } from "./palette";
+import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
 import type { MarkdownTab } from "./viewers/markdown";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
+import { textScale, zoomText } from "./zoom";
 
 export interface SmokeTargets {
 	boot: ClientBootstrap;
@@ -159,6 +161,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		const outline = view.el.querySelectorAll(".outline-item").length;
 		expect(outline >= 5, `outline has ${outline} headings`);
+		expect(count(".copy-code") >= 2, "code blocks have no copy button");
+		// Re-rendering (as on every save) must show the diagram at once, from the cache.
+		view.setMode("source");
+		view.setText(`${await files.fileBytes("sample.md").then((bytes) => new TextDecoder().decode(bytes))}\n`);
+		view.setMode("preview");
+		expect(count(".mermaid-diagram svg") === 1, "the diagram flashed back to source on re-render");
+		view.setMode("source");
+		view.setText(new TextDecoder().decode(await files.fileBytes("sample.md")));
+		view.setMode("preview");
 		return `h1="${heading}", highlight + table + mermaid + ${count(".katex")} formulas + tasks, outline=${outline}`;
 	});
 
@@ -178,6 +189,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const spans = await until("text layer", () => view.el.querySelectorAll(".textLayer span").length);
 		view.goToPage(2);
 		await until("page jump", () => view.currentPage() === 2, 5000);
+		const widthOf = () => view.el.querySelector<HTMLElement>(".pdf-page")!.offsetWidth;
+		const fitted = widthOf();
+		view.zoom?.(1);
+		await until("zoom in", () => widthOf() > fitted * 1.1, 5000);
+		view.zoom?.(0);
+		await until("zoom reset", () => Math.abs(widthOf() - fitted) < 2, 5000);
+		await until("page redrawn after zoom", () => view.el.querySelector('.pdf-page[data-page="1"] canvas'), 10_000);
 		return `pages=${firstPage.pages}, painted (${stats}), selectable text spans=${spans}, jumped to page 2`;
 	});
 
@@ -256,7 +274,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(await first.explorer.apply({ op: "create-file", path: "smoke-edit.md" }), "could not create smoke-edit.md");
 		const view = (await open("smoke-edit.md")) as MarkdownTab;
 		view.setMode("source");
-		const text = `# Smoke edit\n\n${marker} was written by the editor.\n`;
+		const text = `---\ntitle: smoke\n---\n# Smoke edit\n\n${marker} was written by the editor.\n`;
 		view.setText(text);
 		const isDirty = () => view.dirty === true;
 		expect(isDirty(), "editing did not mark the tab as unsaved");
@@ -267,8 +285,25 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(onDisk === text, `file on disk differs: ${JSON.stringify(onDisk.slice(0, 80))}`);
 		view.setMode("preview");
 		expect(view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", "preview did not follow the edit");
+		expect(view.el.querySelector(".front-matter")?.textContent?.includes("title: smoke"), "front matter is not shown as metadata");
+
+		// Something else (an agent) rewrites the file: the preview must follow by itself.
+		await files.writeText("smoke-edit.md", text.replace("Smoke edit", "Changed outside"));
+		await until("preview follows an outside change", () => view.el.querySelector(".markdown-body h1")?.textContent === "Changed outside", 8000);
+		await files.writeText("smoke-edit.md", text);
+		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 8000);
+
+		// ...and if the file disappears, the tab says so and keeps the text.
+		await files.fs({ op: "move", path: "smoke-edit.md", to: "smoke-moved.md" });
+		view.setMode("source");
+		const banner = await until("missing-file notice", () => {
+			const el = view.el.querySelector<HTMLElement>(".editor-banner");
+			return el && !el.hidden ? el : null;
+		}, 8000);
+		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);
+		await files.fs({ op: "move", path: "smoke-moved.md", to: "smoke-edit.md" });
 		closeFront();
-		return `typed ${text.length} chars, saved, read back identical, preview updated`;
+		return `typed ${text.length} chars, saved, read back identical; preview followed outside changes; missing file reported`;
 	});
 
 	await check("file-ops", async () => {
@@ -286,6 +321,22 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		expect(!escaped, "creating a file outside the workspace was allowed");
 		return "created a folder, moved + renamed a file into it, path escape refused";
+	});
+
+	await check("keyboard", async () => {
+		const mac = formatChord("cmd+shift+d", true);
+		const other = formatChord("cmd+shift+d", false);
+		expect(mac === "⇧⌘D" && other === "Ctrl+Shift+Alt+D", `shortcut labels are "${mac}" / "${other}"`);
+		const before = textScale();
+		const columns = () => terminal.el.querySelector("canvas")!.width;
+		workspaces.switchTo(first);
+		zoomText(1);
+		const scaled = getComputedStyle(document.documentElement).getPropertyValue("--zoom").trim();
+		expect(textScale() > before && Number(scaled) === textScale(), `text scale is ${textScale()} (css ${scaled})`);
+		zoomText(0);
+		expect(textScale() === 1, "text scale did not reset");
+		void columns;
+		return `shortcut labels ${mac} / ${other}; text zoom ${before} -> ${scaled} -> 1`;
 	});
 
 	await check("quick-open", async () => {
