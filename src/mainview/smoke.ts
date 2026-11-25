@@ -353,6 +353,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		view.setMode("source");
 		const text = `---\ntitle: smoke\n---\n# Smoke edit\n\n${marker} was written by the editor.\n`;
 		view.setText(text);
+		// A long line must scroll inside the editor, not push it over the next pane.
+		view.setText(`${"long line ".repeat(60)}\n`);
+		await sleep(50);
+		const pane = view.el.getBoundingClientRect();
+		const editor = view.el.querySelector<HTMLElement>(".cm-editor")!.getBoundingClientRect();
+		expect(editor.width > 0 && editor.right <= pane.right + 1, `editor (right ${editor.right}) overflows its pane (right ${pane.right})`);
+		view.setText(text);
 		const isDirty = () => view.dirty === true;
 		expect(isDirty(), "editing did not mark the tab as unsaved");
 		expect(layout.el.querySelector(".tab-dirty"), "unsaved mark is not shown on the tab");
@@ -397,6 +404,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			() => false,
 		);
 		expect(!escaped, "creating a file outside the workspace was allowed");
+		// The panel header has one button per kind, and no root label.
+		for (const [id, placeholder] of [["btn-new-file", "create-file"], ["btn-new-folder", "create-dir"]] as const) {
+			document.getElementById(id)!.click();
+			const input = await until(`name field for ${placeholder}`, () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			await until("name field closes", () => !explorer.el.querySelector(".tree-input"));
+		}
+		expect(!document.getElementById("root-name"), "the root label is still in the panel header");
 		return "created a folder, moved + renamed a file into it, path escape refused";
 	});
 
@@ -414,6 +429,60 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(textScale() === 1, "text scale did not reset");
 		void columns;
 		return `shortcut labels ${mac} / ${other}; text zoom ${before} -> ${scaled} -> 1`;
+	});
+
+	await check("settings", async () => {
+		const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+		// The app's own colours are neutral greys; only the accent has a hue.
+		for (const [name, color] of Object.entries(boot.defaults.theme)) {
+			if (name.startsWith("accent")) continue;
+			const [r, g, b] = [1, 3, 5].map((at) => color.slice(at, at + 2).toLowerCase());
+			expect(r === g && g === b, `default theme.${name} (${color}) is not a neutral grey`);
+		}
+		document.getElementById("btn-settings")!.click();
+		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
+		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
+		const type = (label: string, value: string) => {
+			field(label).value = value;
+			field(label).dispatchEvent(new Event("change", { bubbles: true }));
+		};
+		const before = boot.config.theme.accent;
+		type("アクセント", "#ff8800");
+		expect(cssVar("--accent") === "#ff8800", `accent on screen is ${cssVar("--accent")}`);
+		await until("the server takes the colour over", async () => (await api.config()).config.theme.accent === "#ff8800");
+		type("アクセント", before);
+		expect(cssVar("--accent").toLowerCase() === before.toLowerCase(), "accent did not go back");
+
+		// A terminal follows the font size without being reopened.
+		panel.querySelector<HTMLElement>('[data-page="terminal"]')!.click();
+		const size = boot.config.terminal.fontSize;
+		first.layout.focusTerminal();
+		const shown = first.layout.visibleViews().find((view): view is TerminalTab => view.kind === "terminal");
+		expect(shown, "no terminal is visible");
+		const rows = () => shown.screenText().split("\n").length;
+		const fitted = await until("terminal is laid out", () => (rows() > 1 ? rows() : 0));
+		type("文字の大きさ", String(size + 6));
+		await until("terminal uses the new size", () => rows() < fitted);
+		type("文字の大きさ", String(size));
+
+		// Rebinding a shortcut: record a key, and the new chord runs the action.
+		panel.querySelector<HTMLElement>('[data-page="keys"]')!.click();
+		const key = () => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((row) => row.textContent?.includes("ワークスペース一覧"))!.querySelector<HTMLElement>(".settings-key")!;
+		const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+		const original = [...boot.config.keys.toggleSidebar];
+		key().click();
+		press({ code: "KeyJ", key: "j", ctrlKey: true, altKey: true });
+		expect(boot.config.keys.toggleSidebar[0] === "ctrl+alt+j", `recorded "${boot.config.keys.toggleSidebar[0]}"`);
+		const hidden = () => document.body.classList.contains("sidebar-hidden");
+		const was = hidden();
+		press({ code: "KeyJ", key: "j", ctrlKey: true, altKey: true });
+		expect(hidden() !== was, "the new shortcut does not run its action");
+		press({ code: "KeyJ", key: "j", ctrlKey: true, altKey: true });
+		boot.config.keys.toggleSidebar = original;
+		await api.saveConfig(boot.config);
+		press({ key: "Escape", code: "Escape" });
+		await until("settings close", () => !document.querySelector(".settings"));
+		return "greys are neutral; accent applied live and saved; terminal font follows; shortcut rebound";
 	});
 
 	await check("quick-open", async () => {
