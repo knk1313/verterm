@@ -12,6 +12,7 @@ import type { RootApi } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
+import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 
 let wasmReady: Promise<void> | null = null;
 
@@ -19,6 +20,8 @@ export interface TerminalTab extends TabView {
 	/** Everything the shell has printed so far (bounded); used by the smoke test. */
 	output(): string;
 	send(text: string): void;
+	/** ghostty-web's hidden input element (IME target). */
+	inputElement(): HTMLTextAreaElement | null;
 	whenReady: Promise<string>;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
@@ -44,6 +47,7 @@ export function createTerminalTab(
 
 	let term: Terminal | null = null;
 	let fit: FitAddon | null = null;
+	let input: TerminalInput | null = null;
 	let socket: WebSocket | null = null;
 	let started = false;
 	let disposed = false;
@@ -116,6 +120,7 @@ export function createTerminalTab(
 		fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(host);
+		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
 		refit();
 		observer.observe(host);
 
@@ -165,7 +170,7 @@ export function createTerminalTab(
 			if (title) hooks.onTitle(view, title);
 		});
 		term.onBell(() => hooks.onBell(view));
-		term.focus();
+		input.focus();
 	};
 
 	const view: TerminalTab = {
@@ -177,6 +182,7 @@ export function createTerminalTab(
 		status: null,
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
+		inputElement: () => term?.textarea ?? null,
 		onShow() {
 			if (!started) {
 				started = true;
@@ -190,12 +196,13 @@ export function createTerminalTab(
 			}
 		},
 		focus() {
-			term?.focus();
+			input?.focus();
 		},
 		dispose() {
 			disposed = true;
 			observer.disconnect();
 			socket?.close();
+			input?.dispose();
 			term?.dispose();
 		},
 	};
