@@ -1,0 +1,113 @@
+import type {
+	ClientBootstrap,
+	FsOperation,
+	GitStatus,
+	PullRequest,
+	RootInfo,
+	SearchResult,
+	TreeEntry,
+} from "../shared/config";
+
+const token = new URLSearchParams(location.search).get("t") ?? "";
+
+function apiUrl(path: string, params: Record<string, string | number> = {}): string {
+	const query = new URLSearchParams({ t: token });
+	for (const [key, value] of Object.entries(params)) query.set(key, String(value));
+	return `${path}?${query}`;
+}
+
+async function request<T>(path: string, params: Record<string, string> = {}, init?: RequestInit): Promise<T> {
+	const response = await fetch(apiUrl(path, params), init);
+	if (!response.ok) {
+		let message = `${response.status} ${response.statusText}`;
+		try {
+			message = ((await response.json()) as { error?: string }).error ?? message;
+		} catch {
+			// not JSON
+		}
+		throw new Error(message);
+	}
+	return (await response.json()) as T;
+}
+
+const post = (body?: unknown): RequestInit => ({
+	method: "POST",
+	headers: { "content-type": "application/json" },
+	body: JSON.stringify(body ?? {}),
+});
+
+/** File and terminal access scoped to one workspace folder. */
+export interface RootApi {
+	/** Id of the root these calls are scoped to. */
+	readonly id: string;
+	tree(path: string): Promise<TreeEntry[]>;
+	stat(path: string): Promise<{ size: number; mtimeMs: number }>;
+	fileUrl(path: string): string;
+	fileBytes(path: string): Promise<Uint8Array>;
+	info(): Promise<RootInfo>;
+	ptySocket(cols: number, rows: number): WebSocket;
+	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk. */
+	writeText(path: string, text: string, mtimeMs?: number): Promise<{ mtimeMs: number }>;
+	/** Every file under the root (honours .gitignore inside a repository). */
+	files(): Promise<string[]>;
+	search(query: string, options: { caseSensitive: boolean; regex: boolean }): Promise<SearchResult>;
+	fs(operation: FsOperation): Promise<void>;
+	gitStatus(): Promise<GitStatus>;
+	gitDiff(path: string): Promise<string>;
+	pullRequest(): Promise<PullRequest | null>;
+}
+
+/** The file on disk is newer than the copy being saved. */
+export class ConflictError extends Error {}
+
+export const api = {
+	config: () => request<ClientBootstrap>("/api/config"),
+	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
+	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
+	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	/** Show an OS notification. */
+	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
+	forRoot(root: string): RootApi {
+		return {
+			id: root,
+			tree: (path) => request<TreeEntry[]>("/api/tree", { root, path }),
+			stat: (path) => request<{ size: number; mtimeMs: number }>("/api/stat", { root, path }),
+			fileUrl: (path) => apiUrl("/api/file", { root, path }),
+			async fileBytes(path) {
+				const response = await fetch(apiUrl("/api/file", { root, path }));
+				if (!response.ok) throw new Error(`${path}: ${response.status} ${response.statusText}`);
+				return new Uint8Array(await response.arrayBuffer());
+			},
+			info: () => request<RootInfo>("/api/root", { root }),
+			async writeText(path, text, mtimeMs) {
+				const params: Record<string, string | number> = { root, path };
+				if (mtimeMs !== undefined) params.mtime = mtimeMs;
+				const response = await fetch(apiUrl("/api/file", params), { method: "PUT", body: text });
+				if (response.status === 409) throw new ConflictError("ディスク上のファイルが変更されています");
+				if (!response.ok) throw new Error(`保存できません: ${response.status} ${response.statusText}`);
+				return (await response.json()) as { mtimeMs: number };
+			},
+			files: () => request<string[]>("/api/files", { root }),
+			search: (query, options) =>
+				request<SearchResult>("/api/search", {
+					root,
+					q: query,
+					case: options.caseSensitive ? "1" : "0",
+					regex: options.regex ? "1" : "0",
+				}),
+			fs: async (operation) => {
+				await request("/api/fs", { root }, post(operation));
+			},
+			gitStatus: () => request<GitStatus>("/api/git/status", { root }),
+			gitDiff: async (path) => (await request<{ diff: string }>("/api/git/diff", { root, path })).diff,
+			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
+			ptySocket(cols, rows) {
+				const url = new URL(apiUrl("/ws/pty", { root, cols, rows }), location.href);
+				url.protocol = "ws:";
+				const socket = new WebSocket(url);
+				socket.binaryType = "arraybuffer";
+				return socket;
+			},
+		};
+	},
+};

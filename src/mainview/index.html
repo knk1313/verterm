@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Green</title>
+	<link rel="stylesheet" href="vendor/hljs.css">
+	<link rel="stylesheet" href="vendor/katex/katex.min.css">
+	<link rel="stylesheet" href="index.css">
+</head>
+<body>
+	<aside id="sidebar">
+		<!-- Window drag area; on macOS the traffic lights sit inside it. -->
+		<div class="titlebar electrobun-webkit-app-region-drag">
+			<button id="btn-notifications" class="icon-btn electrobun-webkit-app-region-no-drag"></button>
+			<button id="btn-new-workspace" class="icon-btn electrobun-webkit-app-region-no-drag" title="新しいワークスペース"></button>
+		</div>
+		<div id="workspaces" class="workspaces"></div>
+	</aside>
+	<div id="sidebar-resizer" class="resizer vertical"></div>
+	<main id="stage"></main>
+	<!-- Right column: file tree / search / git changes for the active workspace. -->
+	<div id="panel-resizer" class="resizer vertical"></div>
+	<aside id="filepanel">
+		<section class="files">
+			<header class="files-head">
+				<button id="tab-files" class="icon-btn panel-tab"></button>
+				<button id="tab-search" class="icon-btn panel-tab"></button>
+				<button id="tab-git" class="icon-btn panel-tab"></button>
+				<span id="root-name" class="root-name"></span>
+				<span id="files-actions" class="files-actions">
+					<button id="btn-new-file" class="icon-btn" title="新しいファイル"></button>
+					<button id="btn-open-folder" class="icon-btn" title="フォルダーを開く（新しいワークスペース）"></button>
+					<button id="btn-refresh" class="icon-btn" title="再読み込み"></button>
+				</span>
+			</header>
+			<div id="panel-host" class="panel-host">
+				<div id="tree-host" class="tree-host"></div>
+			</div>
+		</section>
+	</aside>
+	<script type="module" src="index.js"></script>
+</body>
+</html>
