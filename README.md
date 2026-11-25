@@ -80,7 +80,7 @@ printf '\033]9;ビルドが終わりました\007'
 - 全文検索（⌘⇧F）: 右のパネルに結果が出ます。クリックすると、その行を開きます。大文字と小文字の区別、正規表現に対応しています。
 - ファイル内検索（⌘F）: エディター、Markdown のプレビュー、PDF、差分で使えます。
 
-クイックオープンと全文検索は、git リポジトリの中では `.gitignore` に従います。
+クイックオープンと全文検索は、git リポジトリの中では `.gitignore` に従います。リポジトリの外（ホームフォルダーなど）では、隠しフォルダーや `Library`、`node_modules` には入らず、近いファイルから一定時間で打ち切ります。
 
 ### git
 
@@ -155,6 +155,7 @@ npm run smoke
 | --- | --- |
 | app-launch | ウィンドウが開き、画面が読み込まれる |
 | terminal | シェルが起動し、送ったコマンドの計算結果が返る |
+| terminal-input | 長い出力のあとも表示がずれない。日本語入力の変換欄がカーソルの位置に出て、確定した文字がシェルに届く |
 | markdown | 見出し、表、コードの色、Mermaid の図、数式、タスクリスト、目次が描かれ、スクロールできる |
 | pdf | 1ページ目に紙と文字が描かれ、選択用の文字が重なり、2ページ目へ移動できる |
 | find-in-file | PDF と Markdown のプレビューで検索が一致する |
@@ -185,7 +186,7 @@ npm run smoke
 
 ## 環境ごとの違い
 
-macOS（Apple Silicon）では、上のスモークテストがすべて通ることを確認しています。Windows は実機でも CI でもまだ動かしていません。
+上のスモークテストは、手元の macOS（Apple Silicon）と、GitHub Actions の `macos-latest`・`windows-latest` ですべて通っています。Windows は CI での確認だけで、実機で人が操作しての確認はしていません。
 
 | 項目 | macOS | Windows |
 | --- | --- | --- |
@@ -198,11 +199,11 @@ macOS（Apple Silicon）では、上のスモークテストがすべて通る�
 
 Windows で注意が必要な点は次のとおりです。
 
-- Bun 内蔵の PTY は macOS と Linux だけで動きます。Windows は `bun-pty` の DLL をアプリに同梱して使います。同梱した状態で読み込めるかは未確認です。
+- Bun 内蔵の PTY は macOS と Linux だけで動きます。Windows は `bun-pty` の DLL をアプリに同梱して使います。CI では、この DLL で ConPTY が動いています。
 - DLL を読み込めないときは、パイプ接続のシェルで代用します。この状態では vim や Claude Code のような全画面のプログラムと、画面サイズの追従が動きません。ターミナルの最初の行に警告が出ます。
 - サイドバーの「実行中のコマンド」と「ポート」は出ません。スモークテストの `shell-integration` と `sidebar-info` は、Windows では省略した旨を出して通します。
-- 通知は、ConPTY が OSC 9 をそのまま通すことを前提にしています。通らない環境では `notifications` の項目が失敗します。
-- スモークテストは `build/` の下から `launcher.exe` を探して起動します。Windows でのファイル名と配置は未確認です。
+- 通知は、ConPTY が OSC 9 をそのまま通すことを前提にしています。CI の Windows では通りました。古い Windows では通らない可能性があります。
+- 日本語入力、フォントの見え方、ウィンドウ操作の手触りは、CI では確かめられていません。
 
 ## 作りについて
 
@@ -242,6 +243,7 @@ src/mainview/            画面（WebView）
   findbar.ts             プレビュー用のファイル内検索
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
+  terminal-input.ts      ターミナルのキー入力と日本語入力
   viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブ
   shortcuts.ts           ショートカットの解釈
   watcher.ts             開いているファイル、ブランチ、変更の監視

@@ -3,7 +3,8 @@
 //   macOS / Linux : Bun's built-in PTY (Bun.spawn `terminal` option).
 //   Windows       : Bun has no built-in PTY there ("Only available on POSIX
 //                   systems"), so we use bun-pty (ConPTY through a Rust FFI
-//                   library). If that library cannot be loaded we fall back to
+//                   library; confirmed working on GitHub's windows-latest
+//                   runner). If that library cannot be loaded we fall back to
 //                   a plain piped shell so the terminal pane still opens.
 //
 // CROSS-PLATFORM NOTE: the "pipe" fallback is NOT a real terminal — no cursor
