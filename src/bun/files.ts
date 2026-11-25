@@ -1,6 +1,6 @@
 // File listing, full-text search and write operations inside a root.
 
-import { mkdir, rename, stat } from "node:fs/promises";
+import { mkdir, realpath, rename, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { FsOperation, GreenConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
@@ -126,7 +126,10 @@ export async function searchFiles(
 	const result: SearchResult = { files: [], matchCount: 0, truncated: false };
 
 	const scan = async (path: string) => {
-		const file = Bun.file(join(root, path));
+		// A tracked symbolic link may point outside the folder: do not read through it.
+		const real = await realpath(join(root, path)).catch(() => null);
+		if (real === null || !(real === root || real.startsWith(root.endsWith(sep) ? root : root + sep))) return null;
+		const file = Bun.file(real);
 		if (file.size > MAX_SEARCH_FILE_BYTES) return null;
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (bytes.subarray(0, 8192).includes(0)) return null; // binary

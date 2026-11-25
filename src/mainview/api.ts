@@ -12,7 +12,22 @@ import type {
 	UsageReport,
 } from "../shared/config";
 
-const token = new URLSearchParams(location.search).get("t") ?? "";
+// The token arrives in the page's URL. It is taken out of the address at once
+// (so it cannot leak through a referrer or a copied URL) and kept for this
+// tab only, which is enough to survive a reload.
+function takeToken(): string {
+	const fromUrl = new URLSearchParams(location.search).get("t");
+	try {
+		if (fromUrl) {
+			sessionStorage.setItem("green.token", fromUrl);
+			history.replaceState(null, "", location.pathname);
+		}
+		return fromUrl ?? sessionStorage.getItem("green.token") ?? "";
+	} catch {
+		return fromUrl ?? ""; // storage or history unavailable: keep working
+	}
+}
+const token = takeToken();
 
 function apiUrl(path: string, params: Record<string, string | number> = {}): string {
 	const query = new URLSearchParams({ t: token });

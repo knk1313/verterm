@@ -1,8 +1,9 @@
 // The folders the view is allowed to read, addressed by a short id.
-// The first is the launch workspace; more are added only through the native
-// folder dialog. Every file request is resolved against one of them.
+// The first is the launch workspace; more are added by the native folder
+// dialog, by a terminal's working directory (the workspace follows `cd`) and
+// by restoring a session. Every file request is resolved against one of them.
 
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -47,7 +48,17 @@ export class RootRegistry {
 		const name = parts.pop();
 		if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) return null;
 		const parent = this.resolve(id, parts.join("/"));
-		return parent ? join(parent, name) : null;
+		if (!parent) return null;
+		const target = join(parent, name);
+		// The name may already be a symbolic link. Writing "to it" writes to
+		// where it points, which must be inside the root too (a dangling link
+		// points nowhere we can check, so it is refused).
+		try {
+			if (lstatSync(target).isSymbolicLink()) return this.resolve(id, relative);
+		} catch {
+			// nothing there yet: a new entry
+		}
+		return target;
 	}
 
 	/**

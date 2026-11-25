@@ -1,6 +1,5 @@
 // Markdown tab: rendered preview (with outline and find) or the editable source.
 
-import { api } from "../api";
 import { h, iconButton } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
@@ -44,7 +43,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 							"button.outline-item",
 							{
 								style: `padding-left:${10 + (heading.level - 1) * 12}px`,
-								onClick: () => preview.querySelector(`[id="${CSS.escape(heading.id)}"]`)?.scrollIntoView({ block: "start" }),
+								onClick: () => preview.querySelector(`[data-anchor="${CSS.escape(heading.id)}"]`)?.scrollIntoView({ block: "start" }),
 							},
 							heading.text,
 						),
@@ -54,14 +53,14 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 	};
 
 	const onLinkClick = (event: MouseEvent) => {
-		const anchor = (event.target as HTMLElement).closest("a");
+		const anchor = (event.target as HTMLElement).closest("a, area");
 		if (!anchor) return;
 		event.preventDefault();
 		const href = anchor.getAttribute("href") ?? "";
 		if (/^https?:/i.test(href)) {
-			api.openExternal(href).catch(console.error);
+			window.open(href); // the built-in browser (see index.ts)
 		} else if (href.startsWith("#")) {
-			preview.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`)?.scrollIntoView();
+			preview.querySelector(`[data-anchor="${CSS.escape(decodeURIComponent(href.slice(1)).toLowerCase())}"]`)?.scrollIntoView();
 		} else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
 			const target = joinPath(dirName(path), decodeURIComponent(href.split(/[?#]/)[0]!));
 			if (target) ctx.openFile(target);

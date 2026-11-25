@@ -37,7 +37,10 @@ export interface BrowserTab extends TabView {
 export function normalizeUrl(input: string): string {
 	const text = input.trim();
 	if (!text || /^about:/i.test(text)) return "about:blank";
-	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text;
+	if (/^https?:\/\//i.test(text)) return text;
+	// Other schemes (file:, custom app links) are not for this browser, also
+	// not when they come from a saved session.
+	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(file|javascript|data|blob|vbscript):/i.test(text)) return "about:blank";
 	if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(text)) return `http://${text}`;
 	if (/^[^\s/]+\.[^\s/]+/.test(text)) return `https://${text}`;
 	return `https://duckduckgo.com/?q=${encodeURIComponent(text)}`;

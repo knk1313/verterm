@@ -75,8 +75,10 @@ markdown.inline.ruler.after("escape", "math_inline", mathInline);
 markdown.block.ruler.after("blockquote", "math_block", mathBlock, {
 	alt: ["paragraph", "reference", "blockquote", "list"],
 });
-markdown.renderer.rules.math_inline = (tokens, index) => renderMath(tokens[index]!.content, false);
-markdown.renderer.rules.math_block = (tokens, index) => `<div class="math-block">${renderMath(tokens[index]!.content, true)}</div>\n`;
+// Math leaves the Markdown renderer as its source in a placeholder; KaTeX's
+// output (which relies on inline styles) is put in after sanitize().
+markdown.renderer.rules.math_inline = (tokens, index) => `<span class="math-inline">${escapeHtml(tokens[index]!.content)}</span>`;
+markdown.renderer.rules.math_block = (tokens, index) => `<div class="math-block">${escapeHtml(tokens[index]!.content)}</div>\n`;
 
 export interface Heading {
 	level: number;
@@ -154,35 +156,73 @@ function splitFrontMatter(source: string): { meta: string | null; body: string }
 	return match ? { meta: match[1]!, body: source.slice(match[0].length) } : { meta: null, body: source };
 }
 
-const DROPPED = "script, style, iframe, frame, object, embed, link, meta, base, form, button, textarea, select, svg, math, audio, video, source, template, slot, noscript";
-const URL_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "action", "formaction", "xlink:href"]);
+// Raw HTML in Markdown is untrusted, and the preview shares its origin with
+// the app's API, so only what is listed here survives. Everything else is
+// unwrapped (its text stays) or, for the elements in REMOVED, dropped whole.
+const ALLOWED_TAGS = new Set(
+	"a abbr b blockquote br caption center code col colgroup dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img input ins kbd li mark ol p pre q rp rt ruby s samp section small span strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var".split(" "),
+);
+const REMOVED = "script, style, iframe, frame, frameset, object, embed, applet, link, meta, base, form, button, textarea, select, option, svg, math, audio, video, source, track, template, slot, noscript, map, area, canvas, dialog, title, head";
+const ALLOWED_ATTRIBUTES = new Set("href src alt title width height align valign colspan rowspan start open type checked disabled lang dir class".split(" "));
+/** Classes our own renderer emits; anything else could dress content up as part of the app. */
+const ALLOWED_CLASS = /^(hljs(-[\w-]+)?|language-[\w+#.-]*|mermaid-source|math-inline|math-block)$/;
+
+/** True for http(s), mailto and in-page / relative URLs; `image` also allows inline bitmaps. */
+function safeUrl(value: string, image: boolean): boolean {
+	// Parsed the way the browser will parse it (which ignores tabs, newlines
+	// and leading control characters), not matched as text.
+	let url: URL;
+	try {
+		url = new URL(value, "https://relative.invalid/");
+	} catch {
+		return false;
+	}
+	if (url.protocol === "http:" || url.protocol === "https:") return true;
+	if (image) return /^data:image\/(png|jpeg|gif|webp);base64,/i.test(value.trim());
+	return url.protocol === "mailto:";
+}
 
 /**
- * Rendered Markdown with nothing that can run or reach out on its own:
- * no scripts, embedded documents or forms, no event handlers, no inline
- * styles, and only http(s), mailto, in-page and relative links. Parsed in a
- * <template>, whose content is inert, so nothing loads before it is cleaned.
+ * Rendered Markdown reduced to the allow-list above. Parsed in a <template>,
+ * whose content is inert, so nothing loads or runs before it is cleaned.
+ * No ids or names survive (they could shadow the app's own elements and the
+ * document's properties); headings get a data attribute instead.
  */
 function sanitize(html: string): DocumentFragment {
 	const template = document.createElement("template");
 	template.innerHTML = html;
 	const content = template.content;
-	for (const el of content.querySelectorAll(DROPPED)) el.remove();
+	for (const el of content.querySelectorAll(REMOVED)) el.remove();
 	const walker = document.createTreeWalker(content, NodeFilter.SHOW_COMMENT);
 	const comments: Node[] = [];
 	while (walker.nextNode()) comments.push(walker.currentNode);
 	for (const comment of comments) comment.parentNode?.removeChild(comment);
-	// Task-list checkboxes are the only form controls that stay, and they are read-only.
-	for (const input of content.querySelectorAll("input")) {
-		if (input.type === "checkbox") input.disabled = true;
-		else input.remove();
-	}
-	for (const el of content.querySelectorAll("*")) {
+	for (const el of [...content.querySelectorAll("*")]) {
+		const tag = el.localName;
+		if (!ALLOWED_TAGS.has(tag) || el.namespaceURI !== "http://www.w3.org/1999/xhtml") {
+			el.replaceWith(...el.childNodes); // children were collected above and are checked in turn
+			continue;
+		}
 		for (const { name, value } of [...el.attributes]) {
 			const lower = name.toLowerCase();
-			const unsafeUrl = URL_ATTRIBUTES.has(lower) && /^\s*(?!https?:|mailto:|data:image\/(?:png|jpeg|gif|webp);)[a-z][a-z0-9+.-]*:/i.test(value);
-			if (lower.startsWith("on") || lower === "style" || lower === "srcdoc" || unsafeUrl) el.removeAttribute(name);
+			let keep = ALLOWED_ATTRIBUTES.has(lower);
+			if (keep && lower === "href") keep = tag === "a" && safeUrl(value, false);
+			if (keep && lower === "src") keep = tag === "img" && safeUrl(value, true);
+			if (keep && (lower === "type" || lower === "checked" || lower === "disabled")) keep = tag === "input";
+			if (!keep) el.removeAttribute(name);
 		}
+		if (el.hasAttribute("class")) {
+			const classes = [...el.classList].filter((name) => ALLOWED_CLASS.test(name));
+			if (classes.length > 0) el.className = classes.join(" ");
+			else el.removeAttribute("class");
+		}
+		// Task-list checkboxes are the only form controls that stay, and they are read-only.
+		if (el instanceof HTMLInputElement) {
+			if (el.type === "checkbox") el.disabled = true;
+			else el.remove();
+		}
+		// Loading a remote image must not tell its server which app page asked.
+		if (el instanceof HTMLImageElement) el.referrerPolicy = "no-referrer";
 	}
 	return content;
 }
@@ -191,6 +231,9 @@ export function renderMarkdown(source: string): RenderedMarkdown {
 	const { meta, body } = splitFrontMatter(source);
 	const article = h("article.markdown-body");
 	article.append(sanitize(markdown.render(body)));
+	for (const math of article.querySelectorAll<HTMLElement>(".math-inline, .math-block")) {
+		math.innerHTML = renderMath(math.textContent ?? "", math.classList.contains("math-block"));
+	}
 	if (meta !== null) {
 		// Shown as what it is (metadata), not as a rule followed by a stray paragraph.
 		article.prepend(h("pre.front-matter", { html: highlight(meta, "yaml") }));
@@ -204,8 +247,10 @@ export function renderMarkdown(source: string): RenderedMarkdown {
 		const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-") || "section";
 		const seen = used.get(slug) ?? 0;
 		used.set(slug, seen + 1);
-		element.id = seen ? `${slug}-${seen}` : slug;
-		headings.push({ level: Number(element.tagName[1]), text, id: element.id });
+		// A data attribute, not an id: ids from a document could shadow the app's own.
+		const anchor = seen ? `${slug}-${seen}` : slug;
+		element.dataset.anchor = anchor;
+		headings.push({ level: Number(element.tagName[1]), text, id: anchor });
 	}
 
 	// "- [ ] todo" / "- [x] done" -> checkboxes (display only).

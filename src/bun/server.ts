@@ -72,10 +72,34 @@ async function serveStatic(viewsDir: string, pathname: string): Promise<Response
 	const target = resolve(base, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
 	if (!target.startsWith(base + sep)) return fail(403, "forbidden");
 	const file = Bun.file(target);
+// The app's own page: scripts only from the app itself (no inline handlers,
+// no javascript: URLs), so a hole in the Markdown sanitizer cannot run code
+// with access to the API. Styles are inline in many libraries; images and the
+// built-in browser's fallback frame may come from anywhere.
+const PAGE_CSP = [
+	"default-src 'self'",
+	"script-src 'self' 'wasm-unsafe-eval'",
+	"style-src 'self' 'unsafe-inline'",
+	"img-src 'self' data: blob: http: https:",
+	"font-src 'self' data:",
+	"connect-src 'self' data: blob: ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*",
+	"worker-src 'self' blob:",
+	"frame-src http: https:",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+].join("; ");
+
 	if (!(await file.exists())) return fail(404, "not found");
 	const type = STATIC_TYPES[extname(target).toLowerCase()];
 	return new Response(file, {
-		headers: { ...(type ? { "content-type": type } : {}), "cache-control": "no-store" },
+		headers: {
+			...(type ? { "content-type": type } : {}),
+			"cache-control": "no-store",
+			// The page's URL carries the API token: never send it along as a referrer.
+			"referrer-policy": "no-referrer",
+			...(target.endsWith(".html") ? { "content-security-policy": PAGE_CSP } : {}),
+		},
 	});
 }
 
@@ -300,3 +324,9 @@ export function startServer(options: ServerOptions) {
 		stop: () => server.stop(true),
 	};
 }
+			// Even with the token, only the app's own page may call: a web page
+			// that learned it (or guessed the port) is another origin.
+			const origin = request.headers.get("origin");
+			if (origin !== null && origin !== `http://127.0.0.1:${srv.port}` && origin !== `http://localhost:${srv.port}`) {
+				return fail(403, "bad origin");
+			}
