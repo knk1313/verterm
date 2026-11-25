@@ -1,0 +1,145 @@
+// Markdown -> HTML, with fenced-code highlighting, KaTeX math ($...$ and
+// $$...$$), Mermaid diagrams, task-list checkboxes and heading anchors.
+
+import katex from "katex";
+import MarkdownIt from "markdown-it";
+import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
+import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
+import { h } from "../dom";
+import { escapeHtml, highlight } from "./shared";
+
+function renderMath(tex: string, displayMode: boolean): string {
+	try {
+		return katex.renderToString(tex, { displayMode, throwOnError: false, output: "html" });
+	} catch (error) {
+		return `<code class="math-error">${escapeHtml(String(error))}</code>`;
+	}
+}
+
+/** Inline math: $x^2$. A "$" followed by a space or digit-only price is left alone. */
+function mathInline(state: StateInline, silent: boolean): boolean {
+	if (state.src[state.pos] !== "$" || state.src[state.pos + 1] === "$") return false;
+	const start = state.pos + 1;
+	if (/\s/.test(state.src[start] ?? " ")) return false;
+	let end = start;
+	while ((end = state.src.indexOf("$", end)) !== -1 && state.src[end - 1] === "\\") end++;
+	if (end === -1 || end === start || /\s/.test(state.src[end - 1]!) || /\d/.test(state.src[end + 1] ?? "")) return false;
+	if (!silent) {
+		const token = state.push("math_inline", "math", 0);
+		token.content = state.src.slice(start, end);
+	}
+	state.pos = end + 1;
+	return true;
+}
+
+/** Display math: a block delimited by lines starting / ending with $$. */
+function mathBlock(state: StateBlock, startLine: number, endLine: number, silent: boolean): boolean {
+	const lineText = (line: number) => state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]);
+	const first = lineText(startLine);
+	if (!first.startsWith("$$")) return false;
+	if (silent) return true;
+
+	let content = first.slice(2);
+	let line = startLine;
+	let closed = content.trimEnd().endsWith("$$");
+	if (closed) content = content.trimEnd().slice(0, -2);
+	while (!closed && ++line < endLine) {
+		const text = lineText(line);
+		if (text.trimEnd().endsWith("$$")) {
+			content += `\n${text.trimEnd().slice(0, -2)}`;
+			closed = true;
+		} else {
+			content += `\n${text}`;
+		}
+	}
+	if (!closed) return false;
+	const token = state.push("math_block", "math", 0);
+	token.block = true;
+	token.content = content.trim();
+	token.map = [startLine, line + 1];
+	state.line = line + 1;
+	return true;
+}
+
+// html: false — raw HTML inside Markdown is shown as text, never executed.
+const markdown = new MarkdownIt({
+	html: false,
+	linkify: true,
+	highlight(code, language) {
+		if (language === "mermaid") return `<pre class="mermaid-source">${escapeHtml(code)}</pre>`;
+		return `<pre class="hljs"><code class="hljs language-${escapeHtml(language)}">${highlight(code, language)}</code></pre>`;
+	},
+});
+markdown.inline.ruler.after("escape", "math_inline", mathInline);
+markdown.block.ruler.after("blockquote", "math_block", mathBlock, {
+	alt: ["paragraph", "reference", "blockquote", "list"],
+});
+markdown.renderer.rules.math_inline = (tokens, index) => renderMath(tokens[index]!.content, false);
+markdown.renderer.rules.math_block = (tokens, index) => `<div class="math-block">${renderMath(tokens[index]!.content, true)}</div>\n`;
+
+export interface Heading {
+	level: number;
+	text: string;
+	id: string;
+}
+
+let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
+let mermaidCounter = 0;
+
+/** Replace ```mermaid blocks with rendered SVG. The library is loaded on first use. */
+async function renderMermaid(article: HTMLElement) {
+	const blocks = [...article.querySelectorAll<HTMLElement>("pre.mermaid-source")];
+	if (blocks.length === 0) return;
+	mermaidReady ??= import("mermaid").then(({ default: mermaid }) => {
+		// "strict": diagram text cannot inject HTML or click handlers.
+		mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+		return mermaid;
+	});
+	const mermaid = await mermaidReady;
+	for (const block of blocks) {
+		const figure = h("div.mermaid-diagram");
+		try {
+			const { svg } = await mermaid.render(`green-mermaid-${++mermaidCounter}`, block.textContent ?? "");
+			figure.innerHTML = svg;
+		} catch (error) {
+			figure.append(h("div.viewer-error", null, `Mermaid: ${error instanceof Error ? error.message : String(error)}`));
+		}
+		block.replaceWith(figure);
+	}
+}
+
+export interface RenderedMarkdown {
+	article: HTMLElement;
+	headings: Heading[];
+	/** Resolves when asynchronous parts (Mermaid) have been drawn. */
+	settled: Promise<void>;
+}
+
+export function renderMarkdown(source: string): RenderedMarkdown {
+	const article = h("article.markdown-body", { html: markdown.render(source) });
+
+	// Heading ids for the outline and for in-page #links.
+	const used = new Map<string, number>();
+	const headings: Heading[] = [];
+	for (const element of article.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+		const text = element.textContent ?? "";
+		const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-") || "section";
+		const seen = used.get(slug) ?? 0;
+		used.set(slug, seen + 1);
+		element.id = seen ? `${slug}-${seen}` : slug;
+		headings.push({ level: Number(element.tagName[1]), text, id: element.id });
+	}
+
+	// "- [ ] todo" / "- [x] done" -> checkboxes (display only).
+	for (const item of article.querySelectorAll("li")) {
+		const first = item.firstChild?.nodeType === Node.TEXT_NODE ? item.firstChild : item.querySelector(":scope > p")?.firstChild;
+		const match = first?.nodeType === Node.TEXT_NODE ? /^\[([ xX])\]\s+/.exec(first.nodeValue ?? "") : null;
+		if (!first || !match) continue;
+		first.nodeValue = (first.nodeValue ?? "").slice(match[0].length);
+		const box = h("input", { type: "checkbox", disabled: true, checked: match[1] !== " " });
+		first.parentNode?.insertBefore(box, first);
+		item.classList.add("task");
+	}
+
+	return { article, headings, settled: renderMermaid(article).catch(console.error) };
+}

@@ -1,0 +1,135 @@
+// Markdown tab: rendered preview (with outline and find) or the editable source.
+
+import { api } from "../api";
+import { h, iconButton } from "../dom";
+import { createFindBar } from "../findbar";
+import { iconFor, icons } from "../icons";
+import type { TabView } from "../layout";
+import { baseName, dirName, joinPath } from "../paths";
+import { createFileEditor } from "./editor";
+import { type Heading, renderMarkdown } from "./markdown-render";
+import { fileKey, type ViewerContext } from "./shared";
+
+export interface MarkdownTab extends TabView {
+	/** Resolves when the current preview is fully drawn (diagrams included). */
+	settled(): Promise<void>;
+	setMode(mode: "preview" | "source"): void;
+	setText(text: string): void;
+}
+
+export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab {
+	const preview = h("div.viewer-scroll");
+	const outline = h("nav.outline", { hidden: true });
+	const toggle = h("div.segmented");
+	const editor = createFileEditor(path, ctx, () => {
+		view.dirty = editor.dirty;
+		ctx.changed(view);
+	});
+	const outlineButton = iconButton(icons.outline, "目次", () => {
+		outline.hidden = !outline.hidden;
+	});
+	const body = h("div.markdown-layout", null, preview, outline, editor.el);
+	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, path), outlineButton, toggle), body);
+	const find = createFindBar(el, () => preview);
+	let mode: "preview" | "source" = "preview";
+	let settled: Promise<void> = Promise.resolve();
+	let rendered: string | null = null;
+
+	const drawOutline = (headings: Heading[]) => {
+		outline.replaceChildren(
+			...(headings.length
+				? headings.map((heading) =>
+						h(
+							"button.outline-item",
+							{
+								style: `padding-left:${10 + (heading.level - 1) * 12}px`,
+								onClick: () => preview.querySelector(`[id="${CSS.escape(heading.id)}"]`)?.scrollIntoView({ block: "start" }),
+							},
+							heading.text,
+						),
+					)
+				: [h("div.tree-empty", null, "見出しがありません")]),
+		);
+	};
+
+	const onLinkClick = (event: MouseEvent) => {
+		const anchor = (event.target as HTMLElement).closest("a");
+		if (!anchor) return;
+		event.preventDefault();
+		const href = anchor.getAttribute("href") ?? "";
+		if (/^https?:/i.test(href)) {
+			api.openExternal(href).catch(console.error);
+		} else if (href.startsWith("#")) {
+			preview.querySelector(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`)?.scrollIntoView();
+		} else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+			const target = joinPath(dirName(path), decodeURIComponent(href.split(/[?#]/)[0]!));
+			if (target) ctx.openFile(target);
+		}
+	};
+
+	/** Render the editor's current text (unsaved edits included). */
+	const drawPreview = () => {
+		const source = editor.text();
+		if (source === rendered) return;
+		rendered = source;
+		const scroll = preview.scrollTop;
+		const result = renderMarkdown(source);
+		// Relative images are loaded from the workspace through the file API.
+		for (const image of result.article.querySelectorAll("img")) {
+			const src = image.getAttribute("src") ?? "";
+			if (/^(https?:|data:)/i.test(src)) continue;
+			const target = joinPath(dirName(path), decodeURIComponent(src.split(/[?#]/)[0]!));
+			if (target === null) image.removeAttribute("src");
+			else image.src = ctx.files.fileUrl(target);
+		}
+		result.article.addEventListener("click", onLinkClick);
+		preview.replaceChildren(result.article);
+		preview.scrollTop = scroll;
+		drawOutline(result.headings);
+		settled = result.settled;
+	};
+
+	const setMode = (next: "preview" | "source") => {
+		mode = next;
+		toggle.replaceChildren(
+			...(["preview", "source"] as const).map((each) =>
+				h(`button${each === mode ? ".active" : ""}`, { onClick: () => setMode(each) }, each === "preview" ? "プレビュー" : "編集"),
+			),
+		);
+		el.dataset.mode = mode;
+		outlineButton.hidden = mode !== "preview";
+		if (mode === "preview") drawPreview();
+		else {
+			find.close();
+			editor.focus();
+		}
+	};
+	setMode("preview");
+
+	const view: MarkdownTab = {
+		kind: "markdown",
+		title: baseName(path),
+		icon: iconFor(path),
+		path,
+		key: fileKey(ctx.files.id, path),
+		el,
+		settled: () => settled,
+		setMode,
+		setText: (text) => editor.setText(text),
+		async reload() {
+			await editor.load();
+			if (mode === "preview") drawPreview();
+		},
+		save: () => editor.save(),
+		find: () => (mode === "preview" ? find.open() : editor.find()),
+		focus: () => {
+			if (mode === "source") editor.focus();
+		},
+		goToLine(line, column, length) {
+			setMode("source");
+			editor.goToLine(line, column, length);
+		},
+		dispose: () => editor.dispose(),
+	};
+	return view;
+}
