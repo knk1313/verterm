@@ -1,0 +1,203 @@
+// Terminal tab: ghostty-web (libghostty's VT core compiled to WebAssembly, with
+// a canvas renderer) connected to a PTY in the Bun process over a WebSocket.
+//
+// NOTE on "libghostty": the native libghostty renderer that cmux embeds is a
+// macOS/Metal surface and cannot be hosted inside a webview, nor does it run on
+// Windows. ghostty-web uses the same Ghostty terminal-emulation core, so escape
+// sequence handling matches Ghostty, but drawing is done on a 2D canvas.
+
+import { FitAddon, init, Terminal } from "ghostty-web";
+import type { ClientBootstrap, TerminalStatus } from "../shared/config";
+import type { RootApi } from "./api";
+import { h } from "./dom";
+import { icons } from "./icons";
+import type { TabView } from "./layout";
+
+let wasmReady: Promise<void> | null = null;
+
+export interface TerminalTab extends TabView {
+	/** Everything the shell has printed so far (bounded); used by the smoke test. */
+	output(): string;
+	send(text: string): void;
+	whenReady: Promise<string>;
+	/** Latest working directory / process / ports reported by the server. */
+	status: TerminalStatus | null;
+}
+
+export interface TerminalHooks {
+	onTitle(view: TabView, title: string): void;
+	onBell(view: TabView): void;
+	/** The program in the terminal asked for attention (OSC 9 / 777 / 99). */
+	onNotify(view: TabView, title: string, body: string): void;
+	onStatus(view: TabView, status: TerminalStatus): void;
+}
+
+export function createTerminalTab(
+	boot: ClientBootstrap,
+	files: RootApi,
+	title: string,
+	hooks: TerminalHooks,
+): TerminalTab {
+	const { theme, terminal: options } = boot.config;
+	const host = h("div.terminal-host");
+	const el = h("div.terminal-view", null, host);
+
+	let term: Terminal | null = null;
+	let fit: FitAddon | null = null;
+	let socket: WebSocket | null = null;
+	let started = false;
+	let disposed = false;
+	let log = "";
+	const decoder = new TextDecoder();
+	let resolveReady!: (backend: string) => void;
+	let rejectReady!: (error: Error) => void;
+	const whenReady = new Promise<string>((resolve, reject) => {
+		resolveReady = resolve;
+		rejectReady = reject;
+	});
+	whenReady.catch(() => {});
+
+	const send = (message: unknown) => {
+		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+	};
+
+	const refit = () => {
+		if (!term || !fit || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
+		try {
+			fit.fit();
+		} catch {
+			// The renderer is not measurable yet; the ResizeObserver will retry.
+		}
+	};
+
+	let fitQueued = false;
+	const observer = new ResizeObserver(() => {
+		if (fitQueued) return;
+		fitQueued = true;
+		requestAnimationFrame(() => {
+			fitQueued = false;
+			refit();
+		});
+	});
+
+	const start = async () => {
+		wasmReady ??= init();
+		await wasmReady;
+		if (disposed) return;
+		term = new Terminal({
+			fontFamily: options.fontFamily,
+			fontSize: options.fontSize,
+			scrollback: options.scrollback,
+			cursorBlink: options.cursorBlink,
+			theme: {
+				background: theme.background,
+				foreground: options.foreground ?? theme.text,
+				cursor: theme.accent,
+				cursorAccent: theme.background,
+				selectionBackground: `${theme.accent}55`,
+				black: "#2a2a2a",
+				red: "#ff6b6b",
+				green: theme.accentSoft,
+				yellow: "#e6c452",
+				blue: "#5aa9e6",
+				magenta: "#c58af9",
+				cyan: "#4dd0c8",
+				white: "#cccccc",
+				brightBlack: "#6b6b6b",
+				brightRed: "#ff8a8a",
+				brightGreen: theme.accent,
+				brightYellow: "#ffd866",
+				brightBlue: "#7cc0ff",
+				brightMagenta: "#d9a9ff",
+				brightCyan: "#6fe7df",
+				brightWhite: "#f5f5f5",
+			},
+		});
+		fit = new FitAddon();
+		term.loadAddon(fit);
+		term.open(host);
+		refit();
+		observer.observe(host);
+
+		socket = files.ptySocket(term.cols, term.rows);
+		socket.addEventListener("message", (event) => {
+			if (typeof event.data === "string") {
+				const message = JSON.parse(event.data) as {
+					type: string;
+					backend?: string;
+					code?: number;
+					message?: string;
+					title?: string;
+					body?: string;
+					status?: TerminalStatus;
+				};
+				if (message.type === "status" && message.status) {
+					view.status = message.status;
+					hooks.onStatus(view, message.status);
+					return;
+				}
+				if (message.type === "notify") {
+					hooks.onNotify(view, message.title ?? "", message.body ?? "");
+					return;
+				}
+				if (message.type === "ready") {
+					resolveReady(message.backend ?? "");
+					// The grid may have been resized while the socket was connecting.
+					if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
+				} else if (message.type === "exit") {
+					term?.write(`\r\n\x1b[2m[プロセスが終了しました (code ${message.code ?? "?"})]\x1b[0m\r\n`);
+				} else if (message.type === "error") {
+					term?.write(`\r\n\x1b[31m[Green] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
+					rejectReady(new Error(message.message));
+				}
+				return;
+			}
+			const bytes = new Uint8Array(event.data as ArrayBuffer);
+			term?.write(bytes);
+			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
+		});
+		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
+		socket.addEventListener("close", () => rejectReady(new Error("websocket closed before ready")));
+
+		term.onData((data) => send({ type: "input", data }));
+		term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+		term.onTitleChange((title) => {
+			if (title) hooks.onTitle(view, title);
+		});
+		term.onBell(() => hooks.onBell(view));
+		term.focus();
+	};
+
+	const view: TerminalTab = {
+		kind: "terminal",
+		title,
+		icon: icons.terminal,
+		el,
+		whenReady,
+		status: null,
+		output: () => log,
+		send: (text) => send({ type: "input", data: text }),
+		onShow() {
+			if (!started) {
+				started = true;
+				start().catch((error) => {
+					console.error(error);
+					rejectReady(error instanceof Error ? error : new Error(String(error)));
+					host.replaceChildren(h("div.viewer-error", null, `ターミナルを初期化できません: ${error}`));
+				});
+			} else {
+				refit();
+			}
+		},
+		focus() {
+			term?.focus();
+		},
+		dispose() {
+			disposed = true;
+			observer.disconnect();
+			socket?.close();
+			term?.dispose();
+		},
+	};
+	return view;
+}
