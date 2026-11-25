@@ -20,7 +20,6 @@ export interface Sidebar {
 
 export interface SidebarHooks {
 	openBrowser(url: string): void;
-	openExternal(url: string): void;
 }
 
 function workspaceRow(
@@ -40,8 +39,13 @@ function workspaceRow(
 	};
 
 	// "claude · Running" for an agent, "npm · Running" for any other foreground command.
-	const running = activity.agent ?? activity.process;
-	const state = activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
+	// When the agent reports its own state through hooks, that is exact;
+	// otherwise the state is inferred from the process and its output.
+	const reported = activity.agentState;
+	const REPORTED = { running: "実行中", waiting: "入力待ち", done: "完了" } as const;
+	const running = reported ? reported.agent.replace(/^./, (first) => first.toUpperCase()) : (activity.agent ?? activity.process);
+	const state = reported ? REPORTED[reported.state] : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
+	const statusClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : activity.busy ? ".busy" : "";
 
 	const row = h(
 		`div.workspace${active ? ".active" : ""}`,
@@ -54,7 +58,7 @@ function workspaceRow(
 		),
 		running
 			? h(
-					`div.workspace-meta.status${activity.busy ? ".busy" : ""}`,
+					`div.workspace-meta.status${statusClass}`,
 					null,
 					h("span.workspace-icon", { html: icons.bolt }),
 					`${running} · ${state}`,
@@ -74,7 +78,7 @@ function workspaceRow(
 			? h(
 					"div.workspace-meta",
 					null,
-					h("button.chip", { title: pr.title, onClick: stop(() => hooks.openExternal(pr.url)) }, `PR #${pr.number}`),
+					h("button.chip", { title: pr.title, onClick: stop(() => hooks.openBrowser(pr.url)) }, `PR #${pr.number}`),
 					pr.draft ? "下書き" : pr.state === "OPEN" ? "オープン" : pr.state === "MERGED" ? "マージ済み" : "クローズ",
 				)
 			: null,
@@ -159,7 +163,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	dragHandle($("sidebar-resizer"), "x", () => {
 		const start = sidebar.getBoundingClientRect().width;
 		return (delta) => {
-			sidebar.style.width = `${Math.min(640, Math.max(190, start + delta))}px`;
+			sidebar.style.width = `${Math.min(640, Math.max(170, start + delta))}px`;
 		};
 	});
 	const filePanel = $("filepanel");
@@ -167,7 +171,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		const start = filePanel.getBoundingClientRect().width;
 		// The handle is on the panel's left edge: dragging left makes it wider.
 		return (delta) => {
-			filePanel.style.width = `${Math.min(720, Math.max(190, start - delta))}px`;
+			filePanel.style.width = `${Math.min(720, Math.max(210, start - delta))}px`;
 		};
 	});
 

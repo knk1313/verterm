@@ -123,6 +123,8 @@ export function terminalSocketHandler(
 					setCwd(terminal, found.cwd ?? terminal.reportedCwd);
 					terminal.status.process = found.foreground;
 					terminal.status.agent = found.agent;
+					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.
+					if (found.foreground === null) terminal.status.agentState = null;
 					if (withPorts) terminal.status.ports = found.ports;
 				}
 				terminal.status.busy = terminal.status.process !== null && now - terminal.lastOutputAt < BUSY_WINDOW_MS;
@@ -168,7 +170,7 @@ export function terminalSocketHandler(
 					scanner: new OscScanner(),
 					lastOutputAt: 0,
 					reportedCwd: null,
-					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, ports: [] },
+					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
 				};
 				setCwd(terminal, socket.data.cwd);
@@ -188,6 +190,9 @@ export function terminalSocketHandler(
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
+						} else if (event.type === "agent") {
+							terminal.status.agentState = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
+							pushStatus(terminal);
 						} else {
 							terminal.reportedCwd = event.path;
 							setCwd(terminal, event.path);

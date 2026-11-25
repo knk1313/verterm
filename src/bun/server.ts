@@ -18,13 +18,15 @@ import type {
 	RestoredSession,
 	SessionState,
 	SmokeReport,
+	LayoutState,
 } from "../shared/config";
 import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from "./files";
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
+import { claudeHooksRegistered, enableClaudeHooks } from "./agent-hooks";
 import { isDirectory } from "./settings";
-import { usageReport } from "./usage";
+import { enableClaudeLimits, usageReport } from "./usage";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
@@ -47,6 +49,9 @@ export interface ServerOptions {
 	/** Previous session to offer to the view, or null (first run, smoke run, explicit workspace). */
 	loadSession: () => SessionState | null;
 	saveSession: (session: SessionState) => void;
+	/** The panes and tabs last used in a folder, and the hook that records them. */
+	projectLayout: (path: string) => LayoutState | null;
+	saveProjects: (workspaces: SessionState["workspaces"]) => void;
 }
 
 const json = (value: unknown, status = 200) =>
@@ -67,11 +72,6 @@ const STATIC_TYPES: Record<string, string> = {
 	".svg": "image/svg+xml",
 };
 
-async function serveStatic(viewsDir: string, pathname: string): Promise<Response> {
-	const base = resolve(viewsDir);
-	const target = resolve(base, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
-	if (!target.startsWith(base + sep)) return fail(403, "forbidden");
-	const file = Bun.file(target);
 // The app's own page: scripts only from the app itself (no inline handlers,
 // no javascript: URLs), so a hole in the Markdown sanitizer cannot run code
 // with access to the API. Styles are inline in many libraries; images and the
@@ -90,6 +90,11 @@ const PAGE_CSP = [
 	"form-action 'none'",
 ].join("; ");
 
+async function serveStatic(viewsDir: string, pathname: string): Promise<Response> {
+	const base = resolve(viewsDir);
+	const target = resolve(base, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
+	if (!target.startsWith(base + sep)) return fail(403, "forbidden");
+	const file = Bun.file(target);
 	if (!(await file.exists())) return fail(404, "not found");
 	const type = STATIC_TYPES[extname(target).toLowerCase()];
 	return new Response(file, {
@@ -218,6 +223,30 @@ export function startServer(options: ServerOptions) {
 				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
 			}
 
+			case "/api/agent-hooks": {
+				// Edits the user's Claude Code settings: only on their click, never in a smoke run.
+				if (!isPost) return json({ claude: options.demo ? false : await claudeHooksRegistered() });
+				if (options.demo) return fail(400, "見本の表示中は登録しません");
+				try {
+					await enableClaudeHooks();
+					return json({ claude: true });
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
+			case "/api/usage/claude-limits": {
+				// Edits the user's Claude Code settings: only on their click, never in a smoke run.
+				if (!isPost) return fail(405, "method not allowed");
+				if (options.demo) return fail(400, "見本の表示中は登録しません");
+				try {
+					await enableClaudeLimits();
+					return json({ ok: true });
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
 			case "/api/usage":
 				if (!config.usage.show) return json({ fetchedAt: Date.now(), providers: [] });
 				return json(await usageReport(options.demo, query.get("refresh") === "1"));
@@ -246,11 +275,17 @@ export function startServer(options: ServerOptions) {
 				return json({ ok: true });
 			}
 
+			case "/api/project-layout": {
+				const root = roots.path(rootId);
+				return root ? json({ layout: options.projectLayout(root) }) : fail(404, "unknown root");
+			}
+
 			case "/api/session": {
 				if (request.method === "PUT") {
 					const session = (await request.json()) as SessionState;
 					if (session?.version !== 1 || !Array.isArray(session.workspaces)) return fail(400, "bad session");
 					options.saveSession(session);
+					options.saveProjects(session.workspaces);
 					return json({ ok: true });
 				}
 				// The session file is the user's own record of folders they had
@@ -295,6 +330,12 @@ export function startServer(options: ServerOptions) {
 				return serveStatic(options.viewsDir, pathname);
 			}
 			if (searchParams.get("t") !== options.token) return fail(401, "bad token");
+			// Even with the token, only the app's own page may call: a web page
+			// that learned it (or guessed the port) is another origin.
+			const origin = request.headers.get("origin");
+			if (origin !== null && origin !== `http://127.0.0.1:${srv.port}` && origin !== `http://localhost:${srv.port}`) {
+				return fail(403, "bad origin");
+			}
 
 			if (pathname === "/ws/pty") {
 				// A restored terminal asks for the directory it was in. Any existing
@@ -324,9 +365,3 @@ export function startServer(options: ServerOptions) {
 		stop: () => server.stop(true),
 	};
 }
-			// Even with the token, only the app's own page may call: a web page
-			// that learned it (or guessed the port) is another origin.
-			const origin = request.headers.get("origin");
-			if (origin !== null && origin !== `http://127.0.0.1:${srv.port}` && origin !== `http://localhost:${srv.port}`) {
-				return fail(403, "bad origin");
-			}

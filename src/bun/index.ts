@@ -6,8 +6,10 @@ import { dirname, join, resolve } from "node:path";
 import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { installApplicationMenu } from "./menu";
+import { installAgentHook } from "./agent-hooks";
+import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
-import { defaultConfig, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
+import { defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
 
 // GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.GREEN_SMOKE === "1";
@@ -66,9 +68,16 @@ const server = startServer({
 	saveSession: (session) => {
 		if (!smoke && !process.env.GREEN_WORKSPACE) saveSession(session);
 	},
+	projectLayout: (path) => projectLayout(path, smoke),
+	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
 });
 
 installApplicationMenu();
+// Smoke runs leave the user's ~/.green alone.
+if (!smoke) {
+	void installClaudeHook();
+	void installAgentHook();
+}
 
 new BrowserWindow({
 	title: "Green",

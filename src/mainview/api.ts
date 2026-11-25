@@ -2,6 +2,7 @@ import type {
 	ClientBootstrap,
 	FsOperation,
 	GreenConfig,
+	LayoutState,
 	GitStatus,
 	PullRequest,
 	RestoredSession,
@@ -85,9 +86,14 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	agentHooks: () => request<{ claude: boolean }>("/api/agent-hooks"),
+	enableAgentHooks: () => request<{ claude: boolean }>("/api/agent-hooks", {}, post()),
+	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: GreenConfig) =>
 		request<{ config: GreenConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
+	/** The panes and tabs last used in this folder, if it was open before. */
+	projectLayout: async (rootId: string) => (await request<{ layout: LayoutState | null }>("/api/project-layout", { root: rootId })).layout,
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
 	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
 	saveSession: (session: SessionState) =>

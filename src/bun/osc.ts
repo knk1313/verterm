@@ -6,10 +6,13 @@
 //   OSC 99 ; <meta> ; <body>            notification (kitty style, body only)
 //   OSC 7 ; file://host/<path>          working directory
 //   OSC 9 ; 9 ; <path>                  working directory (Windows Terminal style)
+//   OSC 7777 ; green-agent ; <agent> ; <state>   an agent's hook reporting its state
+//                                       (running / waiting / done / exit; Green's own)
 
 export type OscEvent =
 	| { type: "notify"; title: string; body: string }
-	| { type: "cwd"; path: string };
+	| { type: "cwd"; path: string }
+	| { type: "agent"; agent: string; state: "running" | "waiting" | "done" | "exit" };
 
 const ESC = 0x1b;
 const BEL = 0x07;
@@ -39,6 +42,11 @@ function interpret(payload: string): OscEvent | null {
 	if (code === "777") {
 		const [kind, title = "", ...body] = rest.split(";");
 		return kind === "notify" ? { type: "notify", title, body: body.join(";") } : null;
+	}
+	if (code === "7777") {
+		const [kind, agent = "", state = ""] = rest.split(";");
+		if (kind !== "green-agent" || !/^[\w.-]{1,24}$/.test(agent)) return null;
+		return state === "running" || state === "waiting" || state === "done" || state === "exit" ? { type: "agent", agent, state } : null;
 	}
 	if (code === "99") {
 		const body = rest.slice(rest.indexOf(";") + 1);
