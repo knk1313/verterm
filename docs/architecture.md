@@ -18,14 +18,17 @@
 green.config.ts          既定の設定（色、フォント、シェル、ショートカット）
 electrobun.config.ts     ビルド設定（同梱するファイルの一覧）
 src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
+src/shared/color.ts      #rrggbb の色の読み取り
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定と前回のフォルダーの読み書き
+  green-home.ts          ~/.green の場所と、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、ツリーの一覧、git のブランチ
   files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除
   git.ts                 git の状態、差分、プルリクエスト
-  usage.ts               AI の使用量（ログと gh から集める）
+  usage/                 AI の使用量（Claude、Codex、Copilot ごとに、ログと gh から集める）
+  claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
   osc.ts                 通知とフォルダー変更のエスケープシーケンスの検出
@@ -37,11 +40,12 @@ src/mainview/            画面（WebView）
   index.ts               起動。各部品をつなぐ
   workspaces.ts          ワークスペースの追加・切り替え、タブを開く処理
   layout.ts              ペインの分割ツリーとタブ
+  tab-drag.ts            タブのドラッグ（ポインターの追跡と、落とす先の表示）
   sidebar.ts             左のワークスペース一覧と、右のパネルの切り替え
   explorer.ts            ファイルツリーとファイル操作
   search-panel.ts        全文検索のパネル
   git-panel.ts           変更一覧のパネル
-  settings.ts            設定の画面
+  settings/              設定の画面（ページの定義、入力部品、ウィンドウ）
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   usage.ts               使用量のパネル
