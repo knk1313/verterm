@@ -1,0 +1,494 @@
+// One workspace's pane layout: a binary tree of splits whose leaves are panes,
+// each pane holding a strip of tabs (terminals and file previews).
+
+import { h, iconButton } from "./dom";
+import { dragHandle } from "./drag";
+import { toast } from "./overlay";
+import { icons } from "./icons";
+
+export interface TabView {
+	kind: "terminal" | "markdown" | "pdf" | "image" | "text" | "diff" | "browser";
+	title: string;
+	icon: string;
+	/** Root-relative path for file tabs. */
+	path?: string;
+	/** Identity used to avoid opening the same thing twice (root + path, diff, ...). */
+	key?: string;
+	/** Unsaved edits. */
+	dirty?: boolean;
+	el: HTMLElement;
+	onShow?(): void;
+	/** The tab stopped being visible (another tab or workspace is in front). */
+	onHide?(): void;
+	/** Open the tab's find UI. */
+	find?(): void;
+	save?(): Promise<void>;
+	/** Scroll to a 1-based line, optionally selecting a range on it. */
+	goToLine?(line: number, column?: number, length?: number): void;
+	focus?(): void;
+	dispose?(): void;
+	/** Re-read the file from disk (file tabs only). */
+	reload?(): Promise<void>;
+	/** Last seen modification time, used by auto-reload. */
+	mtimeMs?: number;
+}
+
+interface Tab {
+	view: TabView;
+	attention: boolean;
+}
+
+interface Pane {
+	type: "pane";
+	parent: Split | null;
+	el: HTMLElement;
+	tabsEl: HTMLElement;
+	bodyEl: HTMLElement;
+	emptyEl: HTMLElement;
+	tabs: Tab[];
+	active: Tab | null;
+}
+
+interface Split {
+	type: "split";
+	parent: Split | null;
+	/** "row" = children side by side, "column" = stacked. */
+	direction: "row" | "column";
+	a: LayoutNode;
+	b: LayoutNode;
+	/** Share of the space given to `a` (0..1). */
+	ratio: number;
+	el: HTMLElement;
+}
+
+type LayoutNode = Pane | Split;
+
+export type Direction = "left" | "right" | "up" | "down";
+
+export interface LayoutHooks {
+	/** Create a terminal tab (the layout opens it in the focused pane). */
+	createTerminal(): TabView;
+	/** The focused pane or its active tab changed. */
+	onChange(): void;
+}
+
+const MIN_PANE = 90;
+
+export class PaneLayout {
+	readonly el = h("div.layout");
+	private root: LayoutNode;
+	private focused: Pane;
+	private closeWarned: TabView | null = null;
+
+	constructor(private hooks: LayoutHooks) {
+		this.focused = this.createPane();
+		this.root = this.focused;
+		this.render();
+	}
+
+	get activeView(): TabView | null {
+		return this.focused.active?.view ?? null;
+	}
+
+	get hasAttention(): boolean {
+		return this.panes().some((pane) => pane.tabs.some((tab) => tab.attention));
+	}
+
+	get paneCount(): number {
+		return this.panes().length;
+	}
+
+	get tabCount(): number {
+		return this.panes().reduce((sum, pane) => sum + pane.tabs.length, 0);
+	}
+
+	/** Active tab of every pane (the ones currently on screen). */
+	visibleViews(): TabView[] {
+		return this.panes().flatMap((pane) => (pane.active ? [pane.active.view] : []));
+	}
+
+	/** Called when this workspace becomes the visible one. */
+	show() {
+		for (const pane of this.panes()) pane.active?.view.onShow?.();
+		this.focused.active?.view.focus?.();
+	}
+
+	/** Called when another workspace takes over the screen. */
+	hide() {
+		for (const pane of this.panes()) pane.active?.view.onHide?.();
+	}
+
+	views(): TabView[] {
+		return this.panes().flatMap((pane) => pane.tabs.map((tab) => tab.view));
+	}
+
+	/** Unread-attention views, in pane order. */
+	attentionViews(): TabView[] {
+		return this.panes().flatMap((pane) => pane.tabs.filter((tab) => tab.attention).map((tab) => tab.view));
+	}
+
+	/** Bring a specific tab to the front and focus its pane. */
+	revealView(view: TabView): boolean {
+		const pane = this.paneOf(view);
+		const tab = pane?.tabs.find((candidate) => candidate.view === view);
+		if (!pane || !tab) return false;
+		this.focus(pane);
+		this.activate(pane, tab);
+		return true;
+	}
+
+	/** Redraw a tab after its title or dirty state changed. */
+	refresh(view: TabView) {
+		const pane = this.paneOf(view);
+		if (pane) this.renderTabs(pane);
+		this.hooks.onChange();
+	}
+
+	/** Open a view in a new pane to the right of the focused one. */
+	openBeside(view: TabView) {
+		this.splitWith("row", () => this.open(view));
+	}
+
+	newTerminal() {
+		this.open(this.hooks.createTerminal());
+	}
+
+	/** Split the focused pane; the new pane starts with a fresh terminal. */
+	split(direction: "row" | "column") {
+		this.splitWith(direction, () => this.newTerminal());
+	}
+
+	private splitWith(direction: "row" | "column", fill: () => void) {
+		const target = this.focused;
+		const rect = target.el.getBoundingClientRect();
+		const size = direction === "row" ? rect.width : rect.height;
+		if (size > 0 && size < MIN_PANE * 2) {
+			fill(); // too small to halve: use the existing pane
+			return;
+		}
+
+		const pane = this.createPane();
+		const split: Split = {
+			type: "split",
+			parent: target.parent,
+			direction,
+			a: target,
+			b: pane,
+			ratio: 0.5,
+			el: h(`div.split.${direction}`),
+		};
+		this.replace(target, split);
+		target.parent = split;
+		pane.parent = split;
+		this.focused = pane;
+		this.render();
+		fill();
+	}
+
+	open(view: TabView) {
+		const pane = this.focused;
+		const tab: Tab = { view, attention: false };
+		const at = pane.active ? pane.tabs.indexOf(pane.active) + 1 : pane.tabs.length;
+		pane.tabs.splice(at, 0, tab);
+		view.el.classList.add("tab-view");
+		view.el.hidden = true;
+		pane.bodyEl.append(view.el);
+		this.activate(pane, tab);
+	}
+
+	/** The open tab with this identity, if any. */
+	findByKey(key: string): TabView | null {
+		return this.views().find((view) => view.key === key) ?? null;
+	}
+
+	/** Close the active tab; an emptied pane collapses into its neighbour. */
+	closeActive() {
+		if (this.focused.active) this.close(this.focused, this.focused.active);
+		else this.closePane(this.focused);
+	}
+
+	cycleTab(delta: number) {
+		const pane = this.focused;
+		if (!pane.active || pane.tabs.length < 2) return;
+		const next = (pane.tabs.indexOf(pane.active) + delta + pane.tabs.length) % pane.tabs.length;
+		this.activate(pane, pane.tabs[next]!);
+	}
+
+	selectTab(index: number) {
+		const tab = this.focused.tabs[Math.min(index, this.focused.tabs.length - 1)];
+		if (tab) this.activate(this.focused, tab);
+	}
+
+	/** Move focus to the nearest pane in the given direction. */
+	focusDirection(direction: Direction) {
+		const from = this.focused.el.getBoundingClientRect();
+		const horizontal = direction === "left" || direction === "right";
+		let best: Pane | null = null;
+		let bestScore = Number.POSITIVE_INFINITY;
+		for (const pane of this.panes()) {
+			if (pane === this.focused) continue;
+			const rect = pane.el.getBoundingClientRect();
+			const gap =
+				direction === "left"
+					? from.left - rect.right
+					: direction === "right"
+						? rect.left - from.right
+						: direction === "up"
+							? from.top - rect.bottom
+							: rect.top - from.bottom;
+			if (gap < -1) continue; // not on that side
+			// Prefer panes that overlap on the other axis, then the closest one.
+			const overlap = horizontal
+				? Math.min(from.bottom, rect.bottom) - Math.max(from.top, rect.top)
+				: Math.min(from.right, rect.right) - Math.max(from.left, rect.left);
+			const offset = horizontal ? Math.abs(rect.top - from.top) : Math.abs(rect.left - from.left);
+			const score = gap * 4 + (overlap > 0 ? 0 : 10_000) + offset;
+			if (score < bestScore) {
+				bestScore = score;
+				best = pane;
+			}
+		}
+		if (best) {
+			this.focus(best);
+			best.active?.view.focus?.();
+		}
+	}
+
+	setTitle(view: TabView, title: string) {
+		if (view.title === title) return;
+		view.title = title;
+		this.refresh(view);
+	}
+
+	/** Flag a tab (terminal bell) until the user looks at it. */
+	markAttention(view: TabView, visible: boolean) {
+		const pane = this.paneOf(view);
+		const tab = pane?.tabs.find((candidate) => candidate.view === view);
+		if (!pane || !tab) return;
+		if (visible && pane.active === tab && pane === this.focused && document.hasFocus()) return;
+		tab.attention = true;
+		this.renderTabs(pane);
+		this.hooks.onChange();
+	}
+
+	dispose() {
+		for (const pane of this.panes()) {
+			for (const tab of pane.tabs) tab.view.dispose?.();
+		}
+		this.el.remove();
+	}
+
+	// ── internals ──────────────────────────────────────────
+
+	private panes(node: LayoutNode = this.root): Pane[] {
+		return node.type === "pane" ? [node] : [...this.panes(node.a), ...this.panes(node.b)];
+	}
+
+	private paneOf(view: TabView) {
+		return this.panes().find((pane) => pane.tabs.some((tab) => tab.view === view));
+	}
+
+	private createPane(): Pane {
+		const tabsEl = h("div.tabs", { role: "tablist" });
+		const bodyEl = h("div.pane-body");
+		const emptyEl = h(
+			"div.pane-empty",
+			null,
+			h("p", null, "ファイルを開くか、ターミナルを起動します"),
+			h("button.primary", { onClick: () => this.newTerminal() }, "新しいターミナル"),
+		);
+		bodyEl.append(emptyEl);
+		const pane: Pane = {
+			type: "pane",
+			parent: null,
+			el: h("section.pane"),
+			tabsEl,
+			bodyEl,
+			emptyEl,
+			tabs: [],
+			active: null,
+		};
+		const act = (run: () => void) => () => {
+			this.focus(pane);
+			run();
+		};
+		const actions = h(
+			"div.pane-actions",
+			null,
+			iconButton(icons.plus, "新しいターミナル", act(() => this.newTerminal())),
+			iconButton(icons.splitRight, "右に分割", act(() => this.split("row"))),
+			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
+		);
+		pane.el.append(h("header.pane-head", null, tabsEl, actions), bodyEl);
+		pane.el.addEventListener("mousedown", () => this.focus(pane), true);
+		pane.el.addEventListener("focusin", () => this.focus(pane));
+		return pane;
+	}
+
+	private replace(old: LayoutNode, next: LayoutNode) {
+		const parent = old.parent;
+		next.parent = parent;
+		if (!parent) this.root = next;
+		else if (parent.a === old) parent.a = next;
+		else parent.b = next;
+	}
+
+	private focus(pane: Pane) {
+		if (this.focused === pane) return;
+		this.focused = pane;
+		// Looking at a pane acknowledges whatever its front tab was flagging.
+		if (pane.active?.attention) {
+			pane.active.attention = false;
+			this.renderTabs(pane);
+		}
+		this.markFocus();
+		this.hooks.onChange();
+	}
+
+	private markFocus() {
+		for (const each of this.panes()) each.el.classList.toggle("focused", each === this.focused);
+	}
+
+	private activate(pane: Pane, tab: Tab) {
+		const previous = pane.active;
+		pane.active = tab;
+		tab.attention = false;
+		for (const each of pane.tabs) each.view.el.hidden = each !== tab;
+		if (previous && previous !== tab) previous.view.onHide?.();
+		pane.emptyEl.hidden = true;
+		this.renderTabs(pane);
+		tab.view.onShow?.();
+		tab.view.focus?.();
+		this.hooks.onChange();
+	}
+
+	private close(pane: Pane, tab: Tab) {
+		const index = pane.tabs.indexOf(tab);
+		if (index < 0) return;
+		// Unsaved edits: the first close only warns, a second one within a few
+		// seconds discards. (No modal: webview confirm() is not reliable everywhere.)
+		if (tab.view.dirty && this.closeWarned !== tab.view) {
+			this.closeWarned = tab.view;
+			setTimeout(() => {
+				if (this.closeWarned === tab.view) this.closeWarned = null;
+			}, 4000);
+			toast(`「${tab.view.title}」に未保存の変更があります。もう一度閉じると破棄します。`);
+			return;
+		}
+		pane.tabs.splice(index, 1);
+		tab.view.dispose?.();
+		tab.view.el.remove();
+		if (pane.active === tab) {
+			pane.active = null;
+			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+			if (next) {
+				this.activate(pane, next);
+				return;
+			}
+			this.closePane(pane);
+			return;
+		}
+		this.renderTabs(pane);
+		this.hooks.onChange();
+	}
+
+	private closePane(pane: Pane) {
+		for (const tab of pane.tabs) {
+			tab.view.dispose?.();
+			tab.view.el.remove();
+		}
+		pane.tabs = [];
+		pane.active = null;
+		const parent = pane.parent;
+		if (!parent) {
+			// Last pane of the workspace: keep it, showing the empty state.
+			pane.emptyEl.hidden = false;
+			this.renderTabs(pane);
+			this.hooks.onChange();
+			return;
+		}
+		const sibling = parent.a === pane ? parent.b : parent.a;
+		this.replace(parent, sibling);
+		if (this.focused === pane) this.focused = this.panes(sibling)[0]!;
+		this.render();
+		this.focused.active?.view.focus?.();
+		this.hooks.onChange();
+	}
+
+	private renderTabs(pane: Pane) {
+		pane.tabsEl.replaceChildren(
+			...pane.tabs.map((tab) => {
+				const el = h(
+					"div.tab",
+					{ role: "tab", title: tab.view.path ?? tab.view.title },
+					h("span.tab-icon", { html: tab.view.icon }),
+					h("span.tab-title", null, tab.view.title),
+					tab.attention ? h("span.tab-dot") : null,
+					tab.view.dirty ? h("span.tab-dirty", { title: "未保存" }) : null,
+					h("button.tab-close", {
+						title: "閉じる",
+						html: icons.close,
+						onMousedown: (event: MouseEvent) => event.stopPropagation(),
+						onClick: (event: MouseEvent) => {
+							event.stopPropagation();
+							this.close(pane, tab);
+						},
+					}),
+				);
+				if (tab === pane.active) el.classList.add("active");
+				el.addEventListener("mousedown", (event) => {
+					if (event.button === 1) {
+						event.preventDefault();
+						this.close(pane, tab);
+					} else if (event.button === 0) {
+						this.activate(pane, tab);
+					}
+				});
+				return el;
+			}),
+		);
+		pane.tabsEl.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		// cmux-style ring around a pane that is waiting for attention.
+		pane.el.classList.toggle("attention", pane.tabs.some((tab) => tab.attention));
+	}
+
+	/** Rebuild the DOM tree from the layout tree (pane elements are reused). */
+	private render() {
+		const build = (node: LayoutNode): HTMLElement => {
+			if (node.type === "pane") {
+				node.el.style.flex = "";
+				return node.el;
+			}
+			const a = build(node.a);
+			const b = build(node.b);
+			const apply = () => {
+				a.style.flex = `${node.ratio} 1 0`;
+				b.style.flex = `${1 - node.ratio} 1 0`;
+			};
+			apply();
+			node.el.replaceChildren(a, this.resizer(node, apply), b);
+			return node.el;
+		};
+		const top = build(this.root);
+		top.style.flex = "1 1 0";
+		this.el.replaceChildren(top);
+		this.markFocus();
+		for (const pane of this.panes()) pane.active?.view.onShow?.();
+	}
+
+	private resizer(split: Split, apply: () => void): HTMLElement {
+		const row = split.direction === "row";
+		const handle = h(`div.resizer.${row ? "vertical" : "horizontal"}`);
+		dragHandle(handle, row ? "x" : "y", () => {
+			const rect = split.el.getBoundingClientRect();
+			const total = row ? rect.width : rect.height;
+			const start = split.ratio * total;
+			const min = Math.min(MIN_PANE, total / 2);
+			return (delta) => {
+				split.ratio = Math.min(total - min, Math.max(min, start + delta)) / total;
+				apply();
+			};
+		});
+		return handle;
+	}
+}
