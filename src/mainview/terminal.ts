@@ -87,7 +87,11 @@ export function createTerminalTab(
 	const refit = () => {
 		if (!term || !fit || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
 		try {
-			fit.fit();
+			// Not fit.fit(): it drops any call made within 50 ms of the previous
+			// resize, and nothing asks again, so a pane that settles in two steps
+			// (startup, a restored layout, a drag) kept a stale, narrow grid.
+			const size = fit.proposeDimensions();
+			if (size && (size.cols !== term.cols || size.rows !== term.rows)) term.resize(size.cols, size.rows);
 		} catch {
 			// The renderer is not measurable yet; the ResizeObserver will retry.
 		}
@@ -252,11 +256,6 @@ export function createTerminalTab(
 			// Setting the option starts the blink everywhere; only the focused terminal may blink.
 			term.renderer?.setCursorBlink(document.activeElement === term.textarea && options.cursorBlink);
 			refit();
-			// ghostty-web's fit ignores calls for 50 ms after a resize: ask once more.
-			setTimeout(() => {
-				refit();
-				renderer?.poke();
-			}, 80);
 			renderer?.poke();
 		},
 		clear() {
