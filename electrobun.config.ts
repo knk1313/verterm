@@ -35,6 +35,9 @@ export default {
 		views: {
 			mainview: {
 				entrypoint: "src/mainview/index.ts",
+				// The view bundles an editor, a PDF renderer and a diagram library;
+				// minifying cuts what the webview has to parse on every launch.
+				minify: true,
 			},
 		},
 		copy: {
