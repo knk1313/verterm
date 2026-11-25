@@ -1,10 +1,20 @@
 // cmux-style workspaces: each one is a folder with its own pane layout, file
 // tree and row in the sidebar. Terminals of hidden workspaces keep running.
 
-import type { ClientBootstrap, GitStatus, PullRequest, RootInfo, TerminalStatus } from "../shared/config";
+import type {
+	ClientBootstrap,
+	GitStatus,
+	LayoutState,
+	PullRequest,
+	RootInfo,
+	SessionState,
+	TabState,
+	TerminalStatus,
+} from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { PaneLayout, type TabView } from "./layout";
+import { normalizePath } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
@@ -69,8 +79,11 @@ export class WorkspaceManager {
 		return this.active;
 	}
 
-	/** Open a workspace on `root` (default: same folder as the current one) with one terminal. */
-	create(root: RootInfo = this.current.root): { workspace: Workspace; terminal: TerminalTab } {
+	/**
+	 * Open a workspace on `root` (default: same folder as the current one).
+	 * It starts with one terminal, or with `saved` tabs and splits from a previous run.
+	 */
+	create(root: RootInfo = this.current.root, saved?: LayoutState): { workspace: Workspace; terminal: TerminalTab } {
 		const files = api.forRoot(root.id);
 		let lastTerminal!: TerminalTab;
 		const workspace: Workspace = {
@@ -92,7 +105,8 @@ export class WorkspaceManager {
 		this.stage.append(workspace.layout.el);
 		workspace.explorer.refresh().catch(console.error);
 		this.switchTo(workspace);
-		workspace.layout.newTerminal();
+		const restored = saved ? workspace.layout.restore(saved, (tab) => this.restoreTab(workspace, tab)) : false;
+		if (!restored) workspace.layout.newTerminal();
 		return { workspace, terminal: lastTerminal };
 	}
 
@@ -155,16 +169,50 @@ export class WorkspaceManager {
 			jump(existing);
 			return { view: existing, loaded: Promise.resolve() };
 		}
+		const { view, loaded } = this.createFileView(workspace, path);
+		this.place(workspace, view);
+		void loaded.then(() => jump(view));
+		return { view, loaded };
+	}
+
+	/** Build a file tab and start loading it (the caller puts it in a pane). */
+	private createFileView(workspace: Workspace, path: string): OpenedFile {
 		const files = workspace.files;
 		const view = createFileTab(path, this.viewerContext(workspace));
-		workspace.layout.open(view);
 		const loaded = (async () => {
 			await view.reload?.();
 			view.mtimeMs = (await files.stat(path).catch(() => null))?.mtimeMs;
-			jump(view);
 		})();
 		loaded.catch(console.error);
 		return { view, loaded };
+	}
+
+	/** Put a viewer in a pane, keeping the terminal visible if so configured. */
+	private place(workspace: Workspace, view: TabView) {
+		if (this.boot.config.preview.openBeside) workspace.layout.openAlongsideTerminal(view);
+		else workspace.layout.open(view);
+	}
+
+	/** Recreate a tab remembered from the previous run. */
+	private restoreTab(workspace: Workspace, tab: TabState): TabView | null {
+		switch (tab.kind) {
+			case "terminal":
+				return this.createTerminal(workspace, tab.cwd);
+			case "file":
+				return this.createFileView(workspace, tab.path).view;
+			case "diff": {
+				const view = createDiffTab(tab.path, this.viewerContext(workspace));
+				void view.reload?.();
+				return view;
+			}
+			case "browser":
+				return createBrowserTab(tab.url, this.viewerContext(workspace));
+		}
+	}
+
+	/** Everything needed to reopen the window as it is now. */
+	snapshot(): SessionState["workspaces"] {
+		return this.list.map((workspace) => ({ root: workspace.root.path, layout: workspace.layout.serialize() }));
 	}
 
 	/** Show a file's changes against HEAD. */
@@ -175,7 +223,7 @@ export class WorkspaceManager {
 			return { view: existing, loaded: existing.reload?.() ?? Promise.resolve() };
 		}
 		const view = createDiffTab(path, this.viewerContext(workspace));
-		workspace.layout.open(view);
+		this.place(workspace, view);
 		const loaded = view.reload?.() ?? Promise.resolve();
 		loaded.catch(console.error);
 		return { view, loaded };
@@ -233,27 +281,71 @@ export class WorkspaceManager {
 		};
 	}
 
-	private createTerminal(workspace: Workspace): TerminalTab {
-		return createTerminalTab(this.boot, workspace.files, workspace.root.display, {
-			onTitle: (view, title) => workspace.layout.setTitle(view, title),
-			onBell: (view) => workspace.layout.markAttention(view, workspace === this.active),
-			onNotify: (view, title, body) => {
-				if (this.notifications.add(workspace, view, title, body)) {
-					workspace.layout.markAttention(view, workspace === this.active);
-				}
+	private createTerminal(workspace: Workspace, startDirectory: string | null = null): TerminalTab {
+		// Per-terminal memo of "is this text a file?" answers, so hovering a
+		// screenful of paths does not ask the server over and over.
+		const known = new Map<string, Promise<string | null>>();
+		const title = workspace.root.display;
+		return createTerminalTab(
+			this.boot,
+			workspace.files,
+			title,
+			{
+				onExit: (view) => workspace.layout.closeView(view),
+				resolvePath: (view, text) => {
+					const cwd = (view as TerminalTab).status?.cwdPath ?? workspace.root.path;
+					const key = `${workspace.root.id}\0${cwd}\0${text}`;
+					let answer = known.get(key);
+					if (!answer) {
+						if (known.size > 500) known.clear();
+						answer = this.resolveTerminalPath(workspace, cwd, text);
+						known.set(key, answer);
+						// A missing file may be created a moment later: do not remember "no" for long.
+						void answer.then((found) => {
+							if (!found) setTimeout(() => known.delete(key), 3000);
+						});
+					}
+					return answer;
+				},
+				onOpenPath: (_view, path, line, column) =>
+					void this.openFile(workspace, path, line ? { line, column: column ? column - 1 : 0 } : undefined),
+				onTitle: (view, title) => workspace.layout.setTitle(view, title),
+				onBell: (view) => workspace.layout.markAttention(view, workspace === this.active),
+				onNotify: (view, title, body) => {
+					if (this.notifications.add(workspace, view, title, body)) {
+						workspace.layout.markAttention(view, workspace === this.active);
+					}
+				},
+				onStatus: (view, status) => this.onTerminalStatus(workspace, view as TerminalTab, status),
 			},
-			onStatus: (view, status) => this.onTerminalStatus(workspace, view as TerminalTab, status),
-		});
+			startDirectory,
+		);
+	}
+
+	/** Root-relative path of `text` (as printed in a terminal whose directory is `cwd`) if that file exists. */
+	async resolveTerminalPath(workspace: Workspace, cwd: string, text: string): Promise<string | null> {
+		const absolute = normalizePath(text.startsWith("/") ? text : `${cwd}/${text}`);
+		const root = workspace.root.path;
+		if (!isInside(absolute, root) || absolute === root) return null;
+		const relative = absolute.slice(root.length).replace(/^\/+/, "");
+		const info = await workspace.files.stat(relative).catch(() => null);
+		return info ? relative : null;
 	}
 
 	/** Shell integration: tab titles and the workspace's folder follow `cd`. */
 	private onTerminalStatus(workspace: Workspace, terminal: TerminalTab, status: TerminalStatus) {
 		if (status.cwd) workspace.layout.setTitle(terminal, status.cwd);
-		// Leaving the workspace's folder re-roots it on the new location (its git
-		// repository if it is in one). Moving around inside the folder does not.
-		const leftRoot = status.cwdPath !== null && !isInside(status.cwdPath, workspace.root.path);
-		if (leftRoot && status.root && terminal === this.primaryTerminal(workspace)) {
-			this.setRoot(workspace, status.root);
+		// The workspace's folder (file tree, search, git) follows the shell when it
+		//   - leaves the folder: re-root on the new place (its repository if it is in one);
+		//   - enters a repository below the folder (e.g. `cd ~/dev/app` from ~): re-root on it.
+		// Moving around inside the folder, or inside the repository the folder
+		// belongs to, changes nothing.
+		const target = status.root;
+		if (target && status.cwdPath !== null && terminal === this.primaryTerminal(workspace)) {
+			const here = workspace.root.path;
+			const leftRoot = !isInside(status.cwdPath, here);
+			const enteredProject = target.branch !== null && target.path !== here && isInside(target.path, here);
+			if (leftRoot || enteredProject) this.setRoot(workspace, target);
 		}
 		this.notify();
 	}
@@ -277,7 +369,7 @@ export class WorkspaceManager {
 			const workspace = this.active;
 			if (!workspace) return;
 			const front = workspace.layout.activeView;
-			workspace.explorer.select(front?.path ?? null);
+			void workspace.explorer.reveal(front?.path ?? null);
 			if (front && document.hasFocus()) this.notifications.markRead(front);
 			this.onChange();
 		});
