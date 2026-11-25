@@ -5,6 +5,7 @@ import { h, iconButton } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
+import { copyText } from "../overlay";
 import { baseName, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
 import { type Heading, renderMarkdown } from "./markdown-render";
@@ -81,6 +82,16 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 			const target = joinPath(dirName(path), decodeURIComponent(src.split(/[?#]/)[0]!));
 			if (target === null) image.removeAttribute("src");
 			else image.src = ctx.files.fileUrl(target);
+		}
+		// Copy button on each code block.
+		for (const block of result.article.querySelectorAll<HTMLElement>("pre.hljs")) {
+			const button = h("button.copy-code", { title: "コードをコピー" }, "コピー");
+			button.addEventListener("click", () => {
+				void copyText(block.querySelector("code")?.textContent ?? "");
+				button.textContent = "コピーしました";
+				setTimeout(() => (button.textContent = "コピー"), 1500);
+			});
+			block.append(button);
 		}
 		result.article.addEventListener("click", onLinkClick);
 		preview.replaceChildren(result.article);

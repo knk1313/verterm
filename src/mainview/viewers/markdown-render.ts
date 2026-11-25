@@ -85,21 +85,53 @@ export interface Heading {
 
 let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
 let mermaidCounter = 0;
+/**
+ * Rendered diagrams by source text. A preview is re-rendered on every save
+ * (an agent may rewrite the file many times a minute); unchanged diagrams
+ * must not be laid out again or flash.
+ */
+const mermaidCache = new Map<string, string>();
+const MERMAID_CACHE_SIZE = 60;
 
 /** Replace ```mermaid blocks with rendered SVG. The library is loaded on first use. */
 async function renderMermaid(article: HTMLElement) {
 	const blocks = [...article.querySelectorAll<HTMLElement>("pre.mermaid-source")];
 	if (blocks.length === 0) return;
 	mermaidReady ??= import("mermaid").then(({ default: mermaid }) => {
-		// "strict": diagram text cannot inject HTML or click handlers.
-		mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict" });
+		const css = getComputedStyle(document.documentElement);
+		const color = (name: string) => css.getPropertyValue(name).trim();
+		mermaid.initialize({
+			startOnLoad: false,
+			// "strict": diagram text cannot inject HTML or click handlers.
+			securityLevel: "strict",
+			theme: "base",
+			// Neutral boxes on the app's surfaces; the accent only outlines them.
+			themeVariables: {
+				darkMode: true,
+				background: color("--bg"),
+				primaryColor: color("--surface-raised"),
+				primaryTextColor: color("--text"),
+				primaryBorderColor: color("--accent"),
+				secondaryColor: color("--surface"),
+				tertiaryColor: color("--surface"),
+				lineColor: color("--text-muted"),
+				textColor: color("--text"),
+				fontFamily: css.getPropertyValue("--sans"),
+			},
+		});
 		return mermaid;
 	});
 	const mermaid = await mermaidReady;
 	for (const block of blocks) {
 		const figure = h("div.mermaid-diagram");
+		const source = block.textContent ?? "";
 		try {
-			const { svg } = await mermaid.render(`green-mermaid-${++mermaidCounter}`, block.textContent ?? "");
+			let svg = mermaidCache.get(source);
+			if (svg === undefined) {
+				svg = (await mermaid.render(`green-mermaid-${++mermaidCounter}`, source)).svg;
+				if (mermaidCache.size >= MERMAID_CACHE_SIZE) mermaidCache.delete(mermaidCache.keys().next().value!);
+				mermaidCache.set(source, svg);
+			}
 			figure.innerHTML = svg;
 		} catch (error) {
 			figure.append(h("div.viewer-error", null, `Mermaid: ${error instanceof Error ? error.message : String(error)}`));
@@ -115,8 +147,19 @@ export interface RenderedMarkdown {
 	settled: Promise<void>;
 }
 
+/** Split off a leading YAML front matter block ("---" ... "---"). */
+function splitFrontMatter(source: string): { meta: string | null; body: string } {
+	const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source);
+	return match ? { meta: match[1]!, body: source.slice(match[0].length) } : { meta: null, body: source };
+}
+
 export function renderMarkdown(source: string): RenderedMarkdown {
-	const article = h("article.markdown-body", { html: markdown.render(source) });
+	const { meta, body } = splitFrontMatter(source);
+	const article = h("article.markdown-body", { html: markdown.render(body) });
+	if (meta !== null) {
+		// Shown as what it is (metadata), not as a rule followed by a stray paragraph.
+		article.prepend(h("pre.front-matter", { html: highlight(meta, "yaml") }));
+	}
 
 	// Heading ids for the outline and for in-page #links.
 	const used = new Map<string, number>();
@@ -139,6 +182,12 @@ export function renderMarkdown(source: string): RenderedMarkdown {
 		const box = h("input", { type: "checkbox", disabled: true, checked: match[1] !== " " });
 		first.parentNode?.insertBefore(box, first);
 		item.classList.add("task");
+	}
+
+	// A cached diagram goes in synchronously, so a re-render never shows its source.
+	for (const block of article.querySelectorAll<HTMLElement>("pre.mermaid-source")) {
+		const cached = mermaidCache.get(block.textContent ?? "");
+		if (cached !== undefined) block.replaceWith(h("div.mermaid-diagram", { html: cached }));
 	}
 
 	return { article, headings, settled: renderMermaid(article).catch(console.error) };
