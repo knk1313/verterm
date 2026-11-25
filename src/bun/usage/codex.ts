@@ -1,0 +1,45 @@
+// OpenAI Codex: the rate limits the Codex CLI records in its session logs
+// (~/.codex/sessions). Local files only.
+
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { UsageMeter, UsageProvider } from "../../shared/config";
+import { DAY, eachJsonLine, recentFiles } from "./logs";
+
+interface CodexWindow {
+	used_percent?: number;
+	window_minutes?: number;
+	resets_at?: number;
+}
+
+export async function codex(now: number): Promise<UsageProvider> {
+	const base: UsageProvider = { id: "openai", name: "OpenAI Codex", plan: null, meters: [], note: null };
+	const files = await recentFiles(join(homedir(), ".codex", "sessions"), now - 30 * DAY, (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"));
+	// The newest session that recorded limits holds the latest known state.
+	for (const file of files.slice(0, 8)) {
+		let latest: { primary?: CodexWindow; secondary?: CodexWindow; plan_type?: string } | null = null;
+		await eachJsonLine(file.path, '"rate_limits"', (entry) => {
+			const limits = (entry.payload as { rate_limits?: typeof latest } | undefined)?.rate_limits;
+			if (limits?.primary || limits?.secondary) latest = limits;
+		}).catch(() => {});
+		const limits = latest as { primary?: CodexWindow; secondary?: CodexWindow; plan_type?: string } | null;
+		if (!limits) continue;
+		const meter = (window: CodexWindow | undefined): UsageMeter[] => {
+			if (!window || typeof window.used_percent !== "number") return [];
+			const minutes = window.window_minutes ?? 0;
+			const resetsAt = window.resets_at ? window.resets_at * 1000 : null;
+			// Past its reset time the window has started over.
+			const used = resetsAt !== null && resetsAt <= now ? 0 : window.used_percent;
+			return [
+				{
+					label: minutes >= 1440 ? `${Math.round(minutes / 1440)}日` : `${Math.round(minutes / 60)}時間`,
+					usedPercent: used,
+					detail: `${Math.round(used)}%`,
+					resetsAt: resetsAt !== null && resetsAt > now ? resetsAt : null,
+				},
+			];
+		};
+		return { ...base, plan: limits.plan_type ?? null, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null };
+	}
+	return { ...base, note: files.length > 0 ? "制限の記録がありません" : "Codex CLI の記録がありません" };
+}

@@ -84,7 +84,7 @@ export interface SearchOptions {
 	regex: boolean;
 }
 
-export function buildPattern({ query, caseSensitive, regex }: SearchOptions): RegExp {
+function buildPattern({ query, caseSensitive, regex }: SearchOptions): RegExp {
 	const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return new RegExp(source, caseSensitive ? "g" : "gi");
 }

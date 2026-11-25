@@ -7,14 +7,12 @@
 //
 // POSIX only: the script is a shell script and writes to /dev/tty.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { readClaudeSettings, writeClaudeSettings } from "./claude-code";
+import { GREEN_HOME, installScript } from "./green-home";
 
-const GREEN_HOME = join(homedir(), ".green");
 const HOOK = join(GREEN_HOME, "agent-hook.sh");
 const HOOK_COMMAND = "~/.green/agent-hook.sh";
-const CLAUDE_SETTINGS = join(homedir(), ".claude", "settings.json");
 
 const HOOK_SCRIPT = `#!/bin/sh
 # Written by Green. Usage: agent-hook.sh <agent> <running|waiting|done|exit>
@@ -37,24 +35,13 @@ const CLAUDE_EVENTS: [event: string, state: string][] = [
 export async function installAgentHook() {
 	if (process.platform === "win32") return;
 	try {
-		await mkdir(GREEN_HOME, { recursive: true });
-		if ((await readFile(HOOK, "utf8").catch(() => "")) !== HOOK_SCRIPT) await writeFile(HOOK, HOOK_SCRIPT, { mode: 0o755 });
+		await installScript(HOOK, HOOK_SCRIPT);
 	} catch (error) {
 		console.error("[green] could not write the agent hook script:", error);
 	}
 }
 
 type HookEntry = { matcher?: string; hooks?: { type?: string; command?: string }[] };
-
-async function readClaudeSettings(): Promise<Record<string, unknown> | null> {
-	const text = await readFile(CLAUDE_SETTINGS, "utf8").catch(() => "{}");
-	try {
-		const parsed = JSON.parse(text) as unknown;
-		return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
-	} catch {
-		return null;
-	}
-}
 
 const isOurs = (entry: HookEntry) => entry.hooks?.some((hook) => hook.command?.includes("agent-hook.sh")) ?? false;
 
@@ -88,6 +75,5 @@ export async function enableClaudeHooks(): Promise<void> {
 	}
 	if (!changed) return;
 	settings.hooks = hooks;
-	await mkdir(join(homedir(), ".claude"), { recursive: true });
-	await writeFile(CLAUDE_SETTINGS, `${JSON.stringify(settings, null, 2)}\n`);
+	await writeClaudeSettings(settings);
 }

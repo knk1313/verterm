@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../green.config";
-import { assignConfig, configOverrides, mergeConfig, type GreenConfig, type LayoutState, type SessionState } from "../shared/config";
+import { assignConfig, configOverrides, mergeConfig, sameJson, type GreenConfig, type LayoutState, type SessionState } from "../shared/config";
+import { GREEN_HOME } from "./green-home";
 
-const GREEN_HOME = join(homedir(), ".green");
 const USER_CONFIG = join(GREEN_HOME, "config.json");
 const STATE_FILE = join(GREEN_HOME, "state.json");
 const SESSION_FILE = join(GREEN_HOME, "session.json");
@@ -111,7 +111,7 @@ export function saveProjectLayouts(workspaces: SessionState["workspaces"], prist
 		// Two workspaces on one folder: the first (the older one) speaks for it.
 		if (seen.has(root)) continue;
 		seen.add(root);
-		if (JSON.stringify(projects[root]?.layout) === JSON.stringify(layout)) continue;
+		if (sameJson(projects[root]?.layout, layout)) continue;
 		projects[root] = { layout, savedAt: Date.now() };
 		changed = true;
 	}

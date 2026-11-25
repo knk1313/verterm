@@ -3,6 +3,8 @@
 // an accent; the app's own surfaces are derived from the background and text.
 // All are dark: the UI's hard-coded overlays assume a dark background.
 
+import { hexChannels } from "./color";
+
 export interface ThemeColors {
 	/** Id of the preset these colours came from, or "custom" once edited by hand. */
 	preset: string;
@@ -24,11 +26,9 @@ export interface ThemePreset {
 	colors: ThemeColors;
 }
 
-const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
-
 /** `amount` (0..1) of the way from colour `a` to colour `b`. */
 function mix(a: string, b: string, amount: number): string {
-	const [from, to] = [channels(a), channels(b)];
+	const [from, to] = [hexChannels(a), hexChannels(b)];
 	return `#${from.map((value, index) => Math.round(value + (to[index]! - value) * amount).toString(16).padStart(2, "0")).join("")}`;
 }
 

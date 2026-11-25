@@ -94,18 +94,12 @@ export type KeyAction =
 	| "clearTerminal"
 	| "openSettings";
 
-type DeepPartial<T> = {
-	[K in keyof T]?: T[K] extends (infer U)[] | null
-		? U[] | null
-		: T[K] extends object
-			? DeepPartial<T[K]>
-			: T[K];
-};
-export type GreenConfigInput = DeepPartial<GreenConfig>;
-
 export function defineConfig(config: GreenConfig): GreenConfig {
 	return config;
 }
+
+/** Equal as JSON: the same data, whatever objects hold it. */
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Recursively merge `over` into `base`. Arrays and scalars are replaced. */
 export function mergeConfig<T>(base: T, over: unknown): T {
@@ -154,7 +148,7 @@ export function configOverrides(defaults: unknown, config: unknown): unknown {
 		}
 		return Object.keys(out).length > 0 ? out : undefined;
 	}
-	if (config === undefined || JSON.stringify(config) === JSON.stringify(defaults)) return undefined;
+	if (config === undefined || sameJson(config, defaults)) return undefined;
 	if (Array.isArray(config)) return config.every((item) => typeof item === "string") ? config : undefined;
 	return config === null || ["string", "number", "boolean"].includes(typeof config) ? config : undefined;
 }
