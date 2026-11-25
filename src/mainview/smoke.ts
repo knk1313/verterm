@@ -20,6 +20,7 @@ export interface SmokeTargets {
 	sidebar: Sidebar;
 	first: Workspace;
 	terminal: TerminalTab;
+	uiReadyMs: number;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,7 +47,7 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: SmokeTargets) {
+export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
 	const files = first.files;
@@ -69,6 +70,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 	const closeFront = () => layout.closeActive();
 
 	await check("app-launch", async () => `view loaded, workspace=${boot.root.path}`);
+
+	await check("startup", async () => {
+		const promptMs = Math.round(
+			await withTimeout(terminal.whenReady, 30_000, "pty ready").then(() => performance.now()),
+		);
+		const script = performance.getEntriesByType("resource").find((entry) => entry.name.endsWith("/index.js")) as
+			| PerformanceResourceTiming
+			| undefined;
+		const size = script?.decodedBodySize ? `${(script.decodedBodySize / 1e6).toFixed(1)} MB` : "?";
+		// Generous ceiling: this guards against regressions, not jitter on CI.
+		expect(uiReadyMs < 8000, `UI took ${uiReadyMs} ms to build`);
+		return `UI ready in ${uiReadyMs} ms, first shell ready in ${promptMs} ms, bundle ${size}`;
+	});
 
 	await check("terminal", async () => {
 		backend = await withTimeout(terminal.whenReady, 30_000, "pty ready");
@@ -186,6 +200,58 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 		return `pdf: ${inPdf} matches, markdown preview: ${counter}`;
 	});
 
+	await check("open-beside", async () => {
+		// Files were opened while the terminal was in front: it must still be visible.
+		const visible = layout.visibleViews().map((view) => view.kind);
+		expect(visible.includes("terminal"), `the terminal is hidden behind a file (visible: ${visible.join(", ")})`);
+		expect(layout.paneCount === 2, `expected the files in a second pane, got ${layout.paneCount} pane(s)`);
+		return `terminal stays visible; files share the neighbouring pane (visible: ${visible.join(" | ")})`;
+	});
+
+	await check("session", async () => {
+		const saved = workspaces.snapshot()[0]!.layout;
+		const kinds = (state: typeof saved): string[] =>
+			state.type === "split" ? [...kinds(state.a), "|", ...kinds(state.b)] : state.tabs.map((tab) => tab.kind);
+		const copy = workspaces.create(boot.root, saved);
+		await sleep(600);
+		const restored = kinds(copy.workspace.layout.serialize()).join(" ");
+		const expected = kinds(saved).join(" ");
+		const panes = copy.workspace.layout.paneCount;
+		const rendered = copy.workspace.layout.el.querySelectorAll(".markdown-body h1").length;
+		workspaces.close(copy.workspace);
+		workspaces.switchTo(first);
+		expect(restored === expected, `restored "${restored}" from "${expected}"`);
+		expect(panes === layout.paneCount, `restored ${panes} panes from ${layout.paneCount}`);
+		expect(rendered > 0, "a restored Markdown tab did not render");
+		return `layout restored from a snapshot: ${restored}`;
+	});
+
+	await check("terminal-links", async () => {
+		const cwd = boot.root.path;
+		const hit = await workspaces.resolveTerminalPath(first, cwd, "docs/notes.md");
+		const dotted = await workspaces.resolveTerminalPath(first, `${cwd}/docs`, "../hello.py");
+		const missing = await workspaces.resolveTerminalPath(first, cwd, "docs/nope.md");
+		const outside = await workspaces.resolveTerminalPath(first, cwd, "../package.json");
+		expect(hit === "docs/notes.md" && dotted === "hello.py", `resolved ${hit} and ${dotted}`);
+		expect(missing === null && outside === null, `a missing or outside path resolved (${missing}, ${outside})`);
+		const { parsePathToken } = await import("./terminal-links");
+		const parsed = parsePathToken("src/a.ts:12:3");
+		expect(parsed.path === "src/a.ts" && parsed.line === 12 && parsed.column === 3, JSON.stringify(parsed));
+		return "paths in output resolve against the shell's directory; missing and outside paths are not links";
+	});
+
+	await check("explorer", async () => {
+		await open("docs/notes.md");
+		const selected = await until("tree follows the open file", () =>
+			first.explorer.el.querySelector<HTMLElement>(".tree-row.selected[title='docs/notes.md']"),
+		);
+		first.explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
+		const moved = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
+		expect(moved && moved !== selected.title, "arrow keys do not move the selection");
+		closeFront();
+		return `opening docs/notes.md expanded and selected it; ArrowUp moved to "${moved}"`;
+	});
+
 	await check("edit", async () => {
 		expect(await first.explorer.apply({ op: "create-file", path: "smoke-edit.md" }), "could not create smoke-edit.md");
 		const view = (await open("smoke-edit.md")) as MarkdownTab;
@@ -286,8 +352,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 		expect(shell.title.endsWith("/samples/docs"), `tab title is "${shell.title}"`);
 		shell.send("cd /\r");
 		await until("workspace re-roots outside its folder", () => second!.workspace.root.path === "/");
+		// From "/", entering a repository re-roots on the repository.
 		shell.send(`cd '${boot.root.path}'\r`);
-		await until("workspace returns", () => second!.workspace.root.path !== "/");
+		await until("workspace follows into the repository", () => boot.root.path.startsWith(second!.workspace.root.path) && second!.workspace.root.path !== "/");
+		expect(second.workspace.root.branch !== null, "the repository's branch is not shown after entering it");
 		return `tab title and sidebar follow cd; leaving the folder re-rooted the tree to "/" and back to ${second.workspace.root.name}`;
 	});
 
@@ -328,8 +396,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 		expect(workspaces.notifications.jumpToUnread(), "nothing to jump to");
 		expect(workspaces.current === workspace, "jump did not switch workspace");
 		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);
+		// Leaving the shell closes its tab, like cmux.
+		shell.send("exit\r");
+		await until("tab closes when the shell exits", () => workspaces.terminals(workspace).length === 0, 8000);
 		workspaces.close(workspace);
-		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it";
+		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; `exit` closed the tab";
 	});
 
 	await check("browser", async () => {
