@@ -1,0 +1,120 @@
+// Keyboard shortcut matching. Chords come from config.keys ("cmd+shift+d").
+
+import type { KeyAction } from "../shared/config";
+
+interface Chord {
+	meta: boolean;
+	ctrl: boolean;
+	alt: boolean;
+	shift: boolean;
+	/** KeyboardEvent.code for layout-independent keys (letters, digits, arrows). */
+	code: string | null;
+	/** KeyboardEvent.key values for symbols, whose physical position varies (JIS vs ANSI). */
+	keys: string[];
+}
+
+const NAMED: Record<string, string> = {
+	tab: "Tab",
+	enter: "Enter",
+	left: "ArrowLeft",
+	right: "ArrowRight",
+	up: "ArrowUp",
+	down: "ArrowDown",
+};
+const SYMBOLS: Record<string, string[]> = {
+	"[": ["[", "{"],
+	"]": ["]", "}"],
+	"\\": ["\\", "|"],
+};
+
+function parse(chord: string, isMac: boolean): Chord | null {
+	const parts = chord.toLowerCase().split("+").map((part) => part.trim());
+	const key = parts.pop();
+	if (!key) return null;
+	const has = (name: string) => parts.includes(name);
+	let meta = has("cmd");
+	let ctrl = has("ctrl");
+	let alt = has("alt");
+	let shift = has("shift");
+	if (!isMac && meta) {
+		// No Cmd key: Cmd -> Ctrl+Shift, and the chord's own Shift -> Alt.
+		// (Ctrl+Cmd+X therefore collapses to Ctrl+Shift+X.)
+		alt = alt || shift;
+		meta = false;
+		ctrl = true;
+		shift = true;
+	}
+	const symbol = SYMBOLS[key];
+	const code = symbol
+		? null
+		: (NAMED[key] ?? (/^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : /^[0-9]$/.test(key) ? `Digit${key}` : null));
+	if (!symbol && !code) return null;
+	return { meta, ctrl, alt, shift, code, keys: symbol ?? [] };
+}
+
+function matches(chord: Chord, event: KeyboardEvent): boolean {
+	if (event.metaKey !== chord.meta || event.ctrlKey !== chord.ctrl) return false;
+	if (event.altKey !== chord.alt || event.shiftKey !== chord.shift) return false;
+	return chord.code ? event.code === chord.code : chord.keys.includes(event.key);
+}
+
+function createKeymap(
+	bindings: Record<KeyAction, string[]>,
+	isMac: boolean,
+): (event: KeyboardEvent) => KeyAction | null {
+	const table: [KeyAction, Chord][] = [];
+	for (const [action, chords] of Object.entries(bindings) as [KeyAction, string[]][]) {
+		for (const text of chords) {
+			const chord = parse(text, isMac);
+			if (chord) table.push([action, chord]);
+			else console.warn(`[green] ignoring unknown shortcut "${text}" for ${action}`);
+		}
+	}
+	return (event) => table.find(([, chord]) => matches(chord, event))?.[0] ?? null;
+}
+
+/**
+ * Number-row jumps, as in cmux: Cmd+1..8 selects a workspace (9 = last) and
+ * Ctrl+1..8 selects a tab in the focused pane (9 = last).
+ * Windows/Linux: Ctrl+Shift+digit for workspaces, Alt+digit for tabs.
+ */
+function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" | "tab"; index: number } | null {
+	const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
+	if (!digit) return null;
+	const index = digit === "9" ? Number.MAX_SAFE_INTEGER : Number(digit) - 1;
+	const only = (meta: boolean, ctrl: boolean, alt: boolean, shift: boolean) =>
+		event.metaKey === meta && event.ctrlKey === ctrl && event.altKey === alt && event.shiftKey === shift;
+	if (isMac) {
+		if (only(true, false, false, false)) return { target: "workspace", index };
+		if (only(false, true, false, false)) return { target: "tab", index };
+	} else {
+		if (only(false, true, false, true)) return { target: "workspace", index };
+		if (only(false, false, true, false)) return { target: "tab", index };
+	}
+	return null;
+}
+
+export interface ShortcutHandlers {
+	run(action: KeyAction): void;
+	selectWorkspace(index: number): void;
+	selectTab(index: number): void;
+}
+
+/** Listen in the capture phase so shortcuts win over the focused terminal. */
+export function bindShortcuts(bindings: Record<KeyAction, string[]>, isMac: boolean, handlers: ShortcutHandlers) {
+	const keymap = createKeymap(bindings, isMac);
+	window.addEventListener(
+		"keydown",
+		(event) => {
+			const action = keymap(event);
+			const jump = action ? null : digitJump(event, isMac);
+			if (!action && !jump) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (action) handlers.run(action);
+			else if (jump?.target === "workspace") handlers.selectWorkspace(jump.index);
+			else if (jump) handlers.selectTab(jump.index);
+		},
+		true,
+	);
+}
