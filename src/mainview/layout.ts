@@ -4,10 +4,17 @@
 import type { LayoutState, TabState } from "../shared/config";
 import { h, iconButton } from "./dom";
 import { dragHandle } from "./drag";
-import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
+import { contextMenu, copyText, type MenuItem, overlayClosed, overlayOpened, toast } from "./overlay";
 
-/** The tab being dragged, if any (tabs can only move within their own workspace). */
-let dragged: { layout: PaneLayout; view: TabView } | null = null;
+/** Where a dragged tab would land. */
+type DropTarget =
+	| { kind: "strip"; pane: Pane; before: TabView | null; bar: DOMRect }
+	| { kind: "body"; pane: Pane; side: "left" | "right" | "top" | "bottom" | "center" };
+
+/** How far the pointer must travel before a press on a tab becomes a drag (px). */
+const DRAG_THRESHOLD = 6;
+/** Dropping within this fraction of a pane's edge splits it; the middle joins it. */
+const EDGE_ZONE = 0.28;
 import { icons } from "./icons";
 
 export interface TabView {
@@ -209,6 +216,11 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 		const source = this.paneOf(view);
 		const target = this.paneOf(targetPaneView);
 		const tab = source?.tabs.find((candidate) => candidate.view === view);
+		if (target) this.moveInto(view, target, anchor);
+	}
+
+	private moveInto(view: TabView, target: Pane, anchor: TabView | null) {
+		const source = this.paneOf(view);
 		if (!source || !target || !tab || view === anchor) return;
 		this.detach(source, tab, source !== target);
 		const at = anchor ? target.tabs.findIndex((candidate) => candidate.view === anchor) : -1;
@@ -219,6 +231,115 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 	}
 
 	/** Take a tab out of its pane without disposing the view. */
+	/** Move a tab into a new pane on one side of `target` (dropping a tab on a pane's edge). */
+	private moveToEdge(view: TabView, target: Pane, side: "left" | "right" | "top" | "bottom") {
+		const source = this.paneOf(view);
+		const tab = source?.tabs.find((candidate) => candidate.view === view);
+		if (!source || !tab) return;
+		if (source === target && source.tabs.length < 2) return; // it already has that pane to itself
+		this.detach(source, tab, source !== target);
+		this.focused = target;
+		this.splitWith(side === "left" || side === "right" ? "row" : "column", () => this.open(view));
+		// A split puts the new pane second (right / below): swap for left and top.
+		const pane = this.paneOf(view);
+		const split = pane?.parent;
+		if ((side === "left" || side === "top") && pane && split && split.b === pane && pane !== target) {
+			[split.a, split.b] = [split.b, split.a];
+			split.ratio = 1 - split.ratio;
+			this.render();
+		}
+	}
+
+	/** What a tab dropped at this point would do, or null for "nothing". */
+	private dropTargetAt(x: number, y: number, view: TabView): DropTarget | null {
+		const hit = document.elementFromPoint(x, y);
+		const pane = hit ? this.panes().find((candidate) => candidate.el.contains(hit)) : undefined;
+		if (!hit || !pane) return null;
+		if (hit.closest(".pane-head")) {
+			const strip = pane.tabsEl.getBoundingClientRect();
+			const tabEl = hit.closest(".tab");
+			const index = tabEl ? [...pane.tabsEl.children].indexOf(tabEl) : -1;
+			if (tabEl && index >= 0) {
+				const rect = tabEl.getBoundingClientRect();
+				const after = x > rect.left + rect.width / 2;
+				const before = pane.tabs[index + (after ? 1 : 0)]?.view ?? null;
+				return { kind: "strip", pane, before, bar: new DOMRect(after ? rect.right - 1 : rect.left - 1, strip.top, 2, strip.height) };
+			}
+			const last = pane.tabsEl.lastElementChild?.getBoundingClientRect();
+			return { kind: "strip", pane, before: null, bar: new DOMRect((last?.right ?? strip.left) - 1, strip.top, 2, strip.height) };
+		}
+		const rect = pane.bodyEl.getBoundingClientRect();
+		if (rect.width === 0 || rect.height === 0) return null;
+		const distances = {
+			left: (x - rect.left) / rect.width,
+			right: (rect.right - x) / rect.width,
+			top: (y - rect.top) / rect.height,
+			bottom: (rect.bottom - y) / rect.height,
+		};
+		const [nearest, distance] = (Object.entries(distances) as [keyof typeof distances, number][]).sort((a, b) => a[1] - b[1])[0]!;
+		const side = distance < EDGE_ZONE ? nearest : "center";
+		const own = this.paneOf(view) === pane;
+		// Onto its own pane: the middle changes nothing, and a lone tab has nothing to split from.
+		if (own && (side === "center" || pane.tabs.length < 2)) return null;
+		return { kind: "body", pane, side };
+	}
+
+	/**
+	 * Drag a tab with the pointer, as in cmux: along a strip to reorder, onto
+	 * another strip or the middle of a pane to move it there, onto a pane's edge
+	 * to split that pane. (Pointer events rather than HTML drag-and-drop, which
+	 * the embedded WebViews do not deliver reliably.)
+	 */
+	private trackTabDrag(down: MouseEvent, view: TabView) {
+		let ghost: HTMLElement | null = null;
+		let marker: HTMLElement | null = null;
+		let target: DropTarget | null = null;
+		const move = (event: MouseEvent) => {
+			if (!ghost) {
+				if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
+				ghost = document.body.appendChild(h("div.tab-ghost", null, h("span.tab-icon", { html: view.icon }), view.title));
+				marker = document.body.appendChild(h("div.tab-drop", { hidden: true }));
+				document.body.classList.add("tab-dragging");
+				overlayOpened(); // native browser views would swallow the pointer
+			}
+			ghost.style.left = `${event.clientX + 12}px`;
+			ghost.style.top = `${event.clientY + 10}px`;
+			target = this.dropTargetAt(event.clientX, event.clientY, view);
+			if (!marker) return;
+			marker.hidden = !target;
+			if (!target) return;
+			let box: DOMRect;
+			if (target.kind === "strip") {
+				box = target.bar;
+			} else {
+				const body = target.pane.bodyEl.getBoundingClientRect();
+				const half = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5], center: [0, 0, 1, 1] }[target.side] as [number, number, number, number];
+				box = new DOMRect(body.left + body.width * half[0], body.top + body.height * half[1], body.width * half[2], body.height * half[3]);
+			}
+			marker.classList.toggle("bar", target.kind === "strip");
+			Object.assign(marker.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+		};
+		const up = () => {
+			window.removeEventListener("mousemove", move, true);
+			window.removeEventListener("mouseup", up, true);
+			if (!ghost) return; // a click, not a drag
+			ghost.remove();
+			marker?.remove();
+			document.body.classList.remove("tab-dragging");
+			overlayClosed();
+			// The click that ends a drag must not also activate whatever is under it.
+			const swallow = (click: MouseEvent) => click.stopPropagation();
+			window.addEventListener("click", swallow, true);
+			setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+			if (!target) return;
+			if (target.kind === "strip") this.moveInto(view, target.pane, target.before);
+			else if (target.side === "center") this.moveInto(view, target.pane, null);
+			else this.moveToEdge(view, target.pane, target.side);
+		};
+		window.addEventListener("mousemove", move, true);
+		window.addEventListener("mouseup", up, true);
+	}
+
 	private detach(pane: Pane, tab: Tab, collapseIfEmpty = true) {
 		const index = pane.tabs.indexOf(tab);
 		pane.tabs.splice(index, 1);
@@ -545,15 +666,17 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 		const info = h("div.pane-git");
 		this.drawGitInfo(info);
 		pane.el.append(h("header.pane-head", null, tabsEl, info, actions), bodyEl);
-		// Dropping a tab on the empty part of a strip moves it to the end of that pane.
-		tabsEl.addEventListener("dragover", (event) => {
-			if (dragged?.layout === this) event.preventDefault();
-		});
-		tabsEl.addEventListener("drop", (event) => {
-			if (dragged?.layout !== this || pane.tabs.length === 0) return;
-			event.preventDefault();
-			this.moveNextTo(dragged.view, null, pane.tabs[0]!.view);
-		});
+		// A strip with more tabs than fit scrolls; its cut-off ends fade out.
+		tabsEl.addEventListener("scroll", () => this.markOverflow(pane), { passive: true });
+		new ResizeObserver(() => this.markOverflow(pane)).observe(tabsEl);
+		// A vertical wheel moves along the strip too.
+		tabsEl.addEventListener(
+			"wheel",
+			(event) => {
+				if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) tabsEl.scrollLeft += event.deltaY;
+			},
+			{ passive: true },
+		);
 		pane.el.addEventListener("mousedown", () => this.focus(pane), true);
 		pane.el.addEventListener("focusin", () => this.focus(pane));
 		return pane;
@@ -654,7 +777,7 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 			...pane.tabs.map((tab) => {
 				const el = h(
 					"div.tab",
-					{ role: "tab", title: tab.view.path ?? tab.view.title, draggable: "true" },
+					{ role: "tab", title: tab.view.path ?? tab.view.title },
 					h("span.tab-icon", { html: tab.view.icon }),
 					h("span.tab-title", null, tab.view.title),
 					tab.attention ? h("span.tab-dot") : null,
@@ -670,34 +793,14 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 					}),
 				);
 				if (tab === pane.active) el.classList.add("active");
-				// Activation is on click, not mousedown: redrawing the strip on
-				// mousedown would replace the element and cancel a drag before it starts.
+				// Activation is on click, not mousedown, so that pressing a tab to drag it does not switch to it first.
 				el.addEventListener("click", () => this.activate(pane, tab));
 				el.addEventListener("auxclick", (event) => {
 					if (event.button === 1) this.close(pane, tab);
 				});
 				el.addEventListener("contextmenu", (event) => this.tabMenu(event, pane, tab));
-				el.addEventListener("dragstart", (event) => {
-					dragged = { layout: this, view: tab.view };
-					event.dataTransfer?.setData("application/x-green-tab", tab.view.title);
-					if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-				});
-				el.addEventListener("dragend", () => {
-					dragged = null;
-				});
-				// Dropping on a tab inserts before it.
-				el.addEventListener("dragover", (event) => {
-					if (dragged?.layout !== this) return;
-					event.preventDefault();
-					el.classList.add("drop-before");
-				});
-				el.addEventListener("dragleave", () => el.classList.remove("drop-before"));
-				el.addEventListener("drop", (event) => {
-					el.classList.remove("drop-before");
-					if (dragged?.layout !== this) return;
-					event.preventDefault();
-					event.stopPropagation();
-					this.moveNextTo(dragged.view, tab.view);
+				el.addEventListener("mousedown", (event) => {
+					if (event.button === 0) this.trackTabDrag(event, tab.view);
 				});
 				return el;
 			}),

@@ -278,7 +278,11 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .git-status { flex: none; width: 14px; text-align: center; font: 600 11px var(--mono); text-decoration: none !important; }
 
 /* ── Tabs: unsaved mark, attention ring ──────────────── */
-.tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tab-ghost { position: fixed; z-index: 61; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-raised); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); pointer-events: none; }
+.tab-drop { position: fixed; z-index: 60; border: 1px solid var(--accent); border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
+.tab-drop.bar { border: 0; border-radius: 1px; background: var(--accent); }
+.tab-drop[hidden] { display: none; }
+body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .tab-dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--text); opacity: 0.8; }
 .pane { position: relative; }
 .pane.attention::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 3px; pointer-events: none; z-index: 5; animation: ring 1.6s ease-in-out infinite; }
