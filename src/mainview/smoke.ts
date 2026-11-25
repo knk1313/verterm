@@ -61,6 +61,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	const marker = `needle${Date.now().toString(36)}`;
 
 	const check = async (name: string, run: () => Promise<string>) => {
+		// Logged as it goes (the main process echoes the view's console), so a
+		// run that never reports still shows which check it stopped in.
+		console.log(`[smoke] ${name} ...`);
 		try {
 			checks.push({ name, ok: true, detail: await run() });
 		} catch (error) {
