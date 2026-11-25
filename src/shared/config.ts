@@ -43,6 +43,10 @@ export interface GreenConfig {
 		 */
 		openBeside: boolean;
 	};
+	editor: {
+		/** Save edits automatically after a pause in typing (milliseconds), or false. */
+		autoSaveDelay: number | false;
+	};
 	session: {
 		/** Reopen the previous workspaces, splits and tabs on launch. */
 		restore: boolean;

@@ -34,6 +34,9 @@ export default defineConfig({
 		maxTextBytes: 2_000_000,
 		openBeside: true,
 	},
+	editor: {
+		autoSaveDelay: false, // 例: 1000 にすると、入力が1秒止まるたびに保存します
+	},
 	session: {
 		restore: true,
 	},

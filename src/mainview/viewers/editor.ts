@@ -63,6 +63,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	let savedText = "";
 	let mtimeMs: number | undefined;
 	let dirty = false;
+	let autoSave = 0;
 
 	const setDirty = (next: boolean) => {
 		if (dirty === next) return;
@@ -136,6 +137,10 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 					if (!update.docChanged) return;
 					setDirty(update.state.doc.toString() !== savedText);
 					onChange();
+					// Auto save, unless the user is being asked to resolve a conflict.
+					const delay = ctx.boot.config.editor.autoSaveDelay;
+					clearTimeout(autoSave);
+					if (delay !== false && dirty && banner.hidden) autoSave = window.setTimeout(() => void save(), delay);
 				}),
 			],
 		});
@@ -221,6 +226,9 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			});
 			view.focus();
 		},
-		dispose: () => view?.destroy(),
+		dispose() {
+			clearTimeout(autoSave);
+			view?.destroy();
+		},
 	};
 }

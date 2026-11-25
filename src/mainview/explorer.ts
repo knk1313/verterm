@@ -34,6 +34,8 @@ export class Explorer {
 		private files: RootApi,
 		private rootPath: string,
 		private onOpen: (path: string) => void,
+		/** Escape was pressed in the tree: hand the keyboard back. */
+		private onLeave: () => void = () => {},
 	) {
 		this.el.addEventListener("keydown", (event) => this.onKey(event));
 		// Right-click / drop on empty space targets the root folder.
@@ -136,6 +138,9 @@ export class Explorer {
 			case "Enter":
 				if (current?.dir) void this.toggle(current.path);
 				else if (current) this.onOpen(current.path);
+				break;
+			case "Escape":
+				this.onLeave();
 				break;
 			case "F2":
 				if (current) {
