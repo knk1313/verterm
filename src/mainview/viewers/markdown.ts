@@ -77,6 +77,8 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		const result = renderMarkdown(source);
 		// Relative images are loaded from the workspace through the file API.
 		for (const image of result.article.querySelectorAll("img")) {
+			// An image that cannot be loaded (offline, a private badge) shows its alt text, not a broken-image box.
+			image.addEventListener("error", () => image.replaceWith(h("span.image-missing", null, image.alt || "画像")), { once: true });
 			const src = image.getAttribute("src") ?? "";
 			if (/^(https?:|data:)/i.test(src)) continue;
 			const target = joinPath(dirName(path), decodeURIComponent(src.split(/[?#]/)[0]!));

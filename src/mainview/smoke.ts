@@ -13,6 +13,7 @@ import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
 import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
+import { renderMarkdown } from "./viewers/markdown-render";
 import { decodeText } from "./viewers/shared";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
@@ -208,6 +209,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(count(".mermaid-diagram svg") === 1, "mermaid diagram was not rendered");
 		expect(count(".katex") >= 2, `math was not rendered (${count(".katex")} of 2)`);
 		expect(count("li.task input[type=checkbox]") === 2, "task list checkboxes missing");
+		// Raw HTML is rendered (READMEs use it), comments are not shown, and nothing in it can run.
+		expect(count("div[align=center] sub") === 1, "raw HTML is not rendered");
+		expect(!view.el.querySelector(".markdown-body")!.textContent!.includes("表示されません"), "an HTML comment is shown as text");
+		const hostile = renderMarkdown('<img src="x" onerror="window.__greenXss = 1"><script>window.__greenXss = 1</script><a href="javascript:void(0)" style="color:red">x</a>').article;
+		document.body.append(hostile);
+		await sleep(100);
+		hostile.remove();
+		const link = hostile.querySelector("a");
+		expect(!("__greenXss" in window) && !hostile.querySelector("script, [onerror], [style]") && !link?.hasAttribute("href"), "unsafe HTML survived in the preview");
 		const scroller = view.el.querySelector<HTMLElement>(".viewer-scroll")!;
 		expect(
 			scroller.clientHeight > 100 && scroller.scrollHeight > scroller.clientHeight,

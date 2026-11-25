@@ -58,6 +58,12 @@ $$
 
 ![logo](docs/logo.svg)
 
+<div align="center">
+<sub>HTML も表示できます（中央寄せ）</sub>
+</div>
+
+<!-- このコメントは表示されません -->
+
 1. 番号付きリスト
 2. `inline code`
 3. ~~取り消し線~~

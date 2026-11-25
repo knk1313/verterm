@@ -61,9 +61,10 @@ function mathBlock(state: StateBlock, startLine: number, endLine: number, silent
 	return true;
 }
 
-// html: false — raw HTML inside Markdown is shown as text, never executed.
+// READMEs lean on raw HTML (<div align="center">, <img width>, <details>,
+// comments), so it is rendered, but only after sanitize() below.
 const markdown = new MarkdownIt({
-	html: false,
+	html: true,
 	linkify: true,
 	highlight(code, language) {
 		if (language === "mermaid") return `<pre class="mermaid-source">${escapeHtml(code)}</pre>`;
@@ -153,9 +154,43 @@ function splitFrontMatter(source: string): { meta: string | null; body: string }
 	return match ? { meta: match[1]!, body: source.slice(match[0].length) } : { meta: null, body: source };
 }
 
+const DROPPED = "script, style, iframe, frame, object, embed, link, meta, base, form, button, textarea, select, svg, math, audio, video, source, template, slot, noscript";
+const URL_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "action", "formaction", "xlink:href"]);
+
+/**
+ * Rendered Markdown with nothing that can run or reach out on its own:
+ * no scripts, embedded documents or forms, no event handlers, no inline
+ * styles, and only http(s), mailto, in-page and relative links. Parsed in a
+ * <template>, whose content is inert, so nothing loads before it is cleaned.
+ */
+function sanitize(html: string): DocumentFragment {
+	const template = document.createElement("template");
+	template.innerHTML = html;
+	const content = template.content;
+	for (const el of content.querySelectorAll(DROPPED)) el.remove();
+	const walker = document.createTreeWalker(content, NodeFilter.SHOW_COMMENT);
+	const comments: Node[] = [];
+	while (walker.nextNode()) comments.push(walker.currentNode);
+	for (const comment of comments) comment.parentNode?.removeChild(comment);
+	// Task-list checkboxes are the only form controls that stay, and they are read-only.
+	for (const input of content.querySelectorAll("input")) {
+		if (input.type === "checkbox") input.disabled = true;
+		else input.remove();
+	}
+	for (const el of content.querySelectorAll("*")) {
+		for (const { name, value } of [...el.attributes]) {
+			const lower = name.toLowerCase();
+			const unsafeUrl = URL_ATTRIBUTES.has(lower) && /^\s*(?!https?:|mailto:|data:image\/(?:png|jpeg|gif|webp);)[a-z][a-z0-9+.-]*:/i.test(value);
+			if (lower.startsWith("on") || lower === "style" || lower === "srcdoc" || unsafeUrl) el.removeAttribute(name);
+		}
+	}
+	return content;
+}
+
 export function renderMarkdown(source: string): RenderedMarkdown {
 	const { meta, body } = splitFrontMatter(source);
-	const article = h("article.markdown-body", { html: markdown.render(body) });
+	const article = h("article.markdown-body");
+	article.append(sanitize(markdown.render(body)));
 	if (meta !== null) {
 		// Shown as what it is (metadata), not as a rule followed by a stray paragraph.
 		article.prepend(h("pre.front-matter", { html: highlight(meta, "yaml") }));
