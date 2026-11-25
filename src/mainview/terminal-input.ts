@@ -14,6 +14,18 @@ export interface TerminalInput {
 	dispose(): void;
 }
 
+// Characters that occupy two terminal cells: CJK, kana, Hangul, full-width
+// forms, and emoji.
+const WIDE_THEN_SPACE =
+	/([\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]) /gu;
+
+/**
+ * ghostty-web returns the second cell of a wide character as a space, so
+ * "日本語" is copied as "日 本 語". Dropping the one space after each wide
+ * character restores the text (a real space after it shows up as two).
+ */
+export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$1");
+
 export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
 	const input = term.textarea;
 	if (!input) return { focus: () => term.focus(), dispose: () => {} };
@@ -85,6 +97,19 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 		host.scrollLeft = 0;
 		host.scrollTop = 0;
 	};
+	// Cmd/Ctrl+C from the Edit menu arrives as a "copy" event on the (empty)
+	// input; what the user means is the text selected on the canvas.
+	const onCopy = (event: ClipboardEvent) => {
+		if (!term.hasSelection()) return;
+		event.clipboardData?.setData("text/plain", fixWideSpacing(term.getSelection()));
+		event.preventDefault();
+	};
+	// ghostty-web also copies by itself when a selection is finished; give
+	// that path the same correction. (Private API: skipped if it is not there.)
+	const selection = (term as unknown as { selectionManager?: { copyToClipboard?: (text: string) => unknown } })
+		.selectionManager;
+	const copyToClipboard = selection?.copyToClipboard?.bind(selection);
+	if (selection && copyToClipboard) selection.copyToClipboard = (text) => copyToClipboard(fixWideSpacing(text));
 	// A blinking cursor in a terminal you are not typing into is just noise.
 	const onFocusChange = () => term.renderer?.setCursorBlink(document.activeElement === input && term.options.cursorBlink);
 
@@ -96,6 +121,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	input.addEventListener("blur", onFocusChange);
 	host.addEventListener("focus", onHostFocus);
 	host.addEventListener("scroll", onScroll);
+	host.addEventListener("copy", onCopy);
+	host.addEventListener("cut", onCopy);
 	const cursorMoved = term.onCursorMove(() => {
 		if (!composing) follow();
 	});
@@ -114,6 +141,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			input.removeEventListener("blur", onFocusChange);
 			host.removeEventListener("focus", onHostFocus);
 			host.removeEventListener("scroll", onScroll);
+			host.removeEventListener("copy", onCopy);
+			host.removeEventListener("cut", onCopy);
 		},
 	};
 }

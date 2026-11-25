@@ -187,7 +187,14 @@ export function createTerminalTab(
 			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
 		});
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
-		socket.addEventListener("close", () => rejectReady(new Error("websocket closed before ready")));
+		socket.addEventListener("close", () => {
+			rejectReady(new Error("websocket closed before ready"));
+			// Not a normal `exit` (that closes the tab): the backend went away.
+			if (!exited && !disposed) {
+				term?.write("\r\n\x1b[33m[Green] シェルとの接続が切れました。新しいタブを開いてください。\x1b[0m\r\n");
+				renderer?.poke();
+			}
+		});
 
 		term.onData((data) => send({ type: "input", data }));
 		term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
