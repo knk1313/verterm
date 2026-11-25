@@ -104,6 +104,8 @@ export class PaneLayout {
 	private gitInfo: PaneGitInfo | null = null;
 
 	constructor(private hooks: LayoutHooks) {
+/** CSS round() (Safari 15.4+, Chromium 125+). */
+const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
 		this.focused = this.createPane();
 		this.root = this.focused;
 		this.render();
@@ -715,8 +717,16 @@ export class PaneLayout {
 			const a = build(node.a);
 			const b = build(node.b);
 			const apply = () => {
-				a.style.flex = `${node.ratio} 1 0`;
-				b.style.flex = `${1 - node.ratio} 1 0`;
+				if (WHOLE_PIXELS) {
+					// The first side gets a whole number of pixels and the second the
+					// rest. With two proportional sides the divider landed between
+					// device pixels and was drawn blurred, twice as thick.
+					a.style.flex = `0 0 round(calc((100% - 1px) * ${node.ratio}), 1px)`;
+					b.style.flex = "1 1 0";
+				} else {
+					a.style.flex = `${node.ratio} 1 0`;
+					b.style.flex = `${1 - node.ratio} 1 0`;
+				}
 			};
 			apply();
 			node.el.replaceChildren(a, this.resizer(node, apply), b);

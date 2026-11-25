@@ -8,10 +8,12 @@ export function dragHandle(handle: HTMLElement, axis: "x" | "y", start: () => (d
 		const onMove = start();
 		const classes = ["resizing", axis === "x" ? "resizing-col" : "resizing-row"];
 		document.body.classList.add(...classes);
+		handle.classList.add("dragging");
 		const move = (event: MouseEvent) =>
 			onMove(axis === "x" ? event.clientX - down.clientX : event.clientY - down.clientY);
 		const up = () => {
 			document.body.classList.remove(...classes);
+			handle.classList.remove("dragging");
 			window.removeEventListener("mousemove", move);
 			window.removeEventListener("mouseup", up);
 		};
