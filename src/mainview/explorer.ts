@@ -8,6 +8,9 @@ import { iconFor, icons } from "./icons";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
+/** A folder with more entries than this is cut off; drawing 50,000 rows helps nobody. */
+const MAX_ROWS_PER_FOLDER = 1000;
+
 type Editing =
 	| { mode: "create-file" | "create-dir"; parent: string }
 	| { mode: "rename"; path: string };
@@ -306,7 +309,8 @@ export class Explorer {
 					this.inputRow(depth, "", (name) => void this.apply({ op: editing.mode, path: join(parent, name) })),
 				);
 			}
-			for (const entry of this.children.get(parent) ?? []) {
+			const entries = this.children.get(parent) ?? [];
+			for (const entry of entries.slice(0, MAX_ROWS_PER_FOLDER)) {
 				if (editing?.mode === "rename" && editing.path === entry.path) {
 					rows.push(
 						this.inputRow(depth, entry.name, (name) =>
@@ -318,6 +322,15 @@ export class Explorer {
 					visible.push(entry);
 				}
 				if (entry.dir && this.expanded.has(entry.path)) walk(entry.path, depth + 1);
+			}
+			if (entries.length > MAX_ROWS_PER_FOLDER) {
+				rows.push(
+					h(
+						"div.tree-empty",
+						{ style: `padding-left:${22 + depth * 14}px` },
+						`ほか ${entries.length - MAX_ROWS_PER_FOLDER} 件（クイックオープンで探せます）`,
+					),
+				);
 			}
 		};
 		walk("", 0);

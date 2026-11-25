@@ -3,6 +3,8 @@
 import type { WorkspaceManager } from "./workspaces";
 
 const POLL_MS = 1500;
+/** `mtimeMs` of a tab whose file has disappeared. */
+const MISSING = -1;
 /** Branch, file tree and git status are re-read every this many polls. */
 const SLOW_EVERY = 3;
 /** The pull request is looked up every this many polls (it calls the network). */
@@ -32,12 +34,21 @@ export function startWatcher(manager: WorkspaceManager, autoReload: boolean, onC
 						await view.reload();
 					}
 				} catch {
-					// File was deleted or is mid-write; keep showing the last version.
+					// Gone (deleted, moved) or mid-write. Tell the tab once; it keeps
+					// its content and says the file is missing. It is picked up
+					// again if the file reappears.
+					if (view.mtimeMs !== MISSING) {
+						view.mtimeMs = MISSING;
+						if (view.kind === "text" || view.kind === "markdown") await view.reload().catch(() => {});
+					}
 				}
 			}
 		}
 
-		if (!slow) return;
+		// The tree, branch and git status only matter while the window is being
+		// used; previews above keep following the disk even in the background
+		// (that is the point of watching an agent work).
+		if (!slow || !document.hasFocus()) return;
 		try {
 			const info = await files.info();
 			if (workspace.files !== files) return; // the workspace moved to another folder meanwhile
