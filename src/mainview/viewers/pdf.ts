@@ -1,0 +1,257 @@
+// PDF pages rendered lazily with pdf.js (worker, CMaps and fonts are bundled
+// under vendor/pdfjs, see electrobun.config.ts). Each page gets a canvas plus
+// a transparent text layer, which is what makes selection and find work.
+
+import * as pdfjs from "pdfjs-dist";
+import { h, iconButton } from "../dom";
+import { createFindBar, type FindBar } from "../findbar";
+import { iconFor, icons } from "../icons";
+import type { TabView } from "../layout";
+import { baseName } from "../paths";
+import { errorBox, fileKey, type ViewerContext } from "./shared";
+
+const vendor = (path: string) => new URL(`vendor/pdfjs/${path}`, location.href).href;
+pdfjs.GlobalWorkerOptions.workerSrc = vendor("pdf.worker.min.mjs");
+
+export interface PdfPaint {
+	pages: number;
+	/** Share of sampled pixels that are opaque paper (near white). */
+	paper: number;
+	/** Share of sampled pixels that are opaque and clearly not white (text, graphics). */
+	ink: number;
+}
+
+export interface PdfTab extends TabView {
+	/** Resolves once page 1 is painted; used by the smoke test. */
+	firstPage: Promise<PdfPaint>;
+	finder: FindBar;
+	goToPage(page: number): void;
+	currentPage(): number;
+}
+
+/**
+ * Sample a rendered page. A canvas nothing was drawn on is fully transparent,
+ * so it scores paper = 0 and ink = 0 and cannot be mistaken for a real page.
+ */
+export function inspectCanvas(canvas: HTMLCanvasElement): { paper: number; ink: number } {
+	const context = canvas.getContext("2d");
+	if (!context) return { paper: 0, ink: 0 };
+	const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+	let paper = 0;
+	let ink = 0;
+	let total = 0;
+	for (let i = 0; i < data.length; i += 4 * 13) {
+		total++;
+		if (data[i + 3]! < 250) continue;
+		if (data[i]! > 235 && data[i + 1]! > 235 && data[i + 2]! > 235) paper++;
+		else ink++;
+	}
+	return { paper: paper / total, ink: ink / total };
+}
+
+export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
+	const scroller = h("div.viewer-scroll.pdf-view");
+	const pageInput = h("input.page-input", { type: "text", inputmode: "numeric", title: "ページへ移動" });
+	const pageTotal = h("span.pdf-info");
+	const zoomInfo = h("span.pdf-info");
+	let zoom: number | "fit" = "fit";
+	let doc: pdfjs.PDFDocumentProxy | null = null;
+	let task: pdfjs.PDFDocumentLoadingTask | null = null;
+	let base = { width: 612, height: 792 };
+	let generation = 0;
+	let observer: IntersectionObserver | null = null;
+	let laidOutWidth = 0;
+	let slots: HTMLElement[] = [];
+	let resolveFirst!: (value: PdfPaint) => void;
+	let rejectFirst!: (error: unknown) => void;
+	const firstPage = new Promise<PdfPaint>((resolve, reject) => {
+		resolveFirst = resolve;
+		rejectFirst = reject;
+	});
+	firstPage.catch(() => {});
+
+	const scale = () => (zoom === "fit" ? Math.max(0.2, (scroller.clientWidth - 32) / base.width) : zoom);
+
+	/** Build the selectable text layer of a page (independent of its canvas). */
+	const renderText = async (slot: HTMLElement, pageNumber: number, mine: number) => {
+		if (!doc || slot.querySelector(".textLayer")) return;
+		const page = await doc.getPage(pageNumber);
+		const viewport = page.getViewport({ scale: scale() });
+		const container = h("div.textLayer");
+		await new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container, viewport }).render();
+		if (mine !== generation || slot.querySelector(".textLayer")) return;
+		slot.style.setProperty("--total-scale-factor", String(viewport.scale));
+		slot.append(container);
+	};
+
+	const renderPage = async (slot: HTMLElement, pageNumber: number, mine: number) => {
+		if (!doc) return;
+		const page = await doc.getPage(pageNumber);
+		if (mine !== generation) return;
+		const viewport = page.getViewport({ scale: scale() });
+		const ratio = window.devicePixelRatio || 1;
+		const canvas = h("canvas");
+		canvas.width = Math.floor(viewport.width * ratio);
+		canvas.height = Math.floor(viewport.height * ratio);
+		slot.style.width = `${viewport.width}px`;
+		slot.style.height = `${viewport.height}px`;
+		await page.render({
+			canvas,
+			viewport,
+			transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
+		}).promise;
+		if (mine !== generation) return;
+		slot.querySelector("canvas")?.remove();
+		slot.prepend(canvas);
+		if (pageNumber === 1) resolveFirst({ pages: doc.numPages, ...inspectCanvas(canvas) });
+		await renderText(slot, pageNumber, mine);
+	};
+
+	const currentPage = () => {
+		// The page occupying the middle of the viewport.
+		const middle = scroller.scrollTop + scroller.clientHeight / 2;
+		const index = slots.findIndex((slot) => slot.offsetTop + slot.offsetHeight >= middle);
+		return (index < 0 ? slots.length - 1 : index) + 1;
+	};
+
+	const showPosition = () => {
+		if (!doc) return;
+		if (document.activeElement !== pageInput) pageInput.value = String(currentPage());
+		pageTotal.textContent = `/ ${doc.numPages}`;
+		zoomInfo.textContent = `${Math.round(scale() * 100)}%`;
+	};
+
+	const goToPage = (page: number) => {
+		const slot = slots[Math.max(1, Math.min(page, slots.length)) - 1];
+		if (slot) scroller.scrollTop = slot.offsetTop - 12;
+	};
+
+	/** (Re)build one placeholder per page and render those scrolled into view. */
+	const layout = () => {
+		if (!doc || scroller.clientWidth === 0) return;
+		const mine = ++generation;
+		const keepPage = slots.length ? currentPage() : 1;
+		laidOutWidth = scroller.clientWidth;
+		observer?.disconnect();
+		const current = scale();
+		observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					const slot = entry.target as HTMLElement;
+					observer?.unobserve(slot);
+					renderPage(slot, Number(slot.dataset.page), mine).catch((error) => {
+						slot.replaceChildren(errorBox(error));
+						if (slot.dataset.page === "1") rejectFirst(error);
+					});
+				}
+			},
+			{ root: scroller, rootMargin: "600px 0px" },
+		);
+		slots = Array.from({ length: doc.numPages }, (_, index) => {
+			const slot = h("div.pdf-page", { "data-page": index + 1 });
+			slot.style.width = `${base.width * current}px`;
+			slot.style.height = `${base.height * current}px`;
+			return slot;
+		});
+		scroller.replaceChildren(...slots);
+		goToPage(keepPage);
+		for (const slot of slots) observer.observe(slot);
+		showPosition();
+	};
+
+	const step = (factor: number) => {
+		zoom = Math.min(5, Math.max(0.2, scale() * factor));
+		layout();
+	};
+
+	let resizeTimer = 0;
+	const resizeObserver = new ResizeObserver(() => {
+		if (scroller.clientWidth === 0 || scroller.clientWidth === laidOutWidth) return;
+		if (zoom !== "fit" && laidOutWidth !== 0) return;
+		clearTimeout(resizeTimer);
+		resizeTimer = window.setTimeout(layout, 120);
+	});
+	resizeObserver.observe(scroller);
+	scroller.addEventListener("scroll", showPosition, { passive: true });
+	pageInput.addEventListener("keydown", (event) => {
+		if (event.key !== "Enter") return;
+		const page = Number.parseInt(pageInput.value, 10);
+		if (Number.isFinite(page)) goToPage(page);
+		pageInput.blur();
+	});
+
+	const el = h(
+		"div.viewer",
+		null,
+		h(
+			"div.viewer-bar",
+			null,
+			h("span.viewer-path", null, path),
+			pageInput,
+			pageTotal,
+			zoomInfo,
+			iconButton(icons.minus, "縮小", () => step(1 / 1.2)),
+			iconButton(icons.plus, "拡大", () => step(1.2)),
+			iconButton(icons.fit, "幅に合わせる", () => {
+				zoom = "fit";
+				layout();
+			}),
+		),
+		scroller,
+	);
+
+	// Find needs the text of every page, not just the ones scrolled into view.
+	const finder = createFindBar(el, () => scroller, {
+		async prepare() {
+			const mine = generation;
+			await Promise.all(slots.map((slot, index) => renderText(slot, index + 1, mine).catch(() => {})));
+		},
+	});
+
+	return {
+		kind: "pdf",
+		title: baseName(path),
+		icon: iconFor(path),
+		path,
+		key: fileKey(ctx.files.id, path),
+		el,
+		firstPage,
+		finder,
+		goToPage,
+		currentPage,
+		find: () => finder.open(),
+		onShow: () => {
+			if (doc && laidOutWidth === 0) layout();
+		},
+		async reload() {
+			try {
+				const data = await ctx.files.fileBytes(path);
+				const previous = task;
+				task = pdfjs.getDocument({
+					data,
+					cMapUrl: vendor("cmaps/"),
+					cMapPacked: true,
+					standardFontDataUrl: vendor("standard_fonts/"),
+					wasmUrl: vendor("wasm/"),
+				});
+				doc = await task.promise;
+				previous?.destroy().catch(() => {});
+				const first = await doc.getPage(1);
+				const viewport = first.getViewport({ scale: 1 });
+				base = { width: viewport.width, height: viewport.height };
+				laidOutWidth = 0;
+				layout();
+			} catch (error) {
+				scroller.replaceChildren(errorBox(error));
+				rejectFirst(error);
+			}
+		},
+		dispose() {
+			generation++;
+			observer?.disconnect();
+			resizeObserver.disconnect();
+			task?.destroy().catch(() => {});
+		},
+	};
+}
