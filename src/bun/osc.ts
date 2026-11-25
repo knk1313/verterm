@@ -1,0 +1,92 @@
+// Watches raw PTY output for the escape sequences Green reacts to. The bytes
+// themselves are forwarded to the view untouched; this only observes.
+//
+//   OSC 9 ; <text>                      notification (iTerm2 style)
+//   OSC 777 ; notify ; <title> ; <body> notification (rxvt / Ghostty style)
+//   OSC 99 ; <meta> ; <body>            notification (kitty style, body only)
+//   OSC 7 ; file://host/<path>          working directory
+//   OSC 9 ; 9 ; <path>                  working directory (Windows Terminal style)
+
+export type OscEvent =
+	| { type: "notify"; title: string; body: string }
+	| { type: "cwd"; path: string };
+
+const ESC = 0x1b;
+const BEL = 0x07;
+const MAX_PAYLOAD = 4096;
+
+function interpret(payload: string): OscEvent | null {
+	const separator = payload.indexOf(";");
+	if (separator < 0) return null;
+	const code = payload.slice(0, separator);
+	const rest = payload.slice(separator + 1);
+
+	if (code === "7") {
+		try {
+			let path = decodeURIComponent(new URL(rest).pathname);
+			if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1); // file:///C:/x -> C:/x
+			return { type: "cwd", path };
+		} catch {
+			return null;
+		}
+	}
+	if (code === "9") {
+		if (rest.startsWith("9;")) return { type: "cwd", path: rest.slice(2).replace(/^"|"$/g, "") };
+		// "9;4;..." is ConEmu's progress bar, other "9;<n>;" forms are not messages either.
+		if (/^\d+;/.test(rest)) return null;
+		return rest ? { type: "notify", title: "", body: rest } : null;
+	}
+	if (code === "777") {
+		const [kind, title = "", ...body] = rest.split(";");
+		return kind === "notify" ? { type: "notify", title, body: body.join(";") } : null;
+	}
+	if (code === "99") {
+		const body = rest.slice(rest.indexOf(";") + 1);
+		return body ? { type: "notify", title: "", body } : null;
+	}
+	return null;
+}
+
+/** Incremental scanner: sequences may be split across chunks. */
+export class OscScanner {
+	private state: "text" | "esc" | "osc" | "osc-esc" = "text";
+	private payload: number[] = [];
+	private decoder = new TextDecoder();
+
+	feed(chunk: Uint8Array): OscEvent[] {
+		const events: OscEvent[] = [];
+		for (const byte of chunk) {
+			switch (this.state) {
+				case "text":
+					if (byte === ESC) this.state = "esc";
+					break;
+				case "esc":
+					if (byte === 0x5d /* ] */) {
+						this.state = "osc";
+						this.payload = [];
+					} else {
+						this.state = byte === ESC ? "esc" : "text";
+					}
+					break;
+				case "osc":
+					if (byte === BEL) this.finish(events);
+					else if (byte === ESC) this.state = "osc-esc";
+					else if (this.payload.length < MAX_PAYLOAD) this.payload.push(byte);
+					else this.state = "text"; // oversized: not something we handle
+					break;
+				case "osc-esc":
+					// ESC \ terminates; anything else aborts the sequence.
+					if (byte === 0x5c) this.finish(events);
+					else this.state = byte === ESC ? "esc" : "text";
+					break;
+			}
+		}
+		return events;
+	}
+
+	private finish(events: OscEvent[]) {
+		const event = interpret(this.decoder.decode(new Uint8Array(this.payload)));
+		if (event) events.push(event);
+		this.state = "text";
+	}
+}
