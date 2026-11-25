@@ -64,6 +64,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	let mtimeMs: number | undefined;
 	let dirty = false;
 	let autoSave = 0;
+	let encoding = "utf-8";
 
 	const setDirty = (next: boolean) => {
 		if (dirty === next) return;
@@ -88,10 +89,11 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				`ファイルが大きすぎます (${(info.size / 1e6).toFixed(1)} MB)。preview.maxTextBytes で上限を変更できます。`,
 			);
 		}
-		const text = decodeText(await ctx.files.fileBytes(path));
-		if (text === null) return h("div.viewer-error", null, "バイナリファイルのため表示できません。");
+		const decoded = decodeText(await ctx.files.fileBytes(path));
+		if (decoded === null) return h("div.viewer-error", null, "バイナリファイルのため表示できません。");
 		mtimeMs = info.mtimeMs;
-		return text;
+		encoding = decoded.encoding;
+		return decoded.text;
 	};
 
 	const save = async (force = false) => {
@@ -184,6 +186,10 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			}
 			banner.hidden = true;
 			setDirty(false);
+			if (encoding !== "utf-8") {
+				// Saving always writes UTF-8; say so before the user is surprised by it.
+				showBanner(`${encoding === "shift_jis" ? "Shift_JIS" : "EUC-JP"} のファイルとして読み込みました。保存すると UTF-8 に変換されます。`, []);
+			}
 		} catch (error) {
 			if (!view) {
 				host.replaceChildren(errorBox(error));

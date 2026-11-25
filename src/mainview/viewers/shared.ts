@@ -36,8 +36,29 @@ export function errorBox(error: unknown): HTMLElement {
 	return h("div.viewer-error", null, `表示できません: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-export function decodeText(bytes: Uint8Array): string | null {
+export interface DecodedText {
+	text: string;
+	/** "utf-8", or the legacy encoding the file turned out to be in. */
+	encoding: string;
+}
+
+/** Encodings tried, in order, when a file is not valid UTF-8. */
+const LEGACY_ENCODINGS = ["shift_jis", "euc-jp"];
+
+/**
+ * Bytes to text. Files that are not valid UTF-8 are tried as Shift_JIS and
+ * EUC-JP (still common for Japanese text) before giving up and showing
+ * replacement characters. Returns null for binary files.
+ */
+export function decodeText(bytes: Uint8Array): DecodedText | null {
 	// A NUL byte in the first chunk means this is not a text file.
 	if (bytes.subarray(0, 8192).includes(0)) return null;
-	return new TextDecoder("utf-8").decode(bytes);
+	for (const encoding of ["utf-8", ...LEGACY_ENCODINGS]) {
+		try {
+			return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), encoding };
+		} catch {
+			// not this encoding
+		}
+	}
+	return { text: new TextDecoder("utf-8").decode(bytes), encoding: "utf-8" };
 }
