@@ -4,7 +4,10 @@
 import type { LayoutState, TabState } from "../shared/config";
 import { h, iconButton } from "./dom";
 import { dragHandle } from "./drag";
-import { toast } from "./overlay";
+import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
+
+/** The tab being dragged, if any (tabs can only move within their own workspace). */
+let dragged: { layout: PaneLayout; view: TabView } | null = null;
 import { icons } from "./icons";
 
 export interface TabView {
@@ -177,6 +180,66 @@ export class PaneLayout {
 		} else {
 			this.openBeside(view);
 		}
+	}
+
+	/** Move a tab into a new pane beside its current one. */
+	moveToSplit(view: TabView, direction: "row" | "column") {
+		const pane = this.paneOf(view);
+		const tab = pane?.tabs.find((candidate) => candidate.view === view);
+		if (!pane || !tab || pane.tabs.length < 2) return; // already alone in its pane
+		this.detach(pane, tab);
+		this.focused = pane;
+		this.splitWith(direction, () => this.open(view));
+	}
+
+	/** Move a tab into the pane that holds `anchor`, placing it before `anchor` (or last if null). */
+	moveNextTo(view: TabView, anchor: TabView | null, targetPaneView: TabView = anchor ?? view) {
+		const source = this.paneOf(view);
+		const target = this.paneOf(targetPaneView);
+		const tab = source?.tabs.find((candidate) => candidate.view === view);
+		if (!source || !target || !tab || view === anchor) return;
+		this.detach(source, tab, source !== target);
+		const at = anchor ? target.tabs.findIndex((candidate) => candidate.view === anchor) : -1;
+		target.tabs.splice(at < 0 ? target.tabs.length : at, 0, tab);
+		target.bodyEl.append(view.el);
+		if (this.paneOf(view)) this.focus(target);
+		this.activate(target, tab);
+	}
+
+	/** Take a tab out of its pane without disposing the view. */
+	private detach(pane: Pane, tab: Tab, collapseIfEmpty = true) {
+		const index = pane.tabs.indexOf(tab);
+		pane.tabs.splice(index, 1);
+		tab.view.el.remove();
+		if (pane.active === tab) {
+			pane.active = null;
+			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+			if (next) this.activate(pane, next);
+		}
+		if (pane.tabs.length === 0 && collapseIfEmpty) this.closePane(pane);
+		else this.renderTabs(pane);
+	}
+
+	private tabMenu(event: MouseEvent, pane: Pane, tab: Tab) {
+		const { view } = tab;
+		const items: (MenuItem | "-")[] = [
+			{ label: "閉じる", run: () => this.close(pane, tab) },
+			{
+				label: "ほかのタブを閉じる",
+				run: () => {
+					for (const other of [...pane.tabs]) if (other !== tab) this.close(pane, other);
+				},
+			},
+		];
+		if (pane.tabs.length > 1) {
+			items.push(
+				"-",
+				{ label: "右に分割して移動", run: () => this.moveToSplit(view, "row") },
+				{ label: "下に分割して移動", run: () => this.moveToSplit(view, "column") },
+			);
+		}
+		if (view.path) items.push("-", { label: "相対パスをコピー", run: () => void copyText(view.path!) });
+		contextMenu(event, items);
 	}
 
 	/** Close a specific tab without asking (used when a shell exits). */
@@ -446,6 +509,15 @@ export class PaneLayout {
 			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
 		);
 		pane.el.append(h("header.pane-head", null, tabsEl, actions), bodyEl);
+		// Dropping a tab on the empty part of a strip moves it to the end of that pane.
+		tabsEl.addEventListener("dragover", (event) => {
+			if (dragged?.layout === this) event.preventDefault();
+		});
+		tabsEl.addEventListener("drop", (event) => {
+			if (dragged?.layout !== this || pane.tabs.length === 0) return;
+			event.preventDefault();
+			this.moveNextTo(dragged.view, null, pane.tabs[0]!.view);
+		});
 		pane.el.addEventListener("mousedown", () => this.focus(pane), true);
 		pane.el.addEventListener("focusin", () => this.focus(pane));
 		return pane;
@@ -546,7 +618,7 @@ export class PaneLayout {
 			...pane.tabs.map((tab) => {
 				const el = h(
 					"div.tab",
-					{ role: "tab", title: tab.view.path ?? tab.view.title },
+					{ role: "tab", title: tab.view.path ?? tab.view.title, draggable: "true" },
 					h("span.tab-icon", { html: tab.view.icon }),
 					h("span.tab-title", null, tab.view.title),
 					tab.attention ? h("span.tab-dot") : null,
@@ -562,13 +634,34 @@ export class PaneLayout {
 					}),
 				);
 				if (tab === pane.active) el.classList.add("active");
-				el.addEventListener("mousedown", (event) => {
-					if (event.button === 1) {
-						event.preventDefault();
-						this.close(pane, tab);
-					} else if (event.button === 0) {
-						this.activate(pane, tab);
-					}
+				// Activation is on click, not mousedown: redrawing the strip on
+				// mousedown would replace the element and cancel a drag before it starts.
+				el.addEventListener("click", () => this.activate(pane, tab));
+				el.addEventListener("auxclick", (event) => {
+					if (event.button === 1) this.close(pane, tab);
+				});
+				el.addEventListener("contextmenu", (event) => this.tabMenu(event, pane, tab));
+				el.addEventListener("dragstart", (event) => {
+					dragged = { layout: this, view: tab.view };
+					event.dataTransfer?.setData("application/x-green-tab", tab.view.title);
+					if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+				});
+				el.addEventListener("dragend", () => {
+					dragged = null;
+				});
+				// Dropping on a tab inserts before it.
+				el.addEventListener("dragover", (event) => {
+					if (dragged?.layout !== this) return;
+					event.preventDefault();
+					el.classList.add("drop-before");
+				});
+				el.addEventListener("dragleave", () => el.classList.remove("drop-before"));
+				el.addEventListener("drop", (event) => {
+					el.classList.remove("drop-before");
+					if (dragged?.layout !== this) return;
+					event.preventDefault();
+					event.stopPropagation();
+					this.moveNextTo(dragged.view, tab.view);
 				});
 				return el;
 			}),
