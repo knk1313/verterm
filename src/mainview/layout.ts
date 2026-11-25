@@ -1,21 +1,17 @@
 // One workspace's pane layout: a binary tree of splits whose leaves are panes,
 // each pane holding a strip of tabs (terminals and file previews).
 
-import type { LayoutState, TabState } from "../shared/config";
+import { type LayoutState, sameJson, type TabState } from "../shared/config";
 import { h, iconButton } from "./dom";
 import { dragHandle } from "./drag";
-import { contextMenu, copyText, type MenuItem, overlayClosed, overlayOpened, toast } from "./overlay";
+import { icons } from "./icons";
+import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
+import { type DropSide, dropSide, sideBox, trackTabDrag } from "./tab-drag";
 
-/** Where a dragged tab would land. */
+/** Where a dragged tab would land: in a strip, or on a pane (an edge splits it, the middle joins it). */
 type DropTarget =
 	| { kind: "strip"; pane: Pane; before: TabView | null; bar: DOMRect }
-	| { kind: "body"; pane: Pane; side: "left" | "right" | "top" | "bottom" | "center" };
-
-/** How far the pointer must travel before a press on a tab becomes a drag (px). */
-const DRAG_THRESHOLD = 6;
-/** Dropping within this fraction of a pane's edge splits it; the middle joins it. */
-const EDGE_ZONE = 0.28;
-import { icons } from "./icons";
+	| { kind: "body"; pane: Pane; side: DropSide };
 
 export interface TabView {
 	kind: "terminal" | "markdown" | "pdf" | "image" | "text" | "diff" | "browser";
@@ -270,14 +266,7 @@ export class PaneLayout {
 		}
 		const rect = pane.bodyEl.getBoundingClientRect();
 		if (rect.width === 0 || rect.height === 0) return null;
-		const distances = {
-			left: (x - rect.left) / rect.width,
-			right: (rect.right - x) / rect.width,
-			top: (y - rect.top) / rect.height,
-			bottom: (rect.bottom - y) / rect.height,
-		};
-		const [nearest, distance] = (Object.entries(distances) as [keyof typeof distances, number][]).sort((a, b) => a[1] - b[1])[0]!;
-		const side = distance < EDGE_ZONE ? nearest : "center";
+		const side = dropSide(rect, x, y);
 		const own = this.paneOf(view) === pane;
 		// Onto its own pane: the middle changes nothing, and a lone tab has nothing to split from.
 		if (own && (side === "center" || pane.tabs.length < 2)) return null;
@@ -287,57 +276,20 @@ export class PaneLayout {
 	/**
 	 * Drag a tab with the pointer, as in cmux: along a strip to reorder, onto
 	 * another strip or the middle of a pane to move it there, onto a pane's edge
-	 * to split that pane. (Pointer events rather than HTML drag-and-drop, which
-	 * the embedded WebViews do not deliver reliably.)
+	 * to split that pane.
 	 */
 	private trackTabDrag(down: MouseEvent, view: TabView) {
-		let ghost: HTMLElement | null = null;
-		let marker: HTMLElement | null = null;
-		let target: DropTarget | null = null;
-		const move = (event: MouseEvent) => {
-			if (!ghost) {
-				if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
-				ghost = document.body.appendChild(h("div.tab-ghost", null, h("span.tab-icon", { html: view.icon }), view.title));
-				marker = document.body.appendChild(h("div.tab-drop", { hidden: true }));
-				document.body.classList.add("tab-dragging");
-				overlayOpened(); // native browser views would swallow the pointer
-			}
-			ghost.style.left = `${event.clientX + 12}px`;
-			ghost.style.top = `${event.clientY + 10}px`;
-			target = this.dropTargetAt(event.clientX, event.clientY, view);
-			if (!marker) return;
-			marker.hidden = !target;
-			if (!target) return;
-			let box: DOMRect;
-			if (target.kind === "strip") {
-				box = target.bar;
-			} else {
-				const body = target.pane.bodyEl.getBoundingClientRect();
-				const half = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5], center: [0, 0, 1, 1] }[target.side] as [number, number, number, number];
-				box = new DOMRect(body.left + body.width * half[0], body.top + body.height * half[1], body.width * half[2], body.height * half[3]);
-			}
-			marker.classList.toggle("bar", target.kind === "strip");
-			Object.assign(marker.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-		};
-		const up = () => {
-			window.removeEventListener("mousemove", move, true);
-			window.removeEventListener("mouseup", up, true);
-			if (!ghost) return; // a click, not a drag
-			ghost.remove();
-			marker?.remove();
-			document.body.classList.remove("tab-dragging");
-			overlayClosed();
-			// The click that ends a drag must not also activate whatever is under it.
-			const swallow = (click: MouseEvent) => click.stopPropagation();
-			window.addEventListener("click", swallow, true);
-			setTimeout(() => window.removeEventListener("click", swallow, true), 0);
-			if (!target) return;
-			if (target.kind === "strip") this.moveInto(view, target.pane, target.before);
-			else if (target.side === "center") this.moveInto(view, target.pane, null);
-			else this.moveToEdge(view, target.pane, target.side);
-		};
-		window.addEventListener("mousemove", move, true);
-		window.addEventListener("mouseup", up, true);
+		trackTabDrag<DropTarget>(down, {
+			label: () => view,
+			targetAt: (x, y) => this.dropTargetAt(x, y, view),
+			marker: (target) =>
+				target.kind === "strip" ? { box: target.bar, bar: true } : { box: sideBox(target.pane.bodyEl.getBoundingClientRect(), target.side), bar: false },
+			drop: (target) => {
+				if (target.kind === "strip") this.moveInto(view, target.pane, target.before);
+				else if (target.side === "center") this.moveInto(view, target.pane, null);
+				else this.moveToEdge(view, target.pane, target.side);
+			},
+		});
 	}
 
 	/** Take a tab out of its pane without disposing the view. */
@@ -397,10 +349,9 @@ export class PaneLayout {
 		else this.newTerminal();
 	}
 
-	/** Snapshot of the split tree and its tabs. */
 	/** Branch and size of the uncommitted change, shown at the right of every pane's tab strip. */
 	setGitInfo(info: PaneGitInfo | null) {
-		if (JSON.stringify(info) === JSON.stringify(this.gitInfo)) return;
+		if (sameJson(info, this.gitInfo)) return;
 		this.gitInfo = info;
 		for (const el of this.el.querySelectorAll<HTMLElement>(".pane-git")) this.drawGitInfo(el);
 	}
@@ -420,6 +371,7 @@ export class PaneLayout {
 		);
 	}
 
+	/** Snapshot of the split tree and its tabs. */
 	serialize(keep: (view: TabView) => boolean = () => true): LayoutState {
 		const walk = (node: LayoutNode): LayoutState => {
 			if (node.type === "split") {

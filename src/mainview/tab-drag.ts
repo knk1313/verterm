@@ -1,0 +1,84 @@
+// Dragging a tab with the pointer: a ghost label follows the pointer and a
+// marker shows where the tab would land. (Pointer events rather than HTML
+// drag-and-drop, which the embedded WebViews do not deliver reliably.)
+// What counts as a target, and what a drop does, is up to the caller.
+
+import { h } from "./dom";
+import { overlayClosed, overlayOpened } from "./overlay";
+
+/** How far the pointer must travel before a press on a tab becomes a drag (px). */
+const DRAG_THRESHOLD = 6;
+/** Dropping within this fraction of a box's edge means that edge; the rest is the middle. */
+const EDGE_ZONE = 0.28;
+
+export type DropSide = "left" | "right" | "top" | "bottom" | "center";
+
+export interface TabDrag<Target> {
+	/** What the ghost shows (read when the drag starts). */
+	label(): { icon: string; title: string };
+	/** What a drop at this point would do, or null for "nothing". */
+	targetAt(x: number, y: number): Target | null;
+	/** The area to highlight for a target; `bar` draws it as a thin insertion line. */
+	marker(target: Target): { box: DOMRect; bar: boolean };
+	drop(target: Target): void;
+}
+
+/** Which part of `rect` the point is over: an edge zone, or the middle. */
+export function dropSide(rect: DOMRect, x: number, y: number): DropSide {
+	const distances = {
+		left: (x - rect.left) / rect.width,
+		right: (rect.right - x) / rect.width,
+		top: (y - rect.top) / rect.height,
+		bottom: (rect.bottom - y) / rect.height,
+	};
+	const [nearest, distance] = (Object.entries(distances) as [keyof typeof distances, number][]).sort((a, b) => a[1] - b[1])[0]!;
+	return distance < EDGE_ZONE ? nearest : "center";
+}
+
+/** The half of `rect` on that side (all of it for the middle). */
+export function sideBox(rect: DOMRect, side: DropSide): DOMRect {
+	const half = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5], center: [0, 0, 1, 1] }[side] as [number, number, number, number];
+	return new DOMRect(rect.left + rect.width * half[0], rect.top + rect.height * half[1], rect.width * half[2], rect.height * half[3]);
+}
+
+/** Follow the pointer from a mouse-down on a tab until the button is released. */
+export function trackTabDrag<Target>(down: MouseEvent, drag: TabDrag<Target>) {
+	let ghost: HTMLElement | null = null;
+	let marker: HTMLElement | null = null;
+	let target: Target | null = null;
+	const move = (event: MouseEvent) => {
+		if (!ghost) {
+			if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
+			const { icon, title } = drag.label();
+			ghost = document.body.appendChild(h("div.tab-ghost", null, h("span.tab-icon", { html: icon }), title));
+			marker = document.body.appendChild(h("div.tab-drop", { hidden: true }));
+			document.body.classList.add("tab-dragging");
+			overlayOpened(); // native browser views would swallow the pointer
+		}
+		ghost.style.left = `${event.clientX + 12}px`;
+		ghost.style.top = `${event.clientY + 10}px`;
+		target = drag.targetAt(event.clientX, event.clientY);
+		if (!marker) return;
+		marker.hidden = !target;
+		if (!target) return;
+		const { box, bar } = drag.marker(target);
+		marker.classList.toggle("bar", bar);
+		Object.assign(marker.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+	};
+	const up = () => {
+		window.removeEventListener("mousemove", move, true);
+		window.removeEventListener("mouseup", up, true);
+		if (!ghost) return; // a click, not a drag
+		ghost.remove();
+		marker?.remove();
+		document.body.classList.remove("tab-dragging");
+		overlayClosed();
+		// The click that ends a drag must not also activate whatever is under it.
+		const swallow = (click: MouseEvent) => click.stopPropagation();
+		window.addEventListener("click", swallow, true);
+		setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+		if (target) drag.drop(target);
+	};
+	window.addEventListener("mousemove", move, true);
+	window.addEventListener("mouseup", up, true);
+}

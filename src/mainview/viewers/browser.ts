@@ -34,7 +34,7 @@ export interface BrowserTab extends TabView {
 }
 
 /** "localhost:3000" -> "http://localhost:3000", "example.com" -> "https://example.com". */
-export function normalizeUrl(input: string): string {
+function normalizeUrl(input: string): string {
 	const text = input.trim();
 	if (!text || /^about:/i.test(text)) return "about:blank";
 	if (/^https?:\/\//i.test(text)) return text;
@@ -60,7 +60,7 @@ function titleOf(url: string): string {
  * is the URL itself (WKWebView), a JSON string like {"url": "..."} (WebView2),
  * or an object.
  */
-export function navigatedUrl(detail: unknown): string | undefined {
+function navigatedUrl(detail: unknown): string | undefined {
 	let value = detail;
 	if (typeof value === "string" && value.trimStart().startsWith("{")) {
 		try {

@@ -1,5 +1,5 @@
 // The usage panel at the bottom of the sidebar: how much of each AI coding
-// plan is used, and when its window starts over. Data: src/bun/usage.ts.
+// plan is used, and when its window starts over. Data: src/bun/usage/.
 
 import type { UsageMeter, UsageProvider, UsageReport } from "../shared/config";
 import { api } from "./api";

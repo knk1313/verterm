@@ -2,7 +2,7 @@
 
 import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
-import { h } from "./dom";
+import { $, h } from "./dom";
 import { icons } from "./icons";
 import { toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
@@ -49,8 +49,6 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	clearTerminal: "ターミナルの画面を消去",
 	openSettings: "設定",
 };
-
-const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 async function main() {
 	const boot = await api.config();

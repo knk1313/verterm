@@ -7,6 +7,7 @@
 // sequence handling matches Ghostty, but drawing is done on a 2D canvas.
 
 import { init, Terminal } from "ghostty-web";
+import { hexChannels, isHexColor } from "../shared/color";
 import type { ClientBootstrap, TerminalStatus } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
@@ -121,7 +122,7 @@ export function createTerminalTab(
 	// maps each of the colours it was created with to today's. (A true-colour
 	// value that happens to equal one of those is mapped too.)
 	let created: Record<string, string> | null = null;
-	const rgbKey = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(",");
+	const rgbKey = (hex: string) => hexChannels(hex).join(",");
 	const recolor = () => {
 		const painter = term?.renderer as unknown as { rgbToCSS?: (r: number, g: number, b: number) => string; original?: (r: number, g: number, b: number) => string } | undefined;
 		if (!painter?.rgbToCSS || !created) return;
@@ -132,7 +133,7 @@ export function createTerminalTab(
 		// same colour for them and an ANSI colour, they win (set last).
 		const order = Object.entries(created).sort(([a], [b]) => Number(a === "background" || a === "foreground") - Number(b === "background" || b === "foreground"));
 		for (const [name, was] of order) {
-			if (name !== "selectionBackground" && /^#[0-9a-f]{6}$/i.test(was) && now[name] && now[name]!.toLowerCase() !== was.toLowerCase()) map.set(rgbKey(was), now[name]!);
+			if (name !== "selectionBackground" && isHexColor(was) && now[name] && now[name]!.toLowerCase() !== was.toLowerCase()) map.set(rgbKey(was), now[name]!);
 		}
 		painter.rgbToCSS = map.size === 0 ? original : (r, g, b) => map.get(`${r},${g},${b}`) ?? original(r, g, b);
 	};
@@ -246,8 +247,6 @@ export function createTerminalTab(
 			}
 			return rows.join("\n");
 		},
-		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
-		// scrollback is dropped on our side.
 		configChanged() {
 			if (!term) return;
 			term.options.fontFamily = options.fontFamily;
@@ -261,6 +260,8 @@ export function createTerminalTab(
 			refit();
 			renderer?.redraw();
 		},
+		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
+		// scrollback is dropped on our side.
 		clear() {
 			term?.clear();
 			renderer?.poke();

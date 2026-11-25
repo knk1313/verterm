@@ -2,13 +2,11 @@
 // between the file tree, full-text search and git changes.
 
 import { dragHandle } from "./drag";
-import { h } from "./dom";
+import { $, h } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { SearchPanel } from "./search-panel";
 import type { Workspace, WorkspaceManager } from "./workspaces";
-
-const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 export type SidePanel = "files" | "search" | "git";
 

@@ -1,3 +1,6 @@
+/** An element the page (index.html) is known to contain. */
+export const $ = (id: string) => document.getElementById(id) as HTMLElement;
+
 type Child = Node | string | null | undefined | false;
 
 /** Tiny hyperscript helper: h("div.tab.active", { title: "x" }, "text", child) */

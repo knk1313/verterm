@@ -9,7 +9,9 @@ import type {
 	RootInfo,
 	SessionState,
 	TabState,
-	TerminalStatus, AgentState } from "../shared/config";
+	TerminalStatus,
+	AgentState,
+} from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { PaneLayout, type TabView } from "./layout";
@@ -152,13 +154,13 @@ export class WorkspaceManager {
 		this.switchTo(this.list[next]!);
 	}
 
-	/** Ask for a folder and open it as a new workspace. */
 	/** A workspace for `root`, continuing with the panes and tabs last used in that folder. */
 	async open(root: RootInfo) {
 		const saved = await api.projectLayout(root.id).catch(() => null);
 		return this.create(root, saved ?? undefined);
 	}
 
+	/** Ask for a folder and open it as a new workspace. */
 	async openFolder() {
 		try {
 			const { root } = await api.pickFolder();
