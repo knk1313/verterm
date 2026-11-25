@@ -1,0 +1,122 @@
+// Sidebar panel: full-text search across the current workspace.
+
+import type { SearchResult } from "../shared/config";
+import type { RootApi } from "./api";
+import { h } from "./dom";
+import { iconFor } from "./icons";
+import { baseName, dirName } from "./paths";
+
+export interface SearchHost {
+	files(): RootApi;
+	open(path: string, line: number, column: number, length: number): void;
+}
+
+export class SearchPanel {
+	readonly el = h("section.side-panel");
+	private input = h("input.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
+	private summary = h("div.search-summary");
+	private results = h("div.search-results");
+	private caseSensitive = false;
+	private regex = false;
+	private generation = 0;
+	private timer = 0;
+
+	constructor(private host: SearchHost) {
+		const toggle = (label: string, title: string, get: () => boolean, set: (value: boolean) => void) => {
+			const button = h("button.toggle", { title }, label);
+			button.addEventListener("click", () => {
+				set(!get());
+				button.classList.toggle("on", get());
+				void this.run();
+			});
+			return button;
+		};
+		this.el.append(
+			h(
+				"div.search-box",
+				null,
+				this.input,
+				toggle("Aa", "大文字と小文字を区別", () => this.caseSensitive, (value) => (this.caseSensitive = value)),
+				toggle(".*", "正規表現", () => this.regex, (value) => (this.regex = value)),
+			),
+			this.summary,
+			this.results,
+		);
+		this.input.addEventListener("input", () => {
+			clearTimeout(this.timer);
+			this.timer = window.setTimeout(() => void this.run(), 250);
+		});
+		this.input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				clearTimeout(this.timer);
+				void this.run();
+			}
+		});
+	}
+
+	focus() {
+		this.input.focus();
+		this.input.select();
+	}
+
+	/** Search for `query` (defaults to the box's text) and render the matches. */
+	async run(query = this.input.value): Promise<SearchResult | null> {
+		this.input.value = query;
+		const mine = ++this.generation;
+		if (!query) {
+			this.summary.textContent = "";
+			this.results.replaceChildren();
+			return null;
+		}
+		this.summary.textContent = "検索中…";
+		try {
+			const result = await this.host.files().search(query, { caseSensitive: this.caseSensitive, regex: this.regex });
+			if (mine !== this.generation) return null; // superseded by a newer query
+			this.render(result);
+			return result;
+		} catch (error) {
+			if (mine === this.generation) {
+				this.summary.textContent = error instanceof Error ? error.message : String(error);
+				this.results.replaceChildren();
+			}
+			return null;
+		}
+	}
+
+	private render(result: SearchResult) {
+		this.summary.textContent =
+			result.matchCount === 0
+				? "一致するものはありません"
+				: `${result.files.length} ファイル、${result.matchCount} 件${result.truncated ? "（上限に達したため一部のみ）" : ""}`;
+		this.results.replaceChildren(
+			...result.files.map((file) => {
+				const group = h(
+					"div.search-file",
+					null,
+					h(
+						"div.search-file-head",
+						{ title: file.path },
+						h("span.tree-icon", { html: iconFor(file.path) }),
+						h("span.search-file-name", null, baseName(file.path)),
+						h("span.search-file-dir", null, dirName(file.path)),
+						h("span.badge", null, String(file.matches.length)),
+					),
+				);
+				for (const match of file.matches) {
+					const before = match.text.slice(0, match.textColumn);
+					const hit = match.text.slice(match.textColumn, match.textColumn + match.length);
+					const after = match.text.slice(match.textColumn + match.length);
+					const row = h(
+						"div.search-match",
+						{ title: `${file.path}:${match.line}` },
+						h("span.search-line", null, String(match.line)),
+						h("span.search-text", null, before.trimStart(), h("mark", null, hit), after),
+					);
+					row.addEventListener("click", () => this.host.open(file.path, match.line, match.column, match.length));
+					group.append(row);
+				}
+				return group;
+			}),
+		);
+	}
+}
