@@ -429,3 +429,20 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .settings-key.recording { border-color: var(--accent); color: var(--accent); }
 .settings-reset:disabled { visibility: hidden; }
 .text-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+
+/* ── Sidebar: AI plan usage ──────────────────────────── */
+.usage { flex: none; display: flex; flex-direction: column; gap: 9px; margin: 0 8px 8px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 11.5px; cursor: pointer; }
+.usage[hidden] { display: none; }
+.usage-provider { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.usage-name { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-weight: 600; }
+.usage-plan { color: var(--text-muted); font-weight: 400; font-size: 10.5px; text-transform: capitalize; }
+.usage-meter { display: grid; grid-template-columns: 58px minmax(20px, 1fr) auto; align-items: center; column-gap: 8px; color: var(--text-muted); white-space: nowrap; }
+.usage-track { height: 4px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
+.usage-track.none { background: transparent; }
+.usage-fill { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.usage-meter.high .usage-fill { background: #d7b54a; }
+.usage-meter.full .usage-fill { background: #e5534b; }
+.usage-detail { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+.usage-reset { grid-column: 2 / -1; text-align: right; font-size: 10.5px; line-height: 1.2; }
+.usage-reset:empty { display: none; }
+.usage-note { color: var(--text-muted); white-space: normal; }

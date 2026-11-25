@@ -84,6 +84,7 @@ const PAGES: Page[] = [
 		fields: [
 			{ label: "前回の状態を復元する", hint: "ワークスペース、分割、タブ", at: ["session", "restore"], kind: "toggle" },
 			{ label: "起動時に開くフォルダー", hint: "空欄なら前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
+			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},

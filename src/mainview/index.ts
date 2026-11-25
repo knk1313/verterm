@@ -11,6 +11,7 @@ import { setupSidebar, type Sidebar } from "./sidebar";
 import { toggleSettings } from "./settings";
 import { runSmoke } from "./smoke";
 import { applyTheme } from "./theme";
+import { setupUsage } from "./usage";
 import { startWatcher } from "./watcher";
 import { WorkspaceManager } from "./workspaces";
 import { zoomText } from "./zoom";
@@ -114,6 +115,7 @@ async function main() {
 		if (view?.zoom) view.zoom(direction);
 		else zoomText(direction);
 	};
+	const usage = setupUsage($("usage"), () => boot.config.usage.show);
 	const settings = (page?: string) =>
 		toggleSettings(
 			{
@@ -126,6 +128,7 @@ async function main() {
 					for (const workspace of workspaces.list) for (const view of workspace.layout.views()) view.configChanged?.();
 				},
 				saved() {
+					void usage.refresh();
 					void current().explorer.refresh();
 				},
 			},

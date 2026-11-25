@@ -495,6 +495,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return "greys are neutral; accent applied live and saved; terminal font follows; shortcut rebound";
 	});
 
+	await check("usage", async () => {
+		const panel = await until("usage panel", () => {
+			const el = document.getElementById("usage")!;
+			return !el.hidden && el.querySelectorAll(".usage-provider").length === 3 ? el : null;
+		});
+		const names = [...panel.querySelectorAll(".usage-name > span:first-child")].map((el) => el.textContent);
+		const bars = panel.querySelectorAll<HTMLElement>(".usage-fill");
+		expect(bars.length >= 3 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
+		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
+		const sidebarEl = document.getElementById("sidebar")!;
+		expect(panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "usage panel is cut off");
+		return `${names.join(", ")} (sample data in smoke runs)`;
+	});
+
 	await check("quick-open", async () => {
 		const all = await files.files();
 		expect(all.includes("hello.py") && all.includes("docs/notes.md"), `file list is incomplete (${all.length} files)`);
