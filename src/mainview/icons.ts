@@ -16,7 +16,8 @@ export const icons = {
 	chevron: svg('<path d="M6 4l4 4-4 4"/>'),
 	newFile: svg('<path d="M12 8V4.5l-3-3H4v13h4"/><path d="M9 1.5v3h3M12 10.5v4M10 12.5h4"/>'),
 	newFolder: svg('<path d="M14.5 8.5v-3h-6l-1.5-2H1.5v9h7"/><path d="M12.5 10.5v4M10.5 12.5h4"/>'),
-	gear: svg('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>'),
+	// A toothed wheel (Lucide "settings", ISC licence), scaled from its 24px grid.
+	gear: svg('<g transform="scale(0.6667)" stroke-width="2.1"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></g>'),
 	plus: svg('<path d="M8 3v10M3 8h10"/>'),
 	close: svg('<path d="M4 4l8 8M12 4l-8 8"/>'),
 	splitRight: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/>'),

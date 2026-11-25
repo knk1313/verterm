@@ -25,7 +25,7 @@ export function applyTheme(config: GreenConfig) {
 		"--text-muted": theme.textMuted,
 		"--mono": config.terminal.fontFamily,
 		// Text on an accent-coloured surface: whichever of black and white reads better.
-		"--on-accent": luminance(theme.accent) > 0.4 ? "#000000" : "#ffffff",
+		"--on-accent": luminance(theme.accent) > 0.179 ? "#000000" : "#ffffff",
 	};
 	for (const [name, value] of Object.entries(variables)) {
 		document.documentElement.style.setProperty(name, value);

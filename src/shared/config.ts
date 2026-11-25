@@ -1,21 +1,13 @@
 // Shape of the Green configuration. Defaults live in /green.config.ts and can
 // be overridden at runtime by ~/.green/config.json (no rebuild needed).
 
+import type { ThemeColors } from "./themes";
+
 export interface GreenConfig {
 	/** Folder shown in the explorer on launch. null = last opened folder, then home. */
 	workspace: string | null;
-	theme: {
-		/** Accent colour used for focus, selection, active tabs and buttons. */
-		accent: string;
-		/** Softer accent for hover states and secondary highlights. */
-		accentSoft: string;
-		background: string;
-		surface: string;
-		surfaceRaised: string;
-		border: string;
-		text: string;
-		textMuted: string;
-	};
+	/** Colours: a built-in theme (see themes.ts), optionally edited colour by colour. */
+	theme: ThemeColors;
 	terminal: {
 		/** Shell executable. null = $SHELL on macOS/Linux, PowerShell on Windows. */
 		shell: string | null;
@@ -215,6 +207,14 @@ export interface ClientBootstrap {
 	smoke: boolean;
 }
 
+/** An agent's own report of what it is doing: working, waiting for the user, or finished its turn. */
+export interface AgentState {
+	agent: string;
+	state: "running" | "waiting" | "done";
+	/** When it entered this state (ms since epoch). */
+	since: number;
+}
+
 /** Live state of one terminal, pushed over its socket whenever it changes. */
 export interface TerminalStatus {
 	/** Shell's working directory ("~"-shortened), when it can be determined. */
@@ -229,6 +229,8 @@ export interface TerminalStatus {
 	agent: string | null;
 	/** True while the foreground command is producing output. */
 	busy: boolean;
+	/** What the agent itself last reported through its hooks (see src/bun/agent-hooks.ts), if anything. */
+	agentState: AgentState | null;
 	/** TCP ports that processes started from this terminal are listening on. */
 	ports: number[];
 }
@@ -244,6 +246,9 @@ export interface GitStatus {
 	repo: boolean;
 	branch: string | null;
 	files: GitFileStatus[];
+	/** Lines added / removed against HEAD in tracked files. */
+	insertions: number;
+	deletions: number;
 }
 
 export interface PullRequest {
@@ -302,6 +307,8 @@ export interface UsageProvider {
 	meters: UsageMeter[];
 	/** Why there are no meters, or a caveat about them. */
 	note: string | null;
+	/** Claude only: the status line hook that reports the plan's limits can be set up from the app. */
+	canEnableLimits?: boolean;
 }
 
 export interface UsageReport {

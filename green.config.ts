@@ -1,20 +1,12 @@
 // Green の既定設定。ここを書き換えて再ビルドするか、
 // ~/.green/config.json に同じ形の JSON（一部だけでも可）を置くと上書きできます。
 import { defineConfig } from "./src/shared/config";
+import { THEMES } from "./src/shared/themes";
 
 export default defineConfig({
 	workspace: null,
-	// ニュートラルなダークグレーに、緑はアクセント（選択・フォーカス・カーソル）だけ。
-	theme: {
-		accent: "#39FF14",
-		accentSoft: "#2FD411",
-		background: "#1e1e1e",
-		surface: "#1b1b1b",
-		surfaceRaised: "#2a2a2a",
-		border: "#2e2e2e",
-		text: "#d4d4d4",
-		textMuted: "#8a8a8a",
-	},
+	// 配色。設定画面でテーマを切り替えられます（一覧は src/shared/themes.ts）。
+	theme: THEMES[0]!.colors,
 	terminal: {
 		shell: null,
 		shellArgs: null,

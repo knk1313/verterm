@@ -6,7 +6,7 @@
 // Windows. ghostty-web uses the same Ghostty terminal-emulation core, so escape
 // sequence handling matches Ghostty, but drawing is done on a 2D canvas.
 
-import { FitAddon, init, Terminal } from "ghostty-web";
+import { init, Terminal } from "ghostty-web";
 import type { ClientBootstrap, TerminalStatus } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
@@ -49,6 +49,8 @@ export interface TerminalHooks {
 	onOpenPath(view: TabView, path: string, line?: number, column?: number): void;
 }
 
+const ANSI_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
+
 export function createTerminalTab(
 	boot: ClientBootstrap,
 	files: RootApi,
@@ -62,7 +64,6 @@ export function createTerminalTab(
 	const el = h("div.terminal-view", null, host);
 
 	let term: Terminal | null = null;
-	let fit: FitAddon | null = null;
 	let input: TerminalInput | null = null;
 	let renderer: RenderDriver | null = null;
 	let socket: WebSocket | null = null;
@@ -85,53 +86,56 @@ export function createTerminalTab(
 	};
 
 	const refit = () => {
-		if (!term || !fit || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
-		try {
-			// Not fit.fit(): it drops any call made within 50 ms of the previous
-			// resize, and nothing asks again, so a pane that settles in two steps
-			// (startup, a restored layout, a drag) kept a stale, narrow grid.
-			const size = fit.proposeDimensions();
-			if (size && (size.cols !== term.cols || size.rows !== term.rows)) term.resize(size.cols, size.rows);
-		} catch {
-			// The renderer is not measurable yet; the ResizeObserver will retry.
-		}
+		if (!term || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
+		// Sized here rather than with ghostty-web's FitAddon, which
+		//   - drops any call made within 50 ms of the previous resize, so a pane
+		//     that settled in two steps kept a stale, narrow grid, and
+		//   - sets 15 px aside for a scrollbar the terminal draws inside its own
+		//     canvas, which left a wide empty strip on the right of narrow panes.
+		const cellWidth = term.renderer?.charWidth ?? 0;
+		const cellHeight = term.renderer?.charHeight ?? 0;
+		if (cellWidth <= 0 || cellHeight <= 0) return; // not measurable yet; the ResizeObserver will retry
+		const cols = Math.max(2, Math.floor(host.clientWidth / cellWidth));
+		const rows = Math.max(1, Math.floor(host.clientHeight / cellHeight));
+		if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
 	};
 
-	let fitQueued = false;
-	const observer = new ResizeObserver(() => {
-		if (fitQueued) return;
-		fitQueued = true;
-		requestAnimationFrame(() => {
-			fitQueued = false;
-			refit();
-		});
-	});
+	// Refit in the observer itself (it already runs once per frame, after
+	// layout). Deferring to requestAnimationFrame lost the refit whenever
+	// frames were not being produced, e.g. while the window was covered.
+	const observer = new ResizeObserver(() => refit());
 
-	// The ANSI palette is the programs' own (an agent's colours); only the
-	// default colours, the cursor and the two greens follow the app theme.
+	// Everything comes from the theme: default colours, cursor, the 16 ANSI colours.
 	const colors = () => ({
 		background: theme.background,
 		foreground: options.foreground ?? theme.text,
 		cursor: theme.accent,
 		cursorAccent: theme.background,
 		selectionBackground: `${theme.accent}55`,
-		black: "#2a2a2a",
-		red: "#ff6b6b",
-		green: theme.accentSoft,
-		yellow: "#e6c452",
-		blue: "#5aa9e6",
-		magenta: "#c58af9",
-		cyan: "#4dd0c8",
-		white: "#cccccc",
-		brightBlack: "#6b6b6b",
-		brightRed: "#ff8a8a",
-		brightGreen: theme.accent,
-		brightYellow: "#ffd866",
-		brightBlue: "#7cc0ff",
-		brightMagenta: "#d9a9ff",
-		brightCyan: "#6fe7df",
-		brightWhite: "#f5f5f5",
+		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])),
 	});
+
+	// ghostty-web fixes the default colours and the 16 ANSI colours inside the
+	// WASM terminal when it is created, and hands the renderer resolved RGB
+	// values. To re-theme a running terminal, the renderer's RGB -> CSS step
+	// maps each of the colours it was created with to today's. (A true-colour
+	// value that happens to equal one of those is mapped too.)
+	let created: Record<string, string> | null = null;
+	const rgbKey = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(",");
+	const recolor = () => {
+		const painter = term?.renderer as unknown as { rgbToCSS?: (r: number, g: number, b: number) => string; original?: (r: number, g: number, b: number) => string } | undefined;
+		if (!painter?.rgbToCSS || !created) return;
+		const original = (painter.original ??= painter.rgbToCSS.bind(painter));
+		const now = colors() as Record<string, string>;
+		const map = new Map<string, string>();
+		// The default background and text matter most: where a theme uses the
+		// same colour for them and an ANSI colour, they win (set last).
+		const order = Object.entries(created).sort(([a], [b]) => Number(a === "background" || a === "foreground") - Number(b === "background" || b === "foreground"));
+		for (const [name, was] of order) {
+			if (name !== "selectionBackground" && /^#[0-9a-f]{6}$/i.test(was) && now[name] && now[name]!.toLowerCase() !== was.toLowerCase()) map.set(rgbKey(was), now[name]!);
+		}
+		painter.rgbToCSS = map.size === 0 ? original : (r, g, b) => map.get(`${r},${g},${b}`) ?? original(r, g, b);
+	};
 
 	const start = async () => {
 		wasmReady ??= init();
@@ -144,8 +148,7 @@ export function createTerminalTab(
 			cursorBlink: options.cursorBlink,
 			theme: colors(),
 		});
-		fit = new FitAddon();
-		term.loadAddon(fit);
+		created = colors() as Record<string, string>;
 		term.open(host);
 		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
 		renderer = driveRendering(term, host);
@@ -250,13 +253,13 @@ export function createTerminalTab(
 			term.options.fontFamily = options.fontFamily;
 			term.options.fontSize = Math.round(options.fontSize * textScale());
 			term.options.cursorBlink = options.cursorBlink;
-			// Cursor and selection follow at once; text already on screen keeps
-			// the colours it was drawn with until the program repaints it.
 			term.renderer?.setTheme(colors());
+			recolor();
+			el.style.background = theme.background;
 			// Setting the option starts the blink everywhere; only the focused terminal may blink.
 			term.renderer?.setCursorBlink(document.activeElement === term.textarea && options.cursorBlink);
 			refit();
-			renderer?.poke();
+			renderer?.redraw();
 		},
 		clear() {
 			term?.clear();

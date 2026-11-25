@@ -29,6 +29,8 @@ interface Internals {
 export interface RenderDriver {
 	/** Something changed: draw at full rate for a moment. */
 	poke(): void;
+	/** Repaint every cell (the colours changed), not just the rows that changed. */
+	redraw(): void;
 	dispose(): void;
 }
 
@@ -87,6 +89,11 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 
 	return {
 		poke,
+		redraw() {
+			const { renderer, wasmTerm } = internals;
+			if (renderer && wasmTerm) renderer.render(wasmTerm, true, internals.viewportY, term, internals.scrollbarOpacity ?? 1);
+			poke();
+		},
 		dispose() {
 			disposed = true;
 			clearInterval(heartbeat);

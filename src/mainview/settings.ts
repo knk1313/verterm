@@ -6,6 +6,7 @@ import { api } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import { overlayClosed, overlayOpened, toast } from "./overlay";
+import { THEMES } from "../shared/themes";
 import { chordFromEvent, formatChord, suspendShortcuts } from "./shortcuts";
 
 export interface SettingsHost {
@@ -25,7 +26,7 @@ interface Field {
 	hint?: string;
 	/** Where the value lives: config[section][key]. */
 	at: [Section, string] | ["workspace"];
-	kind: "color" | "text" | "number" | "toggle" | "list" | "delay";
+	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "hooks";
 	/** Text for an empty optional value. */
 	placeholder?: string;
 	min?: number;
@@ -43,10 +44,10 @@ const PAGES: Page[] = [
 	{
 		id: "appearance",
 		title: "外観",
-		note: "アプリの配色です。ターミナルの中でプログラムが出す色（エージェントの配色など）は変わりません。",
+		note: "テーマを選ぶと、下の色とターミナルの16色がまとめて変わります。色を個別に変えると、どのテーマも選ばれていない状態になります。",
 		fields: [
+			{ label: "テーマ", hint: "ターミナルの16色を含む配色のセット", at: ["theme", "preset"], kind: "theme" },
 			{ label: "アクセント", hint: "選択、フォーカス、カーソル、ボタン", at: ["theme", "accent"], kind: "color" },
-			{ label: "アクセント（控えめ）", hint: "ターミナルの緑", at: ["theme", "accentSoft"], kind: "color" },
 			{ label: "背景", hint: "ターミナルとエディター", at: ["theme", "background"], kind: "color" },
 			{ label: "サイドバーとタブ", at: ["theme", "surface"], kind: "color" },
 			{ label: "メニューと入力欄", at: ["theme", "surfaceRaised"], kind: "color" },
@@ -85,6 +86,7 @@ const PAGES: Page[] = [
 			{ label: "前回の状態を復元する", hint: "ワークスペース、分割、タブ", at: ["session", "restore"], kind: "toggle" },
 			{ label: "起動時に開くフォルダー", hint: "空欄なら前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
 			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
+			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", at: ["usage", "show"], kind: "hooks" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},
@@ -108,6 +110,8 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 	const write = (at: Field["at"], value: unknown) => {
 		if (at.length === 1) config.workspace = value as string | null;
 		else (config[at[0]] as Record<string, unknown>)[at[1]] = value;
+		// A colour changed by hand is no longer the preset.
+		if (at[0] === "theme" && at[1] !== "preset" && !same(config.theme, THEMES.find((theme) => theme.id === config.theme.preset)?.colors)) config.theme.preset = "custom";
 		changed();
 	};
 
@@ -131,6 +135,14 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 	const panel = h("div.settings", { role: "dialog", "aria-label": "設定" }, nav, body);
 	const backdrop = h("div.settings-backdrop", null, panel);
 	let recording: (() => void) | null = null;
+	let hooksRegistered: boolean | null = null;
+	api.agentHooks().then(
+		(result) => {
+			hooksRegistered = result.claude;
+			if (close) draw();
+		},
+		() => {},
+	);
 
 	const resetButton = (visible: boolean, run: () => void) =>
 		h("button.icon-btn.settings-reset", { title: "既定に戻す", html: icons.refresh, onClick: run, ...(visible ? {} : { disabled: true }) });
@@ -148,6 +160,21 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 			box.checked = value === true;
 			box.addEventListener("change", () => set(box.checked));
 			return [box, reset];
+		}
+		if (field.kind === "hooks") {
+			// Not a setting of Green's: a one-time registration in the agent's own settings.
+			const button = h("button.settings-action", { "aria-label": field.label, ...(hooksRegistered === false ? {} : { disabled: true }) }, hooksRegistered === null ? "確認中…" : hooksRegistered ? "登録済み" : "登録する");
+			button.addEventListener("click", () => {
+				api.enableAgentHooks().then(
+					(result) => {
+						hooksRegistered = result.claude;
+						toast("登録しました。次に開く Claude Code から反映されます");
+						draw();
+					},
+					(error) => toast(error instanceof Error ? error.message : String(error), "error"),
+				);
+			});
+			return [button];
 		}
 		if (field.kind === "color") {
 			const text = h("input.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label });
@@ -196,6 +223,41 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		return [input, reset];
 	};
 
+	/** The themes as cards, each a small picture of the app in its colours. */
+	const themeCards = (): HTMLElement => {
+		const choose = (id: string) => {
+			const theme = THEMES.find((each) => each.id === id);
+			if (!theme) return;
+			Object.assign(config.theme, structuredClone(theme.colors));
+			config.terminal.foreground = null;
+			changed();
+			draw();
+		};
+		return h(
+			"div.theme-grid",
+			{ role: "radiogroup", "aria-label": "テーマ" },
+			...THEMES.map(({ id, name, colors }) =>
+				h(
+					`button.theme-card${config.theme.preset === id ? ".active" : ""}`,
+					{ role: "radio", "aria-checked": String(config.theme.preset === id), "aria-label": name, "data-theme": id, onClick: () => choose(id) },
+					h(
+						"span.theme-preview",
+						{ style: `background: ${colors.background}; border-color: ${colors.border}` },
+						h("span.theme-side", { style: `background: ${colors.surface}` }, h("span.theme-chip", { style: `background: ${colors.accent}` })),
+						h(
+							"span.theme-lines",
+							null,
+							h("span", { style: `background: ${colors.text}; width: 62%` }),
+							h("span", { style: `background: ${colors.textMuted}; width: 40%` }),
+							h("span.theme-ansi", null, ...[1, 2, 3, 4, 5, 6].map((index) => h("i", { style: `background: ${colors.ansi[index]}` }))),
+						),
+					),
+					h("span.theme-name", null, name),
+				),
+			),
+		);
+	};
+
 	const row = (label: string, hint: string | undefined, controls: HTMLElement[]) =>
 		h(
 			"div.settings-row",
@@ -213,7 +275,8 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		};
 		const button = h("button.settings-key", { title: "クリックして、新しいキーを押す" }, chords[0] ? formatChord(chords[0], host.isMac) : "なし");
 		button.addEventListener("click", () => {
-			recording?.();
+			// Another key is being recorded: this click only ends that (ending it redraws the list).
+			if (recording) return recording();
 			button.textContent = "キーを押す…";
 			button.classList.add("recording");
 			suspendShortcuts(true);
@@ -262,7 +325,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		// Redrawing replaces the controls: remember which one had the keyboard.
 		const focused = body.contains(document.activeElement) ? document.activeElement?.getAttribute("aria-label") : null;
 		if (current) {
-			const dirty = current.fields.some((field) => !same(read(config, field.at), read(defaults, field.at)));
+			const dirty = current.fields.some((field) => !same(read(config, field.at), read(defaults, field.at))) || (current.id === "appearance" && !same(config.theme, defaults.theme));
 			body.replaceChildren(
 				h(
 					"header.settings-head",
@@ -273,6 +336,8 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 						{
 							...(dirty ? {} : { disabled: true }),
 							onClick: () => {
+								// The theme goes back as a whole (its 16 terminal colours have no field of their own).
+								if (current.id === "appearance") Object.assign(config.theme, structuredClone(defaults.theme));
 								for (const field of current.fields) write(field.at, structuredClone(read(defaults, field.at)));
 								draw();
 							},
@@ -281,7 +346,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 					),
 				),
 				...(current.note ? [h("p.settings-note", null, current.note)] : []),
-				...current.fields.map((field) => row(field.label, field.hint, control(field))),
+				...current.fields.map((field) => (field.kind === "theme" ? themeCards() : row(field.label, field.hint, control(field)))),
 			);
 		} else {
 			const actions = Object.keys(host.actionTitles) as KeyAction[];
