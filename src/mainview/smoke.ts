@@ -349,7 +349,48 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const order = layout.views().filter((view) => view === pdf || view === markdown).map((view) => view.title);
 		expect(order[0] === pdf.title, `tab order is ${order.join(", ")}`);
 		expect(layout.activeView === pdf, "the moved tab should be in front");
-		return `moved ${pdf.title} into its own split and back before ${markdown.title}; ${layout.paneCount} panes`;
+		// The same with the pointer, as a user drags: onto the pane's right edge
+		// (split), then back onto the other tab's left half (rejoin, in front of it).
+		const tabEl = (title: string) => [...layout.el.querySelectorAll<HTMLElement>(".tab")].find((el) => el.querySelector(".tab-title")?.textContent === title)!;
+		const drag = async (from: HTMLElement, x: number, y: number) => {
+			const start = from.getBoundingClientRect();
+			const at = (type: string, clientX: number, clientY: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
+			from.dispatchEvent(at("mousedown", start.left + 8, start.top + 8));
+			window.dispatchEvent(at("mousemove", start.left + 30, start.top + 30));
+			window.dispatchEvent(at("mousemove", x, y));
+			const shown = !!document.querySelector(".tab-ghost") && !document.querySelector<HTMLElement>(".tab-drop")?.hidden;
+			window.dispatchEvent(at("mouseup", x, y));
+			await sleep(150);
+			return shown;
+		};
+		const body = tabEl(pdf.title).closest(".pane")!.querySelector(".pane-body")!.getBoundingClientRect();
+		const marked = await drag(tabEl(pdf.title), body.right - 12, body.top + body.height / 2);
+		expect(marked, "dragging a tab shows no drop marker");
+		expect(layout.paneCount === before + 1, `dropping a tab on a pane's edge gave ${layout.paneCount} panes`);
+		expect(!document.querySelector(".tab-ghost, .tab-drop"), "the drag marker was left behind");
+		const onto = tabEl(markdown.title).getBoundingClientRect();
+		await drag(tabEl(pdf.title), onto.left + 6, onto.top + onto.height / 2);
+		const dragged = layout.views().filter((view) => view === pdf || view === markdown).map((view) => view.title);
+		expect(layout.paneCount === before && dragged[0] === pdf.title, `dropping it back on a tab gave ${layout.paneCount} panes, order ${dragged.join(", ")}`);
+		// Split panes sit on whole pixels, so the divider between them is one crisp line.
+		const offGrid = [...layout.el.querySelectorAll<HTMLElement>(".pane")].filter((pane) => {
+			const rect = pane.getBoundingClientRect();
+			return Math.abs(rect.left - Math.round(rect.left)) > 0.01 || Math.abs(rect.top - Math.round(rect.top)) > 0.01;
+		});
+		expect(offGrid.length === 0, `${offGrid.length} pane(s) start between pixels`);
+		// A strip too narrow for its tabs fades at the cut-off end instead of ending abruptly.
+		const strip = tabEl(pdf.title).parentElement!;
+		const fits = () => strip.scrollWidth <= strip.clientWidth + 1;
+		strip.style.maxWidth = "70px";
+		await until("overflowing tab strip is marked", () => strip.classList.contains("more-right"), 3000);
+		strip.style.maxWidth = "";
+		await until("the mark follows the strip's real width again", () => strip.classList.contains("more-right") === !fits(), 3000);
+		// The pane's own button opens a browser as a new tab of that pane.
+		const tabsBefore = layout.tabCount;
+		strip.closest(".pane")!.querySelector<HTMLElement>('.pane-actions [title="新しいブラウザーのタブ"]')!.click();
+		expect(layout.activeView?.kind === "browser" && layout.tabCount === tabsBefore + 1 && layout.paneCount === before, "the browser button did not open a browser tab in its pane");
+		closeFront();
+		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; ${layout.paneCount} panes`;
 	});
 
 	await check("terminal-links", async () => {
