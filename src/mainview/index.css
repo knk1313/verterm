@@ -4,8 +4,8 @@
    links and primary buttons. */
 :root {
 	/* Overridden at startup from green.config.ts / ~/.green/config.json */
-	--accent: #5fba47;
-	--accent-soft: #4c9a3a;
+	--accent: #39ff14;
+	--accent-soft: #2fd411;
 	--bg: #1e1e1e;
 	--surface: #1b1b1b;
 	--surface-raised: #2a2a2a;
@@ -148,9 +148,12 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 
 /* ── Terminal ────────────────────────────────────────── */
 .terminal-view { padding: 6px 2px 2px 8px; background: var(--bg); }
-/* ghostty-web makes its host contenteditable (for IME); hide the native caret
-   and focus ring, and re-enable selection that <body> turns off. */
-.terminal-host { width: 100%; height: 100%; overflow: hidden; caret-color: transparent; outline: none; user-select: text; -webkit-user-select: text; }
+/* The host is the positioning context for the IME input (terminal-input.ts).
+   "clip" rather than "hidden": the terminal must never scroll as an element,
+   not even programmatically. */
+.terminal-view { overflow: clip; }
+.terminal-host { position: relative; width: 100%; height: 100%; overflow: clip; outline: none; }
+.terminal-host textarea { caret-color: transparent; }
 
 /* ── Viewers ─────────────────────────────────────────── */
 .viewer { display: flex; flex-direction: column; }
@@ -287,7 +290,9 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .palette-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .palette-row.selected { background: var(--accent); color: var(--on-accent); }
 .palette-row.selected .palette-dir, .palette-row.selected .tree-icon { color: color-mix(in srgb, var(--on-accent) 75%, transparent); }
-.palette-name { flex: none; }
+.palette-list { overflow-x: hidden; }
+.palette-row { min-width: 0; }
+.palette-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .palette-empty, .panel-empty { padding: 18px; text-align: center; color: var(--text-muted); }
 .panel-head { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-bottom: 1px solid #3a3a3a; font-weight: 600; }
 .panel-icon { display: grid; place-items: center; color: var(--accent); }

@@ -6,8 +6,8 @@ export default defineConfig({
 	workspace: null,
 	// ニュートラルなダークグレーに、緑はアクセント（選択・フォーカス・カーソル）だけ。
 	theme: {
-		accent: "#5FBA47",
-		accentSoft: "#4C9A3A",
+		accent: "#39FF14",
+		accentSoft: "#2FD411",
 		background: "#1e1e1e",
 		surface: "#1b1b1b",
 		surfaceRaised: "#2a2a2a",
@@ -18,7 +18,7 @@ export default defineConfig({
 	terminal: {
 		shell: null,
 		shellArgs: null,
-		foreground: null, // 例: "#5FBA47" にすると文字も緑になります
+		foreground: null, // 例: "#39FF14" にすると文字も緑になります
 		fontFamily:
 			'"JetBrains Mono", "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace',
 		fontSize: 13,
