@@ -135,6 +135,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				language.of([]),
 				syntaxHighlighting(oneDarkHighlightStyle),
 				chrome,
+				// Prose wraps at the pane's edge; code keeps its lines and scrolls sideways.
+				...(/\.(md|markdown|mdx|txt)$/i.test(path) ? [EditorView.lineWrapping] : []),
 				EditorView.updateListener.of((update) => {
 					if (!update.docChanged) return;
 					setDirty(update.state.doc.toString() !== savedText);

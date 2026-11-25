@@ -58,8 +58,7 @@ body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: no
 body.filepanel-hidden #filepanel, body.filepanel-hidden #panel-resizer { display: none; }
 .files-head { margin-top: 2px; }
 
-.titlebar { flex: none; height: 8px; display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
-.titlebar .icon-btn { display: none; }
+.titlebar { flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
 /* macOS: room for the inset traffic lights; the strip doubles as the drag area. */
 body.mac .titlebar { height: 38px; }
 body.mac .titlebar .icon-btn { display: grid; }
@@ -104,8 +103,8 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 .resizer.vertical { width: 1px; cursor: col-resize; }
 .resizer.horizontal { height: 1px; cursor: row-resize; }
 .resizer::after { content: ""; position: absolute; }
-.resizer.vertical::after { inset: 0 -3px; }
-.resizer.horizontal::after { inset: -3px 0; }
+.resizer.vertical::after { inset: 0 -4px; cursor: col-resize; }
+.resizer.horizontal::after { inset: -4px 0; cursor: row-resize; }
 .resizer:hover { background: var(--accent); }
 
 /* ── Panes & tabs ────────────────────────────────────── */
@@ -136,7 +135,8 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 .tab-close:hover { opacity: 1; background: var(--hover); }
 
 .pane-body { flex: 1; position: relative; min-height: 0; }
-.tab-view { position: absolute; inset: 0; }
+/* Clipped: a view wider than its pane must never paint over the neighbours. */
+.tab-view { position: absolute; inset: 0; overflow: hidden; }
 .tab-view[hidden], .pane-empty[hidden] { display: none; }
 /* Unfocused terminals are slightly dimmed, as in cmux. Previews are not:
    dimming would turn a white PDF page grey. */
@@ -161,7 +161,8 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .viewer { display: flex; flex-direction: column; }
 .viewer-bar { display: flex; align-items: center; gap: 6px; height: 32px; flex: none; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font-size: 12px; }
 .viewer-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-.viewer-scroll { flex: 1; overflow: auto; min-height: 0; user-select: text; -webkit-user-select: text; }
+/* "auto" gives the I-beam over selectable text; the rest of the UI is "default". */
+.viewer-scroll { flex: 1; overflow: auto; min-width: 0; min-height: 0; user-select: text; -webkit-user-select: text; cursor: auto; }
 .viewer-error { margin: 24px; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid #e5534b; border-radius: 6px; background: var(--surface-raised); color: var(--text); white-space: pre-wrap; }
 
 .segmented { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
@@ -320,9 +321,9 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .offscreen { position: fixed; left: -9999px; }
 
 /* ── Editor ──────────────────────────────────────────── */
-.editor { flex: 1; min-height: 0; display: flex; flex-direction: column; user-select: text; -webkit-user-select: text; }
-.editor-host { flex: 1; min-height: 0; overflow: hidden; }
-.editor-banner { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: #3a3320; color: #f0e0a8; font-size: 12px; }
+.editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; user-select: text; -webkit-user-select: text; }
+.editor-host { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.editor-banner { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: var(--surface-raised); color: var(--text); border-bottom: 1px solid var(--border-strong); font-size: 12px; }
 .editor-banner[hidden] { display: none; }
 .text-btn { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--text-muted); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
 .text-btn:hover { color: var(--text); background: var(--hover); }
@@ -339,7 +340,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 ::highlight(green-find-current) { background-color: #ff9632; color: #000; }
 
 /* ── Markdown extras ─────────────────────────────────── */
-.markdown-layout { flex: 1; min-height: 0; display: flex; }
+.markdown-layout { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .viewer[data-mode="preview"] .editor, .viewer[data-mode="source"] .markdown-layout > .viewer-scroll, .viewer[data-mode="source"] .outline { display: none; }
 .outline { flex: none; width: 230px; overflow-y: auto; padding: 10px 0; border-left: 1px solid var(--border); background: var(--surface); }
 .outline[hidden] { display: none; }
