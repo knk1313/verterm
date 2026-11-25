@@ -1,0 +1,46 @@
+name: smoke
+
+# Builds Green and runs the in-app smoke test (app launch, terminal, Markdown
+# preview, PDF render, pane splits) in the real webview on macOS and Windows.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PR に続けて push したときは、前の実行を止める。main への push は止めずに最後まで確かめる
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Downloads the pinned Hutch/Electrobun toolchain and projects the SDK
+      # into .hutch/devkit (needed by both tsc and the build).
+      - run: npx electrobun prepare
+      - run: npm run typecheck
+      - name: Smoke test (launches the real app)
+        run: node scripts/smoke.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-result-${{ matrix.os }}
+          path: smoke-result.json
+          if-no-files-found: warn
