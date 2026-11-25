@@ -1,12 +1,16 @@
 name: smoke
 
-# Builds Green and runs the in-app smoke test (app launch, terminal, Markdown
-# preview, PDF render, pane splits) in the real webview on macOS and Windows.
+# Builds Green and runs the in-app smoke test (terminal, previews, editing,
+# search, git, notifications, browser, ...) in the real webview on macOS and
+# Windows.
 
 on:
   push:
     branches: [main]
+    # Documentation-only changes cannot break the app.
+    paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md"]
   pull_request:
+    paths-ignore: ["**.md", ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md"]
   workflow_dispatch:
 
 permissions:
@@ -24,18 +28,36 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      # Downloads the pinned Hutch/Electrobun toolchain and projects the SDK
-      # into .hutch/devkit (needed by both tsc and the build).
+
+      # node_modules itself is cached (not just npm's download cache): on a hit
+      # the install step is skipped entirely, which is the slowest step on Windows.
+      - name: Cache node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+
+      # The Hutch / Bun / Electrobun toolchain that `electrobun` downloads on first use.
+      - name: Cache Electrobun toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.hutch
+          key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hutch.config.ts', 'package-lock.json') }}
+
+      # Projects the SDK into .hutch/devkit (needed by both tsc and the build).
       - run: npx electrobun prepare
-      - run: npm run typecheck
+      # Types do not depend on the OS: check them once.
+      - if: runner.os == 'macOS'
+        run: npm run typecheck
       - name: Smoke test (launches the real app)
         run: node scripts/smoke.mjs
       - uses: actions/upload-artifact@v7
