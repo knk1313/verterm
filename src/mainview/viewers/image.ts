@@ -59,6 +59,7 @@ export function createImageTab(path: string, ctx: ViewerContext): TabView {
 		icon: iconFor(path),
 		path,
 		key: fileKey(ctx.files.id, path),
+		state: () => ({ kind: "file", path }),
 		el,
 		onShow: apply,
 		async reload() {

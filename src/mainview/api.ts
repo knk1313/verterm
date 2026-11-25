@@ -3,8 +3,10 @@ import type {
 	FsOperation,
 	GitStatus,
 	PullRequest,
+	RestoredSession,
 	RootInfo,
 	SearchResult,
+	SessionState,
 	TreeEntry,
 } from "../shared/config";
 
@@ -45,7 +47,8 @@ export interface RootApi {
 	fileUrl(path: string): string;
 	fileBytes(path: string): Promise<Uint8Array>;
 	info(): Promise<RootInfo>;
-	ptySocket(cols: number, rows: number): WebSocket;
+	/** `cwd`: absolute directory to start the shell in (default: the root). */
+	ptySocket(cols: number, rows: number, cwd?: string | null): WebSocket;
 	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk. */
 	writeText(path: string, text: string, mtimeMs?: number): Promise<{ mtimeMs: number }>;
 	/** Every file under the root (honours .gitignore inside a repository). */
@@ -65,6 +68,15 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
+	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
+	saveSession: (session: SessionState) =>
+		fetch(apiUrl("/api/session"), {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(session),
+			keepalive: true,
+		}),
 	/** Show an OS notification. */
 	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
 	forRoot(root: string): RootApi {
@@ -101,8 +113,10 @@ export const api = {
 			gitStatus: () => request<GitStatus>("/api/git/status", { root }),
 			gitDiff: async (path) => (await request<{ diff: string }>("/api/git/diff", { root, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
-			ptySocket(cols, rows) {
-				const url = new URL(apiUrl("/ws/pty", { root, cols, rows }), location.href);
+			ptySocket(cols, rows, cwd) {
+				const params: Record<string, string | number> = { root, cols, rows };
+				if (cwd) params.cwd = cwd;
+				const url = new URL(apiUrl("/ws/pty", params), location.href);
 				url.protocol = "ws:";
 				const socket = new WebSocket(url);
 				socket.binaryType = "arraybuffer";

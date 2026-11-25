@@ -7,11 +7,12 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../green.config";
-import { mergeConfig, type GreenConfig } from "../shared/config";
+import { mergeConfig, type GreenConfig, type SessionState } from "../shared/config";
 
 const GREEN_HOME = join(homedir(), ".green");
 const USER_CONFIG = join(GREEN_HOME, "config.json");
 const STATE_FILE = join(GREEN_HOME, "state.json");
+const SESSION_FILE = join(GREEN_HOME, "session.json");
 
 function readJson(path: string): unknown {
 	try {
@@ -53,5 +54,20 @@ export function rememberWorkspace(path: string) {
 		writeFileSync(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
 	} catch (error) {
 		console.error("[green] could not save state:", error);
+	}
+}
+
+/** The layout saved at the end of the previous run, if it is usable. */
+export function loadSession(): SessionState | null {
+	const session = readJson(SESSION_FILE) as SessionState | undefined;
+	return session?.version === 1 && Array.isArray(session.workspaces) && session.workspaces.length > 0 ? session : null;
+}
+
+export function saveSession(session: SessionState) {
+	try {
+		mkdirSync(GREEN_HOME, { recursive: true });
+		writeFileSync(SESSION_FILE, JSON.stringify(session));
+	} catch (error) {
+		console.error("[green] could not save the session:", error);
 	}
 }

@@ -19,6 +19,7 @@ export function createTextTab(path: string, ctx: ViewerContext): TabView {
 		icon: iconFor(path),
 		path,
 		key: fileKey(ctx.files.id, path),
+		state: () => ({ kind: "file", path }),
 		el,
 		reload: () => editor.load(),
 		save: () => editor.save(),

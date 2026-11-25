@@ -11,11 +11,19 @@
 
 import { stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import type { ClientBootstrap, FsOperation, GreenConfig, SmokeReport } from "../shared/config";
+import type {
+	ClientBootstrap,
+	FsOperation,
+	GreenConfig,
+	RestoredSession,
+	SessionState,
+	SmokeReport,
+} from "../shared/config";
 import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from "./files";
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
+import { isDirectory } from "./settings";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
@@ -30,6 +38,9 @@ export interface ServerOptions {
 	fs: FsHost;
 	onFolderOpened: (path: string) => void;
 	onSmokeReport: (report: SmokeReport) => void;
+	/** Previous session to offer to the view, or null (first run, smoke run, explicit workspace). */
+	loadSession: () => SessionState | null;
+	saveSession: (session: SessionState) => void;
 }
 
 const json = (value: unknown, status = 200) =>
@@ -196,6 +207,30 @@ export function startServer(options: ServerOptions) {
 				return json({ ok: true });
 			}
 
+			case "/api/session": {
+				if (request.method === "PUT") {
+					const session = (await request.json()) as SessionState;
+					if (session?.version !== 1 || !Array.isArray(session.workspaces)) return fail(400, "bad session");
+					options.saveSession(session);
+					return json({ ok: true });
+				}
+				// The session file is the user's own record of folders they had
+				// open, so those folders become readable again. Missing ones are dropped.
+				const saved = options.loadSession();
+				if (!saved) return json({ session: null });
+				const workspaces: RestoredSession["workspaces"] = [];
+				for (const workspace of saved.workspaces) {
+					try {
+						const info = roots.info(roots.add(workspace.root));
+						if (info) workspaces.push({ root: info, layout: workspace.layout });
+					} catch {
+						// the folder no longer exists
+					}
+				}
+				const session: RestoredSession = { ...saved, workspaces };
+				return json({ session: workspaces.length > 0 ? session : null });
+			}
+
 			case "/api/smoke": {
 				if (!isPost || !options.smoke) return fail(404, "not found");
 				options.onSmokeReport((await request.json()) as SmokeReport);
@@ -223,7 +258,13 @@ export function startServer(options: ServerOptions) {
 			if (searchParams.get("t") !== options.token) return fail(401, "bad token");
 
 			if (pathname === "/ws/pty") {
-				const cwd = roots.resolve(searchParams.get("root"), "") ?? roots.path(firstRoot)!;
+				// A restored terminal asks for the directory it was in. Any existing
+				// directory is fine: it is the user's own shell.
+				const wanted = searchParams.get("cwd");
+				const cwd =
+					(wanted && isDirectory(wanted) ? wanted : null) ??
+					roots.resolve(searchParams.get("root"), "") ??
+					roots.path(firstRoot)!;
 				const data = terminalSocketData(cwd, searchParams.get("cols"), searchParams.get("rows"));
 				return srv.upgrade(request, { data }) ? undefined : fail(400, "websocket upgrade failed");
 			}

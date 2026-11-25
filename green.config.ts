@@ -32,6 +32,10 @@ export default defineConfig({
 	preview: {
 		autoReload: true,
 		maxTextBytes: 2_000_000,
+		openBeside: true,
+	},
+	session: {
+		restore: true,
 	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {
@@ -58,5 +62,6 @@ export default defineConfig({
 		jumpToUnread: ["cmd+shift+u"],
 		toggleNotifications: ["cmd+i"],
 		openBrowser: ["cmd+shift+l"],
+		focusTerminal: ["ctrl+`"],
 	},
 });

@@ -1,6 +1,7 @@
 // One workspace's pane layout: a binary tree of splits whose leaves are panes,
 // each pane holding a strip of tabs (terminals and file previews).
 
+import type { LayoutState, TabState } from "../shared/config";
 import { h, iconButton } from "./dom";
 import { dragHandle } from "./drag";
 import { toast } from "./overlay";
@@ -25,6 +26,8 @@ export interface TabView {
 	save?(): Promise<void>;
 	/** Scroll to a 1-based line, optionally selecting a range on it. */
 	goToLine?(line: number, column?: number, length?: number): void;
+	/** What to remember about this tab for the next launch (null = do not restore). */
+	state?(): TabState | null;
 	focus?(): void;
 	dispose?(): void;
 	/** Re-read the file from disk (file tabs only). */
@@ -147,6 +150,122 @@ export class PaneLayout {
 	/** Open a view in a new pane to the right of the focused one. */
 	openBeside(view: TabView) {
 		this.splitWith("row", () => this.open(view));
+	}
+
+	/**
+	 * Open a viewer without covering the terminal you are working in: if a
+	 * terminal is in front, use a pane that already shows a file, or split once.
+	 */
+	openAlongsideTerminal(view: TabView) {
+		if (this.focused.active?.view.kind !== "terminal") {
+			this.open(view);
+			return;
+		}
+		const viewerPane = this.panes().find(
+			(pane) => pane !== this.focused && pane.active !== null && pane.active.view.kind !== "terminal",
+		);
+		if (viewerPane) {
+			this.focus(viewerPane);
+			this.open(view);
+		} else {
+			this.openBeside(view);
+		}
+	}
+
+	/** Close a specific tab without asking (used when a shell exits). */
+	closeView(view: TabView) {
+		const pane = this.paneOf(view);
+		const tab = pane?.tabs.find((candidate) => candidate.view === view);
+		if (!pane || !tab) return;
+		view.dirty = false;
+		this.close(pane, tab);
+	}
+
+	/** Put the keyboard in a terminal: the one in front if any, else the nearest, else a new one. */
+	focusTerminal() {
+		if (this.focused.active?.view.kind === "terminal") {
+			this.focused.active.view.focus?.();
+			return;
+		}
+		const inFront = this.panes().find((pane) => pane.active?.view.kind === "terminal");
+		const any = inFront?.active?.view ?? this.views().find((view) => view.kind === "terminal");
+		if (any) this.revealView(any);
+		else this.newTerminal();
+	}
+
+	/** Snapshot of the split tree and its tabs. */
+	serialize(): LayoutState {
+		const walk = (node: LayoutNode): LayoutState => {
+			if (node.type === "split") {
+				return { type: "split", direction: node.direction, ratio: node.ratio, a: walk(node.a), b: walk(node.b) };
+			}
+			const kept = node.tabs.flatMap((tab) => {
+				const state = tab.view.state?.();
+				return state ? [{ state, active: tab === node.active }] : [];
+			});
+			return {
+				type: "pane",
+				tabs: kept.map((entry) => entry.state),
+				active: Math.max(0, kept.findIndex((entry) => entry.active)),
+				focused: node === this.focused,
+			};
+		};
+		return walk(this.root);
+	}
+
+	/**
+	 * Replace the (empty) layout with a saved one. `make` turns a remembered
+	 * tab back into a view, or returns null if it can no longer be opened.
+	 */
+	restore(state: LayoutState, make: (tab: TabState) => TabView | null) {
+		const fronts: [Pane, Tab][] = [];
+		let focused: Pane | null = null;
+		const build = (node: LayoutState, parent: Split | null): LayoutNode | null => {
+			if (node.type === "pane") {
+				const pane = this.createPane();
+				pane.parent = parent;
+				for (const saved of node.tabs) {
+					const view = make(saved);
+					if (!view) continue;
+					view.el.classList.add("tab-view");
+					view.el.hidden = true;
+					pane.bodyEl.append(view.el);
+					pane.tabs.push({ view, attention: false });
+				}
+				if (pane.tabs.length === 0) return null; // nothing could be restored here
+				fronts.push([pane, pane.tabs[Math.min(node.active, pane.tabs.length - 1)]!]);
+				if (node.focused) focused = pane;
+				return pane;
+			}
+			const split: Split = {
+				type: "split",
+				parent,
+				direction: node.direction,
+				ratio: Math.min(0.9, Math.max(0.1, node.ratio)),
+				a: null as unknown as LayoutNode,
+				b: null as unknown as LayoutNode,
+				el: h(`div.split.${node.direction}`),
+			};
+			const a = build(node.a, split);
+			const b = build(node.b, split);
+			if (!a || !b) {
+				// One side came back empty: the other takes the whole space.
+				const survivor = a ?? b;
+				if (survivor) survivor.parent = parent;
+				return survivor;
+			}
+			split.a = a;
+			split.b = b;
+			return split;
+		};
+		const root = build(state, null);
+		if (!root) return false;
+		this.root = root;
+		this.focused = focused ?? this.panes()[0]!;
+		this.render();
+		for (const [pane, tab] of fronts) this.activate(pane, tab);
+		this.focused.active?.view.focus?.();
+		return true;
 	}
 
 	newTerminal() {

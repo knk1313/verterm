@@ -37,6 +37,15 @@ export interface GreenConfig {
 		autoReload: boolean;
 		/** Text files larger than this are not loaded into the code viewer. */
 		maxTextBytes: number;
+		/**
+		 * Opening a file while a terminal is in front puts it in a neighbouring
+		 * pane (splitting once if needed) instead of covering the terminal.
+		 */
+		openBeside: boolean;
+	};
+	session: {
+		/** Reopen the previous workspaces, splits and tabs on launch. */
+		restore: boolean;
 	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
@@ -72,7 +81,8 @@ export type KeyAction =
 	| "find"
 	| "jumpToUnread"
 	| "toggleNotifications"
-	| "openBrowser";
+	| "openBrowser"
+	| "focusTerminal";
 
 type DeepPartial<T> = {
 	[K in keyof T]?: T[K] extends (infer U)[] | null
@@ -105,6 +115,32 @@ export function mergeConfig<T>(base: T, over: unknown): T {
 		out[key] = mergeConfig(out[key], value);
 	}
 	return out as T;
+}
+
+/** One tab as remembered between launches. */
+export type TabState =
+	| { kind: "terminal"; cwd: string | null }
+	| { kind: "file" | "diff"; path: string }
+	| { kind: "browser"; url: string };
+
+/** A pane layout as remembered between launches (mirrors the split tree). */
+export type LayoutState =
+	| { type: "pane"; tabs: TabState[]; active: number; focused: boolean }
+	| { type: "split"; direction: "row" | "column"; ratio: number; a: LayoutState; b: LayoutState };
+
+export interface SessionState {
+	version: 1;
+	workspaces: { root: string; layout: LayoutState }[];
+	active: number;
+	sidebarWidth: number | null;
+	panelWidth: number | null;
+	sidebarHidden: boolean;
+	panelHidden: boolean;
+}
+
+/** A saved session with its folders already registered as roots. */
+export interface RestoredSession extends Omit<SessionState, "workspaces"> {
+	workspaces: { root: RootInfo; layout: LayoutState }[];
 }
 
 /** A folder the view may browse. Files are addressed as (root id, relative path). */

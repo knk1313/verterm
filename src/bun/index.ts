@@ -7,7 +7,7 @@ import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { installApplicationMenu } from "./menu";
 import { startServer } from "./server";
-import { initialWorkspace, isDirectory, loadConfig, rememberWorkspace } from "./settings";
+import { initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession } from "./settings";
 
 // GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.GREEN_SMOKE === "1";
@@ -57,6 +57,12 @@ const server = startServer({
 	},
 	onFolderOpened: rememberWorkspace,
 	onSmokeReport: finishSmoke,
+	// An explicit GREEN_WORKSPACE means "open this", not "continue where I was".
+	// Smoke runs neither read nor overwrite the user's session.
+	loadSession: () => (smoke || process.env.GREEN_WORKSPACE || !config.session.restore ? null : loadSession()),
+	saveSession: (session) => {
+		if (!smoke && !process.env.GREEN_WORKSPACE) saveSession(session);
+	},
 });
 
 installApplicationMenu();

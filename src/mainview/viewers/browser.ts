@@ -162,6 +162,7 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 		title: titleOf(current),
 		icon: icons.globe,
 		key: `browser:${++counter}`,
+		state: () => ({ kind: "browser", url: current }),
 		el,
 		engine: useWebview ? "webview" : "iframe",
 		loaded,

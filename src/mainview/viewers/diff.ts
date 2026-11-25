@@ -49,6 +49,7 @@ export function createDiffTab(path: string, ctx: ViewerContext): TabView {
 		title: `${baseName(path)} (diff)`,
 		icon: icons.diff,
 		key: diffKey(ctx.files.id, path),
+		state: () => ({ kind: "diff", path }),
 		// `path` stays unset so the file tree does not select a diff; the
 		// watcher re-reads visible diffs periodically instead.
 		el,

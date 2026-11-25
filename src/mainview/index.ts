@@ -1,6 +1,6 @@
 // View entry point: load the bootstrap, build the UI, wire the pieces together.
 
-import type { KeyAction } from "../shared/config";
+import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
 import { h } from "./dom";
 import { toast } from "./overlay";
@@ -45,7 +45,15 @@ async function main() {
 		focusUp: () => layout().focusDirection("up"),
 		focusDown: () => layout().focusDirection("down"),
 		toggleSidebar: () => document.body.classList.toggle("sidebar-hidden"),
-		toggleFilePanel: () => document.body.classList.toggle("filepanel-hidden"),
+		toggleFilePanel: () => {
+			// Showing the panel also puts the keyboard in the tree (arrows, Enter).
+			if (!document.body.classList.toggle("filepanel-hidden")) {
+				sidebar?.show("files");
+				current().explorer.focus();
+			} else {
+				layout().activeView?.focus?.();
+			}
+		},
 		openFolder: () => void workspaces.openFolder(),
 		quickOpen: () => quickOpen(current().files, (path) => void workspaces.openFile(current(), path)),
 		searchFiles: () => sidebar?.show("search"),
@@ -55,6 +63,7 @@ async function main() {
 		},
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
 		openBrowser: () => void workspaces.openBrowser(current()),
+		focusTerminal: () => layout().focusTerminal(),
 	};
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
@@ -64,11 +73,61 @@ async function main() {
 
 	startWatcher(workspaces, boot.config.preview.autoReload, () => sidebar?.render());
 
-	const first = workspaces.create(boot.root);
-	void workspaces.refreshGit(first.workspace);
+	// Links ghostty-web opens from terminal output (Cmd/Ctrl + click on a URL):
+	// a local dev server goes to the built-in browser, anything else to the system one.
+	window.open = (url) => {
+		const target = String(url ?? "");
+		if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)([:/]|$)/i.test(target)) {
+			workspaces.openBrowser(current(), target);
+		} else if (/^https?:/i.test(target)) {
+			void api.openExternal(target).catch(console.error);
+		}
+		return null;
+	};
+
+	// Continue where the previous run stopped, or start with one terminal.
+	const session = await api.session().catch(() => null);
+	let first = null as ReturnType<typeof workspaces.create> | null;
+	if (session) {
+		for (const saved of session.workspaces) {
+			const created = workspaces.create(saved.root, saved.layout);
+			first ??= created;
+		}
+		workspaces.select(session.active);
+		if (session.sidebarWidth) $("sidebar").style.width = `${session.sidebarWidth}px`;
+		if (session.panelWidth) $("filepanel").style.width = `${session.panelWidth}px`;
+		document.body.classList.toggle("sidebar-hidden", session.sidebarHidden);
+		document.body.classList.toggle("filepanel-hidden", session.panelHidden);
+	}
+	first ??= workspaces.create(boot.root);
+	void workspaces.refreshGit(workspaces.current);
+
+	// Remember the layout whenever it settles, and once more as the window closes.
+	let lastSaved = "";
+	const saveSession = () => {
+		const state: SessionState = {
+			version: 1,
+			workspaces: workspaces.snapshot(),
+			active: workspaces.list.indexOf(workspaces.current),
+			sidebarWidth: $("sidebar").offsetWidth || null,
+			panelWidth: $("filepanel").offsetWidth || null,
+			sidebarHidden: document.body.classList.contains("sidebar-hidden"),
+			panelHidden: document.body.classList.contains("filepanel-hidden"),
+		};
+		const serialized = JSON.stringify(state);
+		if (serialized === lastSaved) return;
+		lastSaved = serialized;
+		void api.saveSession(state).catch(() => {});
+	};
+	setInterval(saveSession, 2000);
+	window.addEventListener("pagehide", saveSession);
+
+	// Milliseconds from navigation start until the UI is built (includes
+	// downloading and evaluating the bundle).
+	const uiReadyMs = Math.round(performance.now());
 
 	if (boot.smoke) {
-		await runSmoke({ boot, workspaces, sidebar, first: first.workspace, terminal: first.terminal });
+		await runSmoke({ boot, workspaces, sidebar, first: first.workspace, terminal: first.terminal, uiReadyMs });
 	}
 }
 
