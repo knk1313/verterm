@@ -23,6 +23,8 @@ export interface TerminalTab extends TabView {
 	/** Everything the shell has printed so far (bounded); used by the smoke test. */
 	output(): string;
 	send(text: string): void;
+	/** The text currently on screen, one line per row (for tests). */
+	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
 	whenReady: Promise<string>;
@@ -222,6 +224,17 @@ export function createTerminalTab(
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
+		screenText() {
+			if (!term) return "";
+			const buffer = term.buffer.active;
+			const rows: string[] = [];
+			for (let row = 0; row < term.rows; row++) {
+				// Lines are numbered from the top of the scrollback; the live
+				// screen is the last `rows` of them.
+				rows.push(buffer.getLine(Math.max(0, buffer.length - term.rows) + row)?.translateToString(true) ?? "");
+			}
+			return rows.join("\n");
+		},
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
 		clear() {

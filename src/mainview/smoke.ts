@@ -11,7 +11,9 @@ import { rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
+import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
+import { decodeText } from "./viewers/shared";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 import { textScale, zoomText } from "./zoom";
@@ -166,6 +168,33 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.send("\r");
 		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
 		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+	});
+
+	await check("encoding", async () => {
+		// 1. The shell must be told it is on a UTF-8 terminal even when the app
+		//    was started without LANG (from Finder), or Japanese turns into
+		//    <e6><97><a5> and ???.
+		let charmap = "n/a on Windows";
+		if (!isWindows) {
+			terminal.send("echo charmap=$(locale charmap)\r");
+			await until("locale", () => /charmap=\S+/.test(terminal.output().split("echo charmap").pop() ?? ""), 10_000);
+			charmap = /charmap=(\S+)/.exec(terminal.output().split("echo charmap").pop()!)![1]!;
+			expect(charmap === "UTF-8", `the shell's character set is ${charmap}`);
+		}
+		// 2. A long run of 3-byte characters crosses many read boundaries; none
+		//    may come out as a replacement character.
+		terminal.send(`${isWindows ? 'Write-Host ("あ" * 6000)' : "printf 'あ%.0s' $(seq 1 6000); echo"}\r`);
+		await until("japanese output", () => (terminal.output().match(/あ/g)?.length ?? 0) >= 6000, 15_000);
+		await sleep(400);
+		const screen = fixWideSpacing(terminal.screenText());
+		expect(screen.includes("あああ"), `the screen does not show the characters: ${JSON.stringify(screen.slice(0, 200))}`);
+		expect(!screen.includes("\uFFFD"), "replacement characters on screen: a character was split between chunks");
+		// 3. Legacy Japanese encodings open as text, not as mojibake.
+		const sjis = decodeText(new Uint8Array([0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea]));
+		const euc = decodeText(new Uint8Array([0xc6, 0xfc, 0xcb, 0xdc, 0xb8, 0xec]));
+		expect(sjis?.text === "日本語" && sjis.encoding === "shift_jis", `Shift_JIS decoded as ${JSON.stringify(sjis)}`);
+		expect(euc?.text === "日本語" && euc.encoding === "euc-jp", `EUC-JP decoded as ${JSON.stringify(euc)}`);
+		return `shell charset ${charmap}; 6000 full-width characters without a split; Shift_JIS and EUC-JP files decode`;
 	});
 
 	await check("markdown", async () => {
