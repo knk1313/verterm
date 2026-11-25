@@ -37,3 +37,14 @@ export function joinPath(base: string, relative: string): string | null {
 	}
 	return parts.join("/");
 }
+
+/** Collapse "." and ".." segments of an absolute, forward-slash path. */
+export function normalizePath(path: string): string {
+	const parts: string[] = [];
+	for (const part of path.split("/")) {
+		if (!part || part === ".") continue;
+		if (part === "..") parts.pop();
+		else parts.push(part);
+	}
+	return `/${parts.join("/")}`;
+}

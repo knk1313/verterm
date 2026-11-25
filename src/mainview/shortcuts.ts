@@ -25,6 +25,7 @@ const SYMBOLS: Record<string, string[]> = {
 	"[": ["[", "{"],
 	"]": ["]", "}"],
 	"\\": ["\\", "|"],
+	"`": ["`", "~"],
 };
 
 function parse(chord: string, isMac: boolean): Chord | null {

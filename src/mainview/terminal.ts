@@ -13,6 +13,7 @@ import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
+import { registerPathLinks } from "./terminal-links";
 
 let wasmReady: Promise<void> | null = null;
 
@@ -33,6 +34,15 @@ export interface TerminalHooks {
 	/** The program in the terminal asked for attention (OSC 9 / 777 / 99). */
 	onNotify(view: TabView, title: string, body: string): void;
 	onStatus(view: TabView, status: TerminalStatus): void;
+	/** The shell ended (the user typed `exit`, or it crashed). */
+	onExit(view: TabView, code: number | null): void;
+	/**
+	 * Is this text from the terminal a file of the workspace? Resolves to its
+	 * root-relative path, or null. Used to make paths clickable.
+	 */
+	resolvePath(view: TabView, text: string): Promise<string | null>;
+	/** A path was Cmd/Ctrl-clicked. */
+	onOpenPath(view: TabView, path: string, line?: number, column?: number): void;
 }
 
 export function createTerminalTab(
@@ -40,6 +50,8 @@ export function createTerminalTab(
 	files: RootApi,
 	title: string,
 	hooks: TerminalHooks,
+	/** Directory to start in (a restored tab); default is the workspace folder. */
+	startDirectory: string | null = null,
 ): TerminalTab {
 	const { theme, terminal: options } = boot.config;
 	const host = h("div.terminal-host");
@@ -51,6 +63,7 @@ export function createTerminalTab(
 	let socket: WebSocket | null = null;
 	let started = false;
 	let disposed = false;
+	let exited = false;
 	let log = "";
 	const decoder = new TextDecoder();
 	let resolveReady!: (backend: string) => void;
@@ -124,7 +137,12 @@ export function createTerminalTab(
 		refit();
 		observer.observe(host);
 
-		socket = files.ptySocket(term.cols, term.rows);
+		registerPathLinks(term, {
+			resolve: (text) => hooks.resolvePath(view, text),
+			open: (path, line, column) => hooks.onOpenPath(view, path, line, column),
+		});
+
+		socket = files.ptySocket(term.cols, term.rows, startDirectory);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
 				const message = JSON.parse(event.data) as {
@@ -150,7 +168,8 @@ export function createTerminalTab(
 					// The grid may have been resized while the socket was connecting.
 					if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
 				} else if (message.type === "exit") {
-					term?.write(`\r\n\x1b[2m[プロセスが終了しました (code ${message.code ?? "?"})]\x1b[0m\r\n`);
+					exited = true;
+					hooks.onExit(view, message.code ?? null);
 				} else if (message.type === "error") {
 					term?.write(`\r\n\x1b[31m[Green] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
 					rejectReady(new Error(message.message));
@@ -180,6 +199,7 @@ export function createTerminalTab(
 		el,
 		whenReady,
 		status: null,
+		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory }),
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
