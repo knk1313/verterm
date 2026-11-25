@@ -14,7 +14,8 @@
 	--text-muted: #8a8a8a;
 	--mono: "SF Mono", Menlo, Consolas, monospace;
 	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
-	--on-accent: #04170b;
+	--on-accent: #000000;
+	--border-strong: color-mix(in srgb, var(--border), var(--text) 9%);
 	--hover: rgba(255, 255, 255, 0.06);
 	color-scheme: dark;
 }
@@ -278,16 +279,16 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 
 /* ── Overlays ────────────────────────────────────────── */
 .menu-backdrop, .palette-backdrop, .panel-backdrop { position: fixed; inset: 0; z-index: 50; }
-.menu { position: fixed; min-width: 190px; padding: 4px; border: 1px solid #3a3a3a; border-radius: 8px; background: #262626; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
+.menu { position: fixed; min-width: 190px; padding: 4px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5); }
 .menu-item { display: block; width: 100%; padding: 5px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .menu-item:hover { background: var(--accent); color: var(--on-accent); }
 .menu-item.danger { color: #e88; }
 .menu-item.danger:hover { background: #b94a4a; color: #fff; }
-.menu-separator { height: 1px; margin: 4px 6px; background: #3a3a3a; }
+.menu-separator { height: 1px; margin: 4px 6px; background: var(--border-strong); }
 
 .palette-backdrop, .panel-backdrop { display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(0, 0, 0, 0.35); }
-.palette, .panel { width: min(620px, 90vw); max-height: 64vh; display: flex; flex-direction: column; border: 1px solid #3a3a3a; border-radius: 10px; background: #242424; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); overflow: hidden; }
-.palette-input { height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid #3a3a3a; background: transparent; color: var(--text); font: 14px var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
+.palette, .panel { width: min(620px, 90vw); max-height: 64vh; display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-raised); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); overflow: hidden; }
+.palette-input { height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--border-strong); background: transparent; color: var(--text); font: 14px var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
 .palette-list, .panel-list { overflow-y: auto; padding: 4px; }
 .palette-row { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .palette-row.selected { background: var(--accent); color: var(--on-accent); }
@@ -298,7 +299,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .palette-hint { flex: none; margin-left: auto; padding-left: 12px; font: 11.5px var(--sans); color: var(--text-muted); white-space: nowrap; }
 .palette-row.selected .palette-hint { color: color-mix(in srgb, var(--on-accent) 75%, transparent); }
 .palette-empty, .panel-empty { padding: 18px; text-align: center; color: var(--text-muted); }
-.panel-head { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-bottom: 1px solid #3a3a3a; font-weight: 600; }
+.panel-head { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-bottom: 1px solid var(--border-strong); font-weight: 600; }
 .panel-icon { display: grid; place-items: center; color: var(--accent); }
 .spacer { flex: 1; }
 .link { border: 0; background: transparent; color: var(--accent); cursor: pointer; padding: 0 4px; font-size: 12px; }
@@ -314,7 +315,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .notice-time { flex: none; font-size: 11px; }
 
 .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
-.toast { max-width: 420px; padding: 9px 14px; border: 1px solid #3a3a3a; border-left: 3px solid var(--accent); border-radius: 7px; background: #262626; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+.toast { max-width: 420px; padding: 9px 14px; border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); border-radius: 7px; background: var(--surface-raised); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
 .toast.error { border-left-color: #e5534b; }
 .offscreen { position: fixed; left: -9999px; }
 
@@ -329,7 +330,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 
 /* ── Find bar (previews) ─────────────────────────────── */
 /* .viewer is a .tab-view (position: absolute; inset: 0), which already anchors the bar. */
-.find-bar { position: absolute; top: 38px; right: 18px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 8px; border: 1px solid #3a3a3a; border-radius: 8px; background: #262626; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+.find-bar { position: absolute; top: 38px; right: 18px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 4px 4px 4px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
 .find-bar[hidden] { display: none; }
 .find-input { width: 190px; height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
 .find-input:focus { border-color: var(--accent); }
@@ -383,11 +384,43 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .diff-row.add .diff-text { color: #b5e0a8; }
 .diff-row.del { background: rgba(190, 70, 70, 0.18); }
 .diff-row.del .diff-text { color: #f0b0b0; }
-.diff-row.hunk { margin-top: 6px; background: rgba(255, 255, 255, 0.04); color: #8fa8c8; }
+.diff-row.hunk { margin-top: 6px; background: rgba(255, 255, 255, 0.04); color: var(--text-muted); }
 .diff-row.meta { color: var(--text-muted); }
 
 /* ── Browser ─────────────────────────────────────────── */
 .address { flex: 1; min-width: 80px; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: 12px var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
 .address:focus { border-color: var(--accent); }
 .browser-surface { flex: 1; min-height: 0; position: relative; background: #fff; }
+
+/* ── Settings ────────────────────────────────────────── */
+.settings-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, 0.4); }
+.settings { width: min(780px, 94vw); height: min(580px, 88vh); display: flex; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6); overflow: hidden; }
+.settings-nav { flex: none; width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--surface); border-right: 1px solid var(--border); }
+.settings-title { padding: 2px 10px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: var(--text-muted); }
+.settings-tab { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); text-align: left; cursor: pointer; }
+.settings-tab:hover { background: var(--hover); color: var(--text); }
+.settings-tab.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.settings-body { flex: 1; min-width: 0; overflow-y: auto; padding: 4px 22px 24px; }
+.settings-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; background: var(--bg); }
+.settings-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.settings-note { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; }
+.settings-row { display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--border); }
+.settings-label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.settings-label small { color: var(--text-muted); font-size: 11.5px; }
+.settings-control { flex: none; display: flex; align-items: center; gap: 6px; }
+.settings-input { width: 110px; height: 26px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-raised); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
+.settings-input.wide { width: 300px; }
+.settings-input.code { width: 92px; font: 12px var(--mono); }
+.settings-input:focus { border-color: var(--accent); }
+.settings-swatch { width: 30px; height: 26px; padding: 0; border: 1px solid var(--border-strong); border-radius: 5px; background: transparent; cursor: pointer; }
+.settings-swatch::-webkit-color-swatch-wrapper { padding: 2px; }
+.settings-swatch::-webkit-color-swatch { border: 0; border-radius: 3px; }
+.settings-switch { appearance: none; -webkit-appearance: none; position: relative; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--border-strong); cursor: pointer; transition: background 0.12s; }
+.settings-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform 0.12s; }
+.settings-switch:checked { background: var(--accent); }
+.settings-switch:checked::after { transform: translateX(14px); background: var(--on-accent); }
+.settings-key { min-width: 96px; height: 26px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface-raised); color: var(--text); font: 12px var(--sans); cursor: pointer; }
+.settings-key.recording { border-color: var(--accent); color: var(--accent); }
+.settings-reset:disabled { visibility: hidden; }
+.text-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
 .browser-surface > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
