@@ -1,0 +1,204 @@
+// Shape of the Green configuration. Defaults live in /green.config.ts and can
+// be overridden at runtime by ~/.green/config.json (no rebuild needed).
+
+export interface GreenConfig {
+	/** Folder shown in the explorer on launch. null = last opened folder, then home. */
+	workspace: string | null;
+	theme: {
+		/** Accent colour used for focus, selection, active tabs and buttons. */
+		accent: string;
+		/** Softer accent for hover states and secondary highlights. */
+		accentSoft: string;
+		background: string;
+		surface: string;
+		surfaceRaised: string;
+		border: string;
+		text: string;
+		textMuted: string;
+	};
+	terminal: {
+		/** Shell executable. null = $SHELL on macOS/Linux, PowerShell on Windows. */
+		shell: string | null;
+		shellArgs: string[] | null;
+		/** Default text colour. null = theme.text. */
+		foreground: string | null;
+		fontFamily: string;
+		fontSize: number;
+		scrollback: number;
+		cursorBlink: boolean;
+	};
+	explorer: {
+		/** Entry names hidden from the file tree. */
+		exclude: string[];
+		showHidden: boolean;
+	};
+	preview: {
+		/** Re-render an open preview when the file changes on disk. */
+		autoReload: boolean;
+		/** Text files larger than this are not loaded into the code viewer. */
+		maxTextBytes: number;
+	};
+	/**
+	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
+	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
+	 * Keys: a-z, 0-9, [, ], \\, tab, enter, left, right, up, down.
+	 * Windows/Linux have no Cmd key: there "cmd" means Ctrl+Shift and a chord's
+	 * own "shift" becomes Alt (so cmd+shift+d is Ctrl+Shift+Alt+D), which keeps
+	 * plain Ctrl+letter free for the shell.
+	 */
+	keys: Record<KeyAction, string[]>;
+}
+
+export type KeyAction =
+	| "newWorkspace"
+	| "closeWorkspace"
+	| "nextWorkspace"
+	| "prevWorkspace"
+	| "newTab"
+	| "closeTab"
+	| "nextTab"
+	| "prevTab"
+	| "splitRight"
+	| "splitDown"
+	| "focusLeft"
+	| "focusRight"
+	| "focusUp"
+	| "focusDown"
+	| "toggleSidebar"
+	| "toggleFilePanel"
+	| "openFolder"
+	| "quickOpen"
+	| "searchFiles"
+	| "find"
+	| "jumpToUnread"
+	| "toggleNotifications"
+	| "openBrowser";
+
+type DeepPartial<T> = {
+	[K in keyof T]?: T[K] extends (infer U)[] | null
+		? U[] | null
+		: T[K] extends object
+			? DeepPartial<T[K]>
+			: T[K];
+};
+export type GreenConfigInput = DeepPartial<GreenConfig>;
+
+export function defineConfig(config: GreenConfig): GreenConfig {
+	return config;
+}
+
+/** Recursively merge `over` into `base`. Arrays and scalars are replaced. */
+export function mergeConfig<T>(base: T, over: unknown): T {
+	if (over === undefined) return base;
+	if (
+		base === null ||
+		typeof base !== "object" ||
+		Array.isArray(base) ||
+		over === null ||
+		typeof over !== "object" ||
+		Array.isArray(over)
+	) {
+		return over as T;
+	}
+	const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+	for (const [key, value] of Object.entries(over as Record<string, unknown>)) {
+		out[key] = mergeConfig(out[key], value);
+	}
+	return out as T;
+}
+
+/** A folder the view may browse. Files are addressed as (root id, relative path). */
+export interface RootInfo {
+	id: string;
+	path: string;
+	name: string;
+	/** Path with the home directory shortened to "~". */
+	display: string;
+	/** Current git branch, or null outside a repository. */
+	branch: string | null;
+}
+
+/** What the view receives from GET /api/config. */
+export interface ClientBootstrap {
+	config: GreenConfig;
+	root: RootInfo;
+	platform: string;
+	ptyBackend: string;
+	smoke: boolean;
+}
+
+/** Live state of one terminal, pushed over its socket whenever it changes. */
+export interface TerminalStatus {
+	/** Shell's working directory ("~"-shortened), when it can be determined. */
+	cwd: string | null;
+	/** The same directory as an absolute path. */
+	cwdPath: string | null;
+	/** Root for that directory: its git repository, or the directory itself. */
+	root: RootInfo | null;
+	/** Command running in the foreground, null at the shell prompt. */
+	process: string | null;
+	/** Coding agent running in this terminal (claude, codex, ...), if any. */
+	agent: string | null;
+	/** True while the foreground command is producing output. */
+	busy: boolean;
+	/** TCP ports that processes started from this terminal are listening on. */
+	ports: number[];
+}
+
+export interface GitFileStatus {
+	path: string;
+	/** M modified, A added, D deleted, R renamed, U conflict, ? untracked. */
+	status: "M" | "A" | "D" | "R" | "U" | "?";
+	staged: boolean;
+}
+
+export interface GitStatus {
+	repo: boolean;
+	branch: string | null;
+	files: GitFileStatus[];
+}
+
+export interface PullRequest {
+	number: number;
+	state: string;
+	url: string;
+	title: string;
+	draft: boolean;
+}
+
+export interface SearchMatch {
+	/** 1-based line number. */
+	line: number;
+	/** 0-based column of the match within the line. */
+	column: number;
+	length: number;
+	/** The line's text, trimmed to a reasonable length around the match. */
+	text: string;
+	/** Column of the match inside `text`. */
+	textColumn: number;
+}
+
+export interface SearchResult {
+	files: { path: string; matches: SearchMatch[] }[];
+	matchCount: number;
+	/** True when the result limit was hit. */
+	truncated: boolean;
+}
+
+export type FsOperation =
+	| { op: "create-file" | "create-dir" | "trash" | "reveal"; path: string }
+	| { op: "move"; path: string; to: string };
+
+export interface TreeEntry {
+	name: string;
+	/** Path relative to the workspace root, always with forward slashes. */
+	path: string;
+	dir: boolean;
+}
+
+export interface SmokeReport {
+	ok: boolean;
+	platform: string;
+	ptyBackend: string;
+	checks: { name: string; ok: boolean; detail: string }[];
+}
