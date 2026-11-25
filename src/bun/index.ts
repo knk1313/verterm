@@ -7,7 +7,7 @@ import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { installApplicationMenu } from "./menu";
 import { startServer } from "./server";
-import { initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession } from "./settings";
+import { defaultConfig, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
 
 // GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.GREEN_SMOKE === "1";
@@ -39,6 +39,8 @@ const workspace = initialWorkspace(config, smoke);
 
 const server = startServer({
 	config,
+	defaults: defaultConfig(),
+	updateConfig: (edited) => updateConfig(config, edited, smoke),
 	root: workspace,
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
 	token: crypto.randomUUID().replaceAll("-", ""),
@@ -47,7 +49,7 @@ const server = startServer({
 	openExternal: (url) => void Utils.openExternal(url),
 	// Smoke runs must not pop real notifications on the developer's desktop.
 	notify: (title, body) => {
-		if (!smoke) Utils.showNotification({ title, body });
+		if (!smoke && config.notifications.desktop) Utils.showNotification({ title, body });
 	},
 	fs: {
 		// Smoke runs delete their own scratch files outright instead of

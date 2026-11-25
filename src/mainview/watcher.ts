@@ -14,7 +14,7 @@ const PR_EVERY = 20;
  * Keeps what is on screen in sync with the disk: when an AI agent rewrites a
  * file you are looking at, the preview follows. Only visible tabs are polled.
  */
-export function startWatcher(manager: WorkspaceManager, autoReload: boolean, onChange: () => void) {
+export function startWatcher(manager: WorkspaceManager, autoReload: () => boolean, onChange: () => void) {
 	let tick = 0;
 	setInterval(async () => {
 		if (document.hidden) return;
@@ -22,7 +22,7 @@ export function startWatcher(manager: WorkspaceManager, autoReload: boolean, onC
 		const files = workspace.files;
 		const slow = ++tick % SLOW_EVERY === 0;
 
-		if (autoReload) {
+		if (autoReload()) {
 			for (const view of workspace.layout.visibleViews()) {
 				// Diffs have no single mtime to watch; re-read them on the slow beat.
 				if (view.kind === "diff" && slow) await view.reload?.().catch(() => {});

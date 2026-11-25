@@ -40,6 +40,9 @@ export default defineConfig({
 	session: {
 		restore: true,
 	},
+	notifications: {
+		desktop: true,
+	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {
 		newWorkspace: ["cmd+n"],
@@ -71,5 +74,6 @@ export default defineConfig({
 		zoomOut: ["cmd+-"],
 		zoomReset: ["cmd+0"],
 		clearTerminal: ["cmd+k"],
+		openSettings: ["cmd+,"],
 	},
 });

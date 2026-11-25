@@ -51,6 +51,10 @@ export interface GreenConfig {
 		/** Reopen the previous workspaces, splits and tabs on launch. */
 		restore: boolean;
 	};
+	notifications: {
+		/** Also show agent notifications as desktop (OS) notifications. */
+		desktop: boolean;
+	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -91,7 +95,8 @@ export type KeyAction =
 	| "zoomIn"
 	| "zoomOut"
 	| "zoomReset"
-	| "clearTerminal";
+	| "clearTerminal"
+	| "openSettings";
 
 type DeepPartial<T> = {
 	[K in keyof T]?: T[K] extends (infer U)[] | null
@@ -124,6 +129,38 @@ export function mergeConfig<T>(base: T, over: unknown): T {
 		out[key] = mergeConfig(out[key], value);
 	}
 	return out as T;
+}
+
+/** Copy `from` into `target` key by key, keeping `target`'s nested objects (holders of a reference stay current). */
+export function assignConfig(target: Record<string, unknown>, from: Record<string, unknown>) {
+	for (const [key, value] of Object.entries(from)) {
+		const current = target[key];
+		if (current && value && typeof current === "object" && typeof value === "object" && !Array.isArray(current) && !Array.isArray(value)) {
+			assignConfig(current as Record<string, unknown>, value as Record<string, unknown>);
+		} else {
+			target[key] = value;
+		}
+	}
+}
+
+/**
+ * The part of `config` that differs from `defaults`, limited to keys the
+ * defaults know and to values of a plausible type. This is what gets written
+ * to ~/.green/config.json, so a later change of a default still reaches users.
+ */
+export function configOverrides(defaults: unknown, config: unknown): unknown {
+	if (defaults !== null && typeof defaults === "object" && !Array.isArray(defaults)) {
+		if (config === null || typeof config !== "object" || Array.isArray(config)) return undefined;
+		const out: Record<string, unknown> = {};
+		for (const [key, base] of Object.entries(defaults)) {
+			const value = configOverrides(base, (config as Record<string, unknown>)[key]);
+			if (value !== undefined) out[key] = value;
+		}
+		return Object.keys(out).length > 0 ? out : undefined;
+	}
+	if (config === undefined || JSON.stringify(config) === JSON.stringify(defaults)) return undefined;
+	if (Array.isArray(config)) return config.every((item) => typeof item === "string") ? config : undefined;
+	return config === null || ["string", "number", "boolean"].includes(typeof config) ? config : undefined;
 }
 
 /** One tab as remembered between launches. */
@@ -166,6 +203,8 @@ export interface RootInfo {
 /** What the view receives from GET /api/config. */
 export interface ClientBootstrap {
 	config: GreenConfig;
+	/** The built-in configuration, for "reset" in the settings. */
+	defaults: GreenConfig;
 	root: RootInfo;
 	platform: string;
 	ptyBackend: string;

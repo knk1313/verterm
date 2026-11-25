@@ -28,6 +28,9 @@ import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } fr
 
 export interface ServerOptions {
 	config: GreenConfig;
+	defaults: GreenConfig;
+	/** Take over settings edited in the app (updates `config` in place). */
+	updateConfig: (edited: unknown) => void;
 	root: string;
 	viewsDir: string;
 	token: string;
@@ -80,6 +83,7 @@ export function startServer(options: ServerOptions) {
 
 	const bootstrap = (): ClientBootstrap => ({
 		config,
+		defaults: options.defaults,
 		root: roots.info(firstRoot)!,
 		platform: process.platform,
 		ptyBackend: expectedBackend(),
@@ -94,6 +98,10 @@ export function startServer(options: ServerOptions) {
 
 		switch (pathname) {
 			case "/api/config":
+				if (request.method === "PUT") {
+					options.updateConfig(await request.json());
+					return json({ config });
+				}
 				return json(bootstrap());
 
 			case "/api/root": {

@@ -1,6 +1,7 @@
 import type {
 	ClientBootstrap,
 	FsOperation,
+	GreenConfig,
 	GitStatus,
 	PullRequest,
 	RestoredSession,
@@ -68,6 +69,8 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	saveConfig: (config: GreenConfig) =>
+		request<{ config: GreenConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
 	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
 	saveSession: (session: SessionState) =>

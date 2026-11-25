@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../green.config";
-import { mergeConfig, type GreenConfig, type SessionState } from "../shared/config";
+import { assignConfig, configOverrides, mergeConfig, type GreenConfig, type SessionState } from "../shared/config";
 
 const GREEN_HOME = join(homedir(), ".green");
 const USER_CONFIG = join(GREEN_HOME, "config.json");
@@ -34,7 +34,22 @@ export function isDirectory(path: string | null | undefined): path is string {
 
 /** `pristine` (smoke runs) ignores the user's files so results are reproducible. */
 export function loadConfig(pristine: boolean): GreenConfig {
-	return mergeConfig(defaults, pristine ? undefined : readJson(USER_CONFIG));
+	return mergeConfig(defaultConfig(), pristine ? undefined : readJson(USER_CONFIG));
+}
+
+/** The compiled-in configuration (a fresh copy: the live one is edited in place). */
+export const defaultConfig = (): GreenConfig => structuredClone(defaults);
+
+/**
+ * Take over settings edited in the app: update `config` in place and, unless
+ * `pristine`, remember the differences from the defaults in ~/.green/config.json.
+ */
+export function updateConfig(config: GreenConfig, edited: unknown, pristine: boolean) {
+	const overrides = configOverrides(defaults, edited) ?? {};
+	assignConfig(config as unknown as Record<string, unknown>, mergeConfig(defaultConfig(), overrides) as unknown as Record<string, unknown>);
+	if (pristine) return;
+	mkdirSync(GREEN_HOME, { recursive: true });
+	writeFileSync(USER_CONFIG, `${JSON.stringify(overrides, null, "\t")}\n`);
 }
 
 /** First existing of: $GREEN_WORKSPACE, config.workspace, last opened folder, home. */

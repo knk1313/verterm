@@ -28,6 +28,9 @@ const SYMBOLS: Record<string, string[]> = {
 	"`": ["`", "~"],
 	"=": ["=", "+", ";"], // ";" is where "+" lives on JIS keyboards
 	"-": ["-", "_"],
+	",": [",", "<"],
+	".": [".", ">"],
+	"/": ["/", "?"],
 };
 
 function parse(chord: string, isMac: boolean): Chord | null {
@@ -122,6 +125,57 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
 	return null;
 }
 
+let suspended = false;
+let rebuild = () => {};
+
+/** Stop handling shortcuts for a while (the settings are recording a key). */
+export function suspendShortcuts(value: boolean) {
+	suspended = value;
+}
+
+/** Re-read the bindings after they were edited in place. */
+export function refreshShortcuts() {
+	rebuild();
+}
+
+const CODE_KEYS: Record<string, string> = {
+	BracketLeft: "[",
+	BracketRight: "]",
+	Backslash: "\\",
+	Backquote: "`",
+	Equal: "=",
+	Minus: "-",
+	Comma: ",",
+	Period: ".",
+	Slash: "/",
+	Tab: "tab",
+	Enter: "enter",
+	ArrowLeft: "left",
+	ArrowRight: "right",
+	ArrowUp: "up",
+	ArrowDown: "down",
+};
+
+/**
+ * The configured form ("cmd+shift+d") of a pressed key combination, or null
+ * for a bare modifier or a key that cannot be bound. The inverse of parse().
+ */
+export function chordFromEvent(event: KeyboardEvent, isMac: boolean): string | null {
+	const key = /^Key([A-Z])$/.exec(event.code)?.[1]?.toLowerCase() ?? /^Digit([0-9])$/.exec(event.code)?.[1] ?? CODE_KEYS[event.code];
+	if (!key) return null;
+	let cmd = event.metaKey;
+	let { ctrlKey: ctrl, altKey: alt, shiftKey: shift } = event;
+	if (!isMac && ctrl && shift) {
+		// Ctrl+Shift is this platform's Cmd, and Alt on top of it the chord's Shift.
+		cmd = true;
+		ctrl = false;
+		shift = alt;
+		alt = false;
+	}
+	if (!cmd && !ctrl && !alt) return null; // would swallow plain typing
+	return [ctrl && "ctrl", alt && "alt", shift && "shift", cmd && "cmd", key].filter(Boolean).join("+");
+}
+
 export interface ShortcutHandlers {
 	run(action: KeyAction): void;
 	selectWorkspace(index: number): void;
@@ -130,10 +184,14 @@ export interface ShortcutHandlers {
 
 /** Listen in the capture phase so shortcuts win over the focused terminal. */
 export function bindShortcuts(bindings: Record<KeyAction, string[]>, isMac: boolean, handlers: ShortcutHandlers) {
-	const keymap = createKeymap(bindings, isMac);
+	let keymap = createKeymap(bindings, isMac);
+	rebuild = () => {
+		keymap = createKeymap(bindings, isMac);
+	};
 	window.addEventListener(
 		"keydown",
 		(event) => {
+			if (suspended) return;
 			const action = keymap(event);
 			const jump = action ? null : digitJump(event, isMac);
 			if (!action && !jump) return;
