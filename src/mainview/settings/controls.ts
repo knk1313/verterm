@@ -1,0 +1,238 @@
+// The controls of the settings window: one builder per kind of field, the
+// theme cards and the shortcut recorder. Each takes the editor (the open
+// window's state) and returns fresh elements; the window redraws on change.
+
+import { isHexColor } from "../../shared/color";
+import { type ClientBootstrap, type GreenConfig, type KeyAction, sameJson } from "../../shared/config";
+import { THEMES } from "../../shared/themes";
+import { api } from "../api";
+import { h } from "../dom";
+import { icons } from "../icons";
+import { toast } from "../overlay";
+import { chordFromEvent, formatChord, suspendShortcuts } from "../shortcuts";
+import type { Field } from "./pages";
+
+export interface SettingsHost {
+	boot: ClientBootstrap;
+	isMac: boolean;
+	actionTitles: Record<KeyAction, string>;
+	/** Apply the edited configuration to the running app. */
+	apply(): void;
+	/** The server has taken the change over (file listings may differ now). */
+	saved(): void;
+}
+
+/** The state of the open settings window. */
+export interface SettingsEditor {
+	host: SettingsHost;
+	/** The live configuration, edited in place. */
+	config: GreenConfig;
+	defaults: GreenConfig;
+	/** The configuration was edited: apply it and save it shortly. */
+	changed(): void;
+	/** Rebuild the window from the configuration. */
+	draw(): void;
+	/** Whether Claude Code's settings already call the agent hook (null: not known yet). */
+	hooksRegistered: boolean | null;
+	/** Ends the shortcut recording in progress, if any. */
+	recording: (() => void) | null;
+}
+
+export const read = (from: GreenConfig, at: Field["at"]): unknown =>
+	at.length === 1 ? from.workspace : (from[at[0]] as Record<string, unknown>)[at[1]];
+
+export function write(editor: SettingsEditor, at: Field["at"], value: unknown) {
+	const { config } = editor;
+	if (at.length === 1) config.workspace = value as string | null;
+	else (config[at[0]] as Record<string, unknown>)[at[1]] = value;
+	// A colour changed by hand is no longer the preset.
+	if (at[0] === "theme" && at[1] !== "preset" && !sameJson(config.theme, THEMES.find((theme) => theme.id === config.theme.preset)?.colors)) config.theme.preset = "custom";
+	editor.changed();
+}
+
+const resetButton = (visible: boolean, run: () => void) =>
+	h("button.icon-btn.settings-reset", { title: "既定に戻す", html: icons.refresh, onClick: run, ...(visible ? {} : { disabled: true }) });
+
+export const row = (label: string, hint: string | undefined, controls: HTMLElement[]) =>
+	h(
+		"div.settings-row",
+		null,
+		h("div.settings-label", null, h("span", null, label), hint ? h("small", null, hint) : null),
+		h("div.settings-control", null, ...controls),
+	);
+
+function toggleControl(field: Field, value: unknown, set: (next: unknown) => void): HTMLElement {
+	const box = h("input.settings-switch", { type: "checkbox", role: "switch", "aria-label": field.label });
+	box.checked = value === true;
+	box.addEventListener("change", () => set(box.checked));
+	return box;
+}
+
+/** Not a setting of Green's: a one-time registration in the agent's own settings. */
+function hooksButton(editor: SettingsEditor, field: Field): HTMLElement {
+	const registered = editor.hooksRegistered;
+	const button = h("button.settings-action", { "aria-label": field.label, ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
+	button.addEventListener("click", () => {
+		api.enableAgentHooks().then(
+			(result) => {
+				editor.hooksRegistered = result.claude;
+				toast("登録しました。次に開く Claude Code から反映されます");
+				editor.draw();
+			},
+			(error) => toast(error instanceof Error ? error.message : String(error), "error"),
+		);
+	});
+	return button;
+}
+
+/** A colour picker and the same colour as text. */
+function colorControls(editor: SettingsEditor, field: Field, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement[] {
+	const text = h("input.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label });
+	text.value = typeof value === "string" ? value : "";
+	const swatch = h("input.settings-swatch", { type: "color", "aria-label": `${field.label}の色を選ぶ` });
+	// An empty optional colour shows the text colour it falls back to.
+	const fallback = String(editor.config.theme.text);
+	swatch.value = isHexColor(text.value) ? text.value.toLowerCase() : isHexColor(fallback) ? fallback.toLowerCase() : "#808080";
+	// Dragging in the colour picker previews live; the row is redrawn when it closes.
+	swatch.addEventListener("input", () => {
+		text.value = swatch.value;
+		write(editor, field.at, swatch.value);
+	});
+	swatch.addEventListener("change", editor.draw);
+	text.addEventListener("change", () => {
+		const next = text.value.trim();
+		if (isHexColor(next)) set(next);
+		else if (!next && base === null) set(null);
+		else editor.draw(); // not a colour: back to the current value
+	});
+	return [swatch, text];
+}
+
+/** A text box for text, numbers, a delay (0 = off) and comma-separated lists. */
+function inputControl(editor: SettingsEditor, field: Field, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
+	const input = h("input.settings-input", {
+		type: field.kind === "number" || field.kind === "delay" ? "number" : "text",
+		spellcheck: "false",
+		placeholder: field.placeholder,
+		min: field.min,
+		max: field.max,
+		"aria-label": field.label,
+	});
+	if (field.kind === "list") input.value = (value as string[]).join(", ");
+	else if (field.kind === "delay") input.value = String(value === false ? 0 : value);
+	else input.value = value === null ? "" : String(value);
+	if (field.kind === "list" || (field.kind === "text" && field.at[1] === "fontFamily")) input.classList.add("wide");
+	input.addEventListener("change", () => {
+		const raw = input.value.trim();
+		if (field.kind === "list") return set(raw.split(",").map((item) => item.trim()).filter(Boolean));
+		if (field.kind === "number" || field.kind === "delay") {
+			const number = Math.round(Number(raw));
+			if (!Number.isFinite(number) || raw === "") return editor.draw();
+			const clamped = Math.min(field.max ?? number, Math.max(field.min ?? number, number));
+			return set(field.kind === "delay" && clamped === 0 ? false : clamped);
+		}
+		if (!raw) return base === null ? set(null) : editor.draw();
+		set(raw);
+	});
+	return input;
+}
+
+/** The controls at the right of a field's row (every kind except the theme cards). */
+export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement[] {
+	if (field.kind === "hooks") return [hooksButton(editor, field)];
+	const value = read(editor.config, field.at);
+	const base = read(editor.defaults, field.at);
+	const set = (next: unknown) => {
+		write(editor, field.at, next);
+		editor.draw();
+	};
+	const reset = resetButton(!sameJson(value, base), () => set(structuredClone(base)));
+	if (field.kind === "toggle") return [toggleControl(field, value, set), reset];
+	if (field.kind === "color") return [...colorControls(editor, field, value, base, set), reset];
+	return [inputControl(editor, field, value, base, set), reset];
+}
+
+/** The themes as cards, each a small picture of the app in its colours. */
+export function themeCards(editor: SettingsEditor): HTMLElement {
+	const { config } = editor;
+	const choose = (id: string) => {
+		const theme = THEMES.find((each) => each.id === id);
+		if (!theme) return;
+		Object.assign(config.theme, structuredClone(theme.colors));
+		config.terminal.foreground = null;
+		editor.changed();
+		editor.draw();
+	};
+	return h(
+		"div.theme-grid",
+		{ role: "radiogroup", "aria-label": "テーマ" },
+		...THEMES.map(({ id, name, colors }) =>
+			h(
+				`button.theme-card${config.theme.preset === id ? ".active" : ""}`,
+				{ role: "radio", "aria-checked": String(config.theme.preset === id), "aria-label": name, "data-theme": id, onClick: () => choose(id) },
+				h(
+					"span.theme-preview",
+					{ style: `background: ${colors.background}; border-color: ${colors.border}` },
+					h("span.theme-side", { style: `background: ${colors.surface}` }, h("span.theme-chip", { style: `background: ${colors.accent}` })),
+					h(
+						"span.theme-lines",
+						null,
+						h("span", { style: `background: ${colors.text}; width: 62%` }),
+						h("span", { style: `background: ${colors.textMuted}; width: 40%` }),
+						h("span.theme-ansi", null, ...[1, 2, 3, 4, 5, 6].map((index) => h("i", { style: `background: ${colors.ansi[index]}` }))),
+					),
+				),
+				h("span.theme-name", null, name),
+			),
+		),
+	);
+}
+
+/** One action's shortcut: click the key, then press the new combination. */
+export function keyRow(editor: SettingsEditor, action: KeyAction): HTMLElement {
+	const { host, config, defaults } = editor;
+	const chords = config.keys[action] ?? [];
+	const set = (next: string[]) => {
+		config.keys[action] = next;
+		editor.changed();
+		editor.draw();
+	};
+	const button = h("button.settings-key", { title: "クリックして、新しいキーを押す" }, chords[0] ? formatChord(chords[0], host.isMac) : "なし");
+	button.addEventListener("click", () => {
+		// Another key is being recorded: this click only ends that (ending it redraws the list).
+		if (editor.recording) return editor.recording();
+		button.textContent = "キーを押す…";
+		button.classList.add("recording");
+		suspendShortcuts(true);
+		const onKey = (event: KeyboardEvent) => {
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.key === "Escape") return stop();
+			if (event.key === "Backspace" || event.key === "Delete") {
+				stop();
+				return set([]);
+			}
+			const chord = chordFromEvent(event, host.isMac);
+			if (!chord) return; // a modifier on its own: keep waiting
+			stop();
+			const taken = (Object.keys(config.keys) as KeyAction[]).find((other) => other !== action && config.keys[other].includes(chord));
+			if (taken) {
+				toast(`${formatChord(chord, host.isMac)} は「${host.actionTitles[taken]}」で使っています`, "error");
+				return;
+			}
+			set([chord]);
+		};
+		const stop = () => {
+			window.removeEventListener("keydown", onKey, true);
+			suspendShortcuts(false);
+			editor.recording = null;
+			editor.draw();
+		};
+		editor.recording = stop;
+		window.addEventListener("keydown", onKey, true);
+	});
+	return row(host.actionTitles[action], undefined, [
+		button,
+		resetButton(!sameJson(chords, defaults.keys[action]), () => set([...defaults.keys[action]])),
+	]);
+}
