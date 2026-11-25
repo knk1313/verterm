@@ -52,6 +52,25 @@ function titleOf(url: string): string {
 	}
 }
 
+/**
+ * The URL carried by a navigation event. Depending on the platform the detail
+ * is the URL itself (WKWebView), a JSON string like {"url": "..."} (WebView2),
+ * or an object.
+ */
+export function navigatedUrl(detail: unknown): string | undefined {
+	let value = detail;
+	if (typeof value === "string" && value.trimStart().startsWith("{")) {
+		try {
+			value = JSON.parse(value);
+		} catch {
+			return undefined;
+		}
+	}
+	if (typeof value === "string") return value || undefined;
+	const url = (value as { url?: unknown } | null)?.url;
+	return typeof url === "string" && url ? url : undefined;
+}
+
 let counter = 0;
 
 export function createBrowserTab(initialUrl: string, ctx: ViewerContext): BrowserTab {
@@ -82,7 +101,7 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 		webview = document.createElement("electrobun-webview") as WebviewElement;
 		webview.setAttribute("src", current);
 		webview.on("did-navigate", (event) => {
-			const url = typeof event.detail === "string" ? event.detail : (event.detail as { url?: string } | null)?.url;
+			const url = navigatedUrl(event.detail);
 			if (url) setUrl(url);
 			resolveLoaded(url ?? current);
 		});
