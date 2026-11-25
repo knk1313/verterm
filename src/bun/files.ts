@@ -15,12 +15,24 @@ const PREVIEW_CHARS = 240;
 
 const listCache = new Map<string, { at: number; files: string[] }>();
 
+/** Folders that are huge and never what you are looking for, outside a git repository. */
+const HEAVY_DIRS = new Set(["node_modules", "Library", "Applications", "AppData", "venv", "__pycache__", "target", "build", "dist"]);
+const WALK_BUDGET_MS = 1500;
+const WALK_MAX_DEPTH = 8;
+
+/**
+ * List files without git's help (the folder is not a repository, e.g. the
+ * home directory). Breadth-first, so nearby files come first; hidden and
+ * heavyweight folders are not entered, and the walk stops after a time budget
+ * rather than crawling a whole disk.
+ */
 async function walk(root: string, exclude: Set<string>, showHidden: boolean): Promise<string[]> {
 	const { readdir } = await import("node:fs/promises");
 	const files: string[] = [];
-	const queue = [""];
-	while (queue.length > 0 && files.length < MAX_FILES) {
-		const relative = queue.shift()!;
+	const queue: [string, number][] = [["", 0]];
+	const deadline = Date.now() + WALK_BUDGET_MS;
+	while (queue.length > 0 && files.length < MAX_FILES && Date.now() < deadline) {
+		const [relative, depth] = queue.shift()!;
 		let entries: import("node:fs").Dirent[];
 		try {
 			entries = await readdir(join(root, relative), { withFileTypes: true });
@@ -28,10 +40,14 @@ async function walk(root: string, exclude: Set<string>, showHidden: boolean): Pr
 			continue; // unreadable directory
 		}
 		for (const entry of entries) {
-			if (exclude.has(entry.name) || (!showHidden && entry.name.startsWith("."))) continue;
+			if (exclude.has(entry.name)) continue;
+			const hidden = entry.name.startsWith(".");
 			const path = relative ? `${relative}/${entry.name}` : entry.name;
-			if (entry.isDirectory()) queue.push(path);
-			else if (entry.isFile()) files.push(path);
+			if (entry.isDirectory()) {
+				if (!hidden && !HEAVY_DIRS.has(entry.name) && depth < WALK_MAX_DEPTH) queue.push([path, depth + 1]);
+			} else if (entry.isFile() && (showHidden || !hidden)) {
+				files.push(path);
+			}
 		}
 	}
 	return files;
