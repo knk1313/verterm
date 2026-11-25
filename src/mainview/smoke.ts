@@ -212,12 +212,29 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Raw HTML is rendered (READMEs use it), comments are not shown, and nothing in it can run.
 		expect(count("div[align=center] sub") === 1, "raw HTML is not rendered");
 		expect(!view.el.querySelector(".markdown-body")!.textContent!.includes("表示されません"), "an HTML comment is shown as text");
-		const hostile = renderMarkdown('<img src="x" onerror="window.__greenXss = 1"><script>window.__greenXss = 1</script><a href="javascript:void(0)" style="color:red">x</a>').article;
+		const hostile = renderMarkdown(
+			[
+				'<img src="x" onerror="window.__greenXss = 1"><script>window.__greenXss = 1</script><a href="javascript:void(0)" style="color:red">x</a>',
+				'<a href="java&#9;script:window.__greenXss=1">tab</a> <a href="&#1;javascript:window.__greenXss=1">ctl</a>',
+				'<img src="x.png" usemap="#m" referrerpolicy="unsafe-url"><map name="m"><area shape="default" href="https://example.invalid/"></map>',
+				'<img name="createElement"><img name="getElementById"><p id="stage">id</p><form><input name="body"></form>',
+				'<svg><a xlink:href="javascript:window.__greenXss=1"><text>s</text></a></svg><div class="settings-backdrop menu">spoof</div>',
+			].join("\n\n"),
+		).article;
 		document.body.append(hostile);
 		await sleep(100);
+		const clobbered = typeof document.createElement !== "function" || typeof document.getElementById !== "function" || document.getElementById("stage")?.tagName !== "MAIN";
 		hostile.remove();
-		const link = hostile.querySelector("a");
-		expect(!("__greenXss" in window) && !hostile.querySelector("script, [onerror], [style]") && !link?.hasAttribute("href"), "unsafe HTML survived in the preview");
+		expect(!("__greenXss" in window), "script from Markdown ran");
+		expect(!clobbered, "Markdown replaced the document's own properties or ids");
+		const left = hostile.querySelector("script, svg, map, area, form, [onerror], [style], [name], [id], [usemap], [referrerpolicy='unsafe-url'], img:not([referrerpolicy='no-referrer']), .menu, .settings-backdrop");
+		expect(!left, `unsafe HTML survived in the preview: <${left?.tagName.toLowerCase()}>`);
+		const hrefs = [...hostile.querySelectorAll("a")].map((a) => a.getAttribute("href")).filter(Boolean);
+		expect(hrefs.length === 0, `unsafe link targets survived: ${hrefs.join(", ")}`);
+		// Formulas are laid out by KaTeX's inline styles, which must survive the clean-up.
+		expect(count(".katex [style]") > 0, "math lost its layout (inline styles stripped)");
+		// The token is no longer in the address, where a referrer or a copied URL could leak it.
+		expect(!location.search.includes("t="), "the API token is still in the page URL");
 		const scroller = view.el.querySelector<HTMLElement>(".viewer-scroll")!;
 		expect(
 			scroller.clientHeight > 100 && scroller.scrollHeight > scroller.clientHeight,
@@ -305,7 +322,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(restored === expected, `restored "${restored}" from "${expected}"`);
 		expect(panes === layout.paneCount, `restored ${panes} panes from ${layout.paneCount}`);
 		expect(rendered > 0, "a restored Markdown tab did not render");
-		return `layout restored from a snapshot: ${restored}`;
+
+		// Per folder: once its layout has been saved, opening the folder again continues from it.
+		await api.saveSession({ version: 1, workspaces: workspaces.snapshot(), active: 0, sidebarWidth: null, panelWidth: null, sidebarHidden: false, panelHidden: false });
+		const reopened = await workspaces.open(boot.root);
+		await sleep(400);
+		const again = kinds(reopened.workspace.layout.serialize()).join(" ");
+		workspaces.close(reopened.workspace);
+		workspaces.switchTo(first);
+		expect(again === expected, `reopening the folder gave "${again}", not its saved "${expected}"`);
+		return `layout restored from a snapshot, and again when the folder is reopened: ${restored}`;
 	});
 
 	await check("tabs", async () => {
@@ -444,8 +470,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	await check("settings", async () => {
 		const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 		// The app's own colours are neutral greys; only the accent has a hue.
-		for (const [name, color] of Object.entries(boot.defaults.theme)) {
-			if (name.startsWith("accent")) continue;
+		for (const name of ["background", "surface", "surfaceRaised", "border", "text", "textMuted"] as const) {
+			const color = boot.defaults.theme[name];
 			const [r, g, b] = [1, 3, 5].map((at) => color.slice(at, at + 2).toLowerCase());
 			expect(r === g && g === b, `default theme.${name} (${color}) is not a neutral grey`);
 		}
@@ -456,12 +482,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			field(label).value = value;
 			field(label).dispatchEvent(new Event("change", { bubbles: true }));
 		};
+		// Switching the theme changes the app and the terminal's 16 colours together.
+		const cards = () => [...panel.querySelectorAll<HTMLElement>(".theme-card")];
+		const chosen = () => panel.querySelector<HTMLElement>(".theme-card.active")?.dataset.theme ?? "none";
+		const choose = (id: string) => cards().find((card) => card.dataset.theme === id)!.click();
+		expect(cards().length >= 8 && chosen() === "green", `theme list has ${cards().length} entries, "${chosen()}" selected`);
+		expect(cards().every((card) => card.querySelector<HTMLElement>(".theme-preview")!.offsetHeight > 30), "theme cards have no preview");
+		choose("dracula");
+		expect(cssVar("--bg") === "#282a36" && boot.config.theme.ansi[1] === "#ff5555", `Dracula gave background ${cssVar("--bg")}, red ${boot.config.theme.ansi[1]}`);
+		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
+		choose("green");
+		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "green", "the default theme did not come back");
 		const before = boot.config.theme.accent;
 		type("アクセント", "#ff8800");
 		expect(cssVar("--accent") === "#ff8800", `accent on screen is ${cssVar("--accent")}`);
 		await until("the server takes the colour over", async () => (await api.config()).config.theme.accent === "#ff8800");
-		type("アクセント", before);
-		expect(cssVar("--accent").toLowerCase() === before.toLowerCase(), "accent did not go back");
+		expect((boot.config.theme.preset as string) === "custom" && chosen() === "none", "an edited colour still claims to be the preset");
+		choose("green");
+		expect(cssVar("--accent").toLowerCase() === before.toLowerCase() && boot.config.theme.preset === "green", "accent did not go back");
 
 		// A terminal follows the font size without being reopened.
 		panel.querySelector<HTMLElement>('[data-page="terminal"]')!.click();
@@ -492,7 +530,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await api.saveConfig(boot.config);
 		press({ key: "Escape", code: "Escape" });
 		await until("settings close", () => !document.querySelector(".settings"));
-		return "greys are neutral; accent applied live and saved; terminal font follows; shortcut rebound";
+		return "greys are neutral; theme switch and accent applied live and saved; terminal font follows; shortcut rebound";
 	});
 
 	await check("usage", async () => {
@@ -554,7 +592,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		sidebar.show("git");
 		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
 		sidebar.show("files");
-		return `branch=${status.branch}, ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files`;
+		// Every pane's tab strip names the branch and the size of the change.
+		await workspaces.refreshGit(first);
+		const heads = [...first.layout.el.querySelectorAll<HTMLElement>(".pane-git")];
+		if (status.branch) {
+			expect(heads.length === first.layout.paneCount && heads.every((head) => head.textContent?.includes(status.branch!)), `pane heads show "${heads.map((head) => head.textContent).join(" | ")}", not the branch`);
+			expect(/[+−]\d|\d\*/.test(heads[0]!.textContent ?? ""), `pane head shows no change size: "${heads[0]!.textContent}"`);
+		}
+		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files`;
 	});
 
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
@@ -573,6 +618,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(shell.title.endsWith("/samples/docs"), `tab title is "${shell.title}"`);
 		shell.send("cd /\r");
 		await until("workspace re-roots outside its folder", () => second!.workspace.root.path === "/");
+		// Outside a repository the tree is the shell's own directory, also one level down.
+		shell.send("cd /usr\r");
+		await until("tree follows into a plain subfolder", () => second!.workspace.root.path === "/usr");
 		// From "/", entering a repository re-roots on the repository.
 		shell.send(`cd '${boot.root.path}'\r`);
 		await until("workspace follows into the repository", () => boot.root.path.startsWith(second!.workspace.root.path) && second!.workspace.root.path !== "/");
@@ -596,6 +644,28 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await sleep(300);
 		shell.send("kill %1\r");
 		return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+	});
+
+	await check("agent-state", async () => {
+		expect(second, "no second workspace");
+		const shell = second.terminal;
+		// What ~/.green/agent-hook.sh prints from an agent's hook; `sleep` stands in for the agent.
+		const report = (state: string) =>
+			isWindows
+				? `Write-Host -NoNewline "$([char]27)]7777;green-agent;claude;${state}$([char]7)"; Start-Sleep 4\r`
+				: `printf '\\033]7777;green-agent;claude;${state}\\007'; sleep 4\r`;
+		workspaces.switchTo(second.workspace);
+		shell.send(report("waiting"));
+		await until("agent state reaches the terminal", () => shell.status?.agentState?.state === "waiting");
+		const row = await until("sidebar shows the state", () => {
+			const text = document.querySelector(".workspace.active .workspace-meta.status")?.textContent ?? "";
+			return text.includes("入力待ち") ? text : null;
+		});
+		// Malformed or unknown reports change nothing.
+		await sleep(4500);
+		shell.send(isWindows ? `Write-Host -NoNewline "$([char]27)]7777;green-agent;x y;running$([char]7)"\r` : "printf '\\033]7777;green-agent;x y;running\\007'\r");
+		if (!isWindows) await until("state is dropped back at the prompt", () => shell.status?.agentState === null, 12_000);
+		return `sidebar row "${row}"${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
 	await check("notifications", async () => {
@@ -653,6 +723,90 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const canvases = layout.el.querySelectorAll(".pane .terminal-host canvas").length;
 		expect(canvases >= 3, `expected 3 terminals, got ${canvases}`);
 		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs`;
+	});
+
+	await check("layout", async () => {
+		// The same UI at several window sizes and pane widths: nothing may be
+		// drawn outside its own box, the window must never scroll sideways, and
+		// every terminal's grid must match its pane.
+		workspaces.switchTo(first);
+		await open("sample.pdf");
+		await open("docs/logo.svg");
+		await open("sample.md");
+		const problems: string[] = [];
+		const inspect = (label: string) => {
+			const bounds = document.body.getBoundingClientRect();
+			const note = (text: string) => problems.push(`${label}: ${text}`);
+			if (document.documentElement.scrollLeft !== 0 || document.body.scrollLeft !== 0 || document.body.scrollTop !== 0) note("the window is scrolled");
+			const inside = (el: Element, box: DOMRect, what: string) => {
+				const rect = el.getBoundingClientRect();
+				if (rect.width === 0 && rect.height === 0) return;
+				if (rect.left < box.left - 1 || rect.right > box.right + 1 || rect.top < box.top - 1 || rect.bottom > box.bottom + 1) {
+					note(`${what} (${Math.round(rect.left)}..${Math.round(rect.right)} x ${Math.round(rect.top)}..${Math.round(rect.bottom)}) leaves its box (${Math.round(box.left)}..${Math.round(box.right)} x ${Math.round(box.top)}..${Math.round(box.bottom)})`);
+				}
+			};
+			for (const id of ["sidebar", "stage", "filepanel"]) inside(document.getElementById(id)!, bounds, `#${id}`);
+			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
+			for (const el of document.querySelectorAll("#sidebar .titlebar, #sidebar .workspace, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
+			for (const el of document.querySelectorAll("#filepanel .files-head, #filepanel .files-head > *")) inside(el, panelBox, `file panel ${el.className || el.id}`);
+			for (const pane of first.layout.el.querySelectorAll<HTMLElement>(".pane")) {
+				const box = pane.getBoundingClientRect();
+				inside(pane, document.getElementById("stage")!.getBoundingClientRect(), "pane");
+				for (const el of pane.querySelectorAll(".pane-head, .tab-view:not([hidden]), .tab-view:not([hidden]) .viewer-bar")) {
+					inside(el, box, el.className.toString());
+				}
+				// A sliver of a pane cannot hold its buttons; there they are cut off
+				// at the pane's edge (checked above) instead of spilling over.
+				if (box.width < 220) continue;
+				for (const el of pane.querySelectorAll(".pane-actions, .tab-view:not([hidden]) .viewer-bar > *:not(.viewer-path)")) {
+					inside(el, box, el.className.toString() || el.tagName.toLowerCase());
+				}
+				const host = pane.querySelector<HTMLElement>(".tab-view:not([hidden]) .terminal-host");
+				const canvas = host?.querySelector("canvas");
+				if (host && canvas && host.clientWidth > 40) {
+					// Fitted: the grid fills the pane to within one cell, and never exceeds it.
+					const slack = host.clientWidth - canvas.getBoundingClientRect().width;
+					if (slack < -1 || slack > 14) note(`terminal grid is ${Math.round(canvas.getBoundingClientRect().width)}px wide in a ${host.clientWidth}px pane`);
+				}
+			}
+		};
+		const settle = async () => {
+			await sleep(350); // resize observers, the terminal refit
+		};
+		const sizes: [number, number][] = [[window.innerWidth, window.innerHeight], [1024, 640], [760, 460]];
+		const arrangements: [string, () => void][] = [
+			["as is", () => {}],
+			["narrow columns", () => {
+				document.getElementById("sidebar")!.style.width = "170px";
+				document.getElementById("filepanel")!.style.width = "210px";
+			}],
+			["wide columns", () => {
+				document.getElementById("sidebar")!.style.width = "420px";
+				document.getElementById("filepanel")!.style.width = "480px";
+			}],
+		];
+		const widths = [document.getElementById("sidebar")!.style.width, document.getElementById("filepanel")!.style.width];
+		try {
+			for (const [width, height] of sizes) {
+				// The body is the app's root box, so sizing it lays the app out as that window would.
+				document.body.style.width = `${width}px`;
+				document.body.style.height = `${height}px`;
+				for (const [name, arrange] of arrangements) {
+					arrange();
+					await settle();
+					inspect(`${width}x${height}, ${name}`);
+				}
+			}
+		} finally {
+			document.body.style.width = "";
+			document.body.style.height = "";
+			document.getElementById("sidebar")!.style.width = widths[0]!;
+			document.getElementById("filepanel")!.style.width = widths[1]!;
+			await settle();
+		}
+		expect(problems.length === 0, `${problems.length} problem(s): ${[...new Map(problems.map((text) => [text.replace(/^[^:]+: /, "").replace(/\d+/g, "#"), text])).values()].slice(0, 8).join(" | ")}`);
+		return `${sizes.length} window sizes x ${arrangements.length} column widths with ${first.layout.paneCount} panes: nothing leaves its box, no sideways scroll, terminal grids match their panes`;
 	});
 
 	await check("cleanup", async () => {
