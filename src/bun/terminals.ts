@@ -34,7 +34,11 @@ interface Terminal {
 	sentStatus: string;
 }
 
+/** How often to look at the shells while something is happening in a terminal. */
 const POLL_MS = 1500;
+/** ...and when all terminals have been quiet for a while (ps + lsof are not free). */
+const IDLE_POLL_MS = 6000;
+const IDLE_AFTER_MS = 8000;
 /** Listening ports are re-read every this many polls. */
 const PORTS_EVERY = 2;
 /** A foreground command counts as busy for this long after its last output. */
@@ -78,6 +82,8 @@ export function terminalSocketHandler(
 	let timer: ReturnType<typeof setInterval> | null = null;
 	let tick = 0;
 	let polling = false;
+	let lastActivityAt = Date.now();
+	let lastPollAt = 0;
 
 	const send = (socket: Socket, message: unknown) => {
 		if (!socket.data.closed) socket.send(JSON.stringify(message));
@@ -100,6 +106,10 @@ export function terminalSocketHandler(
 
 	const poll = async () => {
 		if (polling) return; // previous round still running
+		const now = Date.now();
+		const idle = now - lastActivityAt > IDLE_AFTER_MS;
+		if (idle && now - lastPollAt < IDLE_POLL_MS) return;
+		lastPollAt = now;
 		polling = true;
 		try {
 			const withPorts = tick++ % PORTS_EVERY === 0;
@@ -169,6 +179,7 @@ export function terminalSocketHandler(
 					if (socket.data.closed) return;
 					socket.send(chunk);
 					terminal.lastOutputAt = Date.now();
+					lastActivityAt = terminal.lastOutputAt;
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
@@ -198,6 +209,7 @@ export function terminalSocketHandler(
 				return;
 			}
 			if (parsed.type === "input" && typeof parsed.data === "string") {
+				lastActivityAt = Date.now();
 				session.write(parsed.data);
 			} else if (parsed.type === "resize") {
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));

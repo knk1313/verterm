@@ -13,6 +13,8 @@ updates:
     # electrobun は hutch.config.ts の版と対で固定しているので、自動では上げない
     ignore:
       - dependency-name: electrobun
+      # 描画ループを差し替えるために内部に触れているので、版を固定している（src/mainview/terminal-render.ts）
+      - dependency-name: ghostty-web
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions

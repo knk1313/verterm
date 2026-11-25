@@ -14,6 +14,8 @@ import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 import { registerPathLinks } from "./terminal-links";
+import { driveRendering, type RenderDriver } from "./terminal-render";
+import { onTextScale, textScale } from "./zoom";
 
 let wasmReady: Promise<void> | null = null;
 
@@ -60,9 +62,11 @@ export function createTerminalTab(
 	let term: Terminal | null = null;
 	let fit: FitAddon | null = null;
 	let input: TerminalInput | null = null;
+	let renderer: RenderDriver | null = null;
 	let socket: WebSocket | null = null;
 	let started = false;
 	let disposed = false;
+	let stopZoom = () => {};
 	let exited = false;
 	let log = "";
 	const decoder = new TextDecoder();
@@ -103,7 +107,7 @@ export function createTerminalTab(
 		if (disposed) return;
 		term = new Terminal({
 			fontFamily: options.fontFamily,
-			fontSize: options.fontSize,
+			fontSize: Math.round(options.fontSize * textScale()),
 			scrollback: options.scrollback,
 			cursorBlink: options.cursorBlink,
 			theme: {
@@ -134,6 +138,7 @@ export function createTerminalTab(
 		term.loadAddon(fit);
 		term.open(host);
 		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
+		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
 
@@ -178,6 +183,7 @@ export function createTerminalTab(
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
 			term?.write(bytes);
+			renderer?.poke();
 			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
 		});
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
@@ -189,6 +195,12 @@ export function createTerminalTab(
 			if (title) hooks.onTitle(view, title);
 		});
 		term.onBell(() => hooks.onBell(view));
+		stopZoom = onTextScale((scale) => {
+			if (!term) return;
+			term.options.fontSize = Math.round(options.fontSize * scale);
+			refit();
+			renderer?.poke();
+		});
 		input.focus();
 	};
 
@@ -203,6 +215,13 @@ export function createTerminalTab(
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
+		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
+		// scrollback is dropped on our side.
+		clear() {
+			term?.clear();
+			renderer?.poke();
+			send({ type: "input", data: "\x0c" });
+		},
 		onShow() {
 			if (!started) {
 				started = true;
@@ -213,6 +232,7 @@ export function createTerminalTab(
 				});
 			} else {
 				refit();
+				renderer?.poke();
 			}
 		},
 		focus() {
@@ -221,8 +241,10 @@ export function createTerminalTab(
 		dispose() {
 			disposed = true;
 			observer.disconnect();
+			stopZoom();
 			socket?.close();
 			input?.dispose();
+			renderer?.dispose();
 			term?.dispose();
 		},
 	};
