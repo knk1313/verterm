@@ -15,7 +15,9 @@ type Editing =
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 export class Explorer {
-	readonly el = h("nav.tree");
+	readonly el = h("nav.tree", { tabindex: "0" });
+	/** Rows currently drawn, top to bottom (for keyboard navigation). */
+	private visible: TreeEntry[] = [];
 	private expanded = new Set<string>();
 	private children = new Map<string, TreeEntry[]>();
 	private selected: string | null = null;
@@ -30,6 +32,7 @@ export class Explorer {
 		private rootPath: string,
 		private onOpen: (path: string) => void,
 	) {
+		this.el.addEventListener("keydown", (event) => this.onKey(event));
 		// Right-click / drop on empty space targets the root folder.
 		this.el.addEventListener("contextmenu", (event) => {
 			if (event.target === this.el) this.menu(event, null);
@@ -75,6 +78,72 @@ export class Explorer {
 		if (this.selected === path) return;
 		this.selected = path;
 		this.render();
+	}
+
+	/** Select a file and make it visible: expand its folders and scroll to it. */
+	async reveal(path: string | null) {
+		if (this.selected === path) return;
+		this.selected = path;
+		if (path) {
+			let missing = false;
+			for (let dir = dirName(path); dir; dir = dirName(dir)) {
+				if (!this.expanded.has(dir)) missing = true;
+				this.expanded.add(dir);
+			}
+			if (missing) await this.refresh();
+		}
+		this.render();
+		this.el.querySelector(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
+	}
+
+	focus() {
+		this.el.focus();
+	}
+
+	/** Arrow keys walk the visible rows; Enter opens, F2 renames. */
+	private onKey(event: KeyboardEvent) {
+		if (this.editing || event.metaKey || event.ctrlKey || event.altKey) return;
+		const index = this.visible.findIndex((entry) => entry.path === this.selected);
+		const current = this.visible[index];
+		const move = (to: number) => {
+			const next = this.visible[Math.max(0, Math.min(to, this.visible.length - 1))];
+			if (!next) return;
+			this.selected = next.path;
+			this.render();
+			this.el.querySelector(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
+		};
+		switch (event.key) {
+			case "ArrowDown":
+				move(index + 1);
+				break;
+			case "ArrowUp":
+				move(index < 0 ? 0 : index - 1);
+				break;
+			case "ArrowRight":
+				if (current?.dir && !this.expanded.has(current.path)) void this.toggle(current.path);
+				else move(index + 1);
+				break;
+			case "ArrowLeft":
+				if (current?.dir && this.expanded.has(current.path)) void this.toggle(current.path);
+				else if (current) {
+					const parent = dirName(current.path);
+					if (parent) move(this.visible.findIndex((entry) => entry.path === parent));
+				}
+				break;
+			case "Enter":
+				if (current?.dir) void this.toggle(current.path);
+				else if (current) this.onOpen(current.path);
+				break;
+			case "F2":
+				if (current) {
+					this.editing = { mode: "rename", path: current.path };
+					this.render();
+				}
+				break;
+			default:
+				return;
+		}
+		event.preventDefault();
 	}
 
 	setGitStatus(status: GitStatus | null) {
@@ -229,6 +298,7 @@ export class Explorer {
 		this.signature = signature;
 
 		const rows: HTMLElement[] = [];
+		const visible: TreeEntry[] = [];
 		const editing = this.editing;
 		const walk = (parent: string, depth: number) => {
 			if (editing && editing.mode !== "rename" && editing.parent === parent) {
@@ -245,11 +315,13 @@ export class Explorer {
 					);
 				} else {
 					rows.push(this.row(entry, depth));
+					visible.push(entry);
 				}
 				if (entry.dir && this.expanded.has(entry.path)) walk(entry.path, depth + 1);
 			}
 		};
 		walk("", 0);
+		this.visible = visible;
 		if (rows.length === 0) rows.push(h("div.tree-empty", null, "ファイルがありません"));
 		const scroll = this.el.scrollTop;
 		this.el.replaceChildren(...rows);

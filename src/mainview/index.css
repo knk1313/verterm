@@ -86,7 +86,9 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 .files-head { flex: none; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px 0 12px; }
 .root-name { flex: 1; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-host { flex: 1; min-height: 0; display: flex; }
-.tree { flex: 1; overflow: auto; padding-bottom: 12px; }
+.tree { flex: 1; overflow: auto; padding-bottom: 12px; outline: none; }
+/* Keyboard focus in the tree: the selected row gets the full accent edge. */
+.tree:focus-visible .tree-row.selected { box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 .tree-row { display: flex; align-items: center; gap: 5px; height: 23px; padding-right: 8px; cursor: pointer; white-space: nowrap; color: #b8b8b8; }
 .tree-row:hover { background: var(--hover); color: var(--text); }
 .tree-row.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); color: #fff; box-shadow: inset 2px 0 0 var(--accent); }
