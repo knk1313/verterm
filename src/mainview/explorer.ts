@@ -171,6 +171,12 @@ export class Explorer {
 		void this.refresh();
 	}
 
+	/** As `beginCreate`, next to the selected row: inside a folder, beside a file. */
+	beginCreateHere(mode: "create-file" | "create-dir") {
+		const entry = this.visible.find((row) => row.path === this.selected);
+		this.beginCreate(mode, entry ? (entry.dir ? entry.path : dirName(entry.path)) : "");
+	}
+
 	/** Run a file operation, then re-read the tree. Errors are shown, not thrown. */
 	async apply(operation: Parameters<RootApi["fs"]>[0]): Promise<boolean> {
 		try {

@@ -101,7 +101,6 @@ function workspaceRow(
 export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: SidebarHooks): Sidebar {
 	const sidebar = $("sidebar");
 	const list = $("workspaces");
-	const rootName = $("root-name");
 	const bell = $("btn-notifications");
 	const panelHost = $("panel-host");
 	const treeHost = $("tree-host");
@@ -128,7 +127,8 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		void manager.current.explorer.refresh();
 		void manager.refreshGit(manager.current);
 	});
-	button("btn-new-file", icons.plus, () => manager.current.explorer.beginCreate("create-file", ""));
+	button("btn-new-file", icons.newFile, () => manager.current.explorer.beginCreateHere("create-file"));
+	button("btn-new-folder", icons.newFolder, () => manager.current.explorer.beginCreateHere("create-dir"));
 
 	const tabs: [SidePanel, string, string, string][] = [
 		["files", "tab-files", icons.files, "ファイル"],
@@ -180,8 +180,6 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 				...manager.list.map((workspace, index) => workspaceRow(workspace, index, manager, jumpHint, hooks)),
 			);
 			const current = manager.current;
-			rootName.textContent = current.root.name;
-			rootName.title = current.root.path;
 			const unread = manager.notifications.unreadCount;
 			bell.classList.toggle("has-unread", unread > 0);
 			bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";
