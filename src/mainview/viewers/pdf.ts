@@ -10,6 +10,11 @@ import type { TabView } from "../layout";
 import { baseName } from "../paths";
 import { errorBox, fileKey, type ViewerContext } from "./shared";
 
+/** Pages drawn at the same time. More just makes all of them finish later. */
+const RENDER_CONCURRENCY = 2;
+/** Largest canvas per page, in pixels. Beyond this the page is drawn softer instead of using more memory. */
+const MAX_CANVAS_PIXELS = 16_000_000;
+
 const vendor = (path: string) => new URL(`vendor/pdfjs/${path}`, location.href).href;
 pdfjs.GlobalWorkerOptions.workerSrc = vendor("pdf.worker.min.mjs");
 
@@ -89,7 +94,10 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		const page = await doc.getPage(pageNumber);
 		if (mine !== generation) return;
 		const viewport = page.getViewport({ scale: scale() });
-		const ratio = window.devicePixelRatio || 1;
+		const ratio = Math.min(
+			window.devicePixelRatio || 1,
+			Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)),
+		);
 		const canvas = h("canvas");
 		canvas.width = Math.floor(viewport.width * ratio);
 		canvas.height = Math.floor(viewport.height * ratio);
@@ -126,6 +134,32 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		if (slot) scroller.scrollTop = slot.offsetTop - 12;
 	};
 
+	// Pages near the viewport, waiting to be drawn. Scrolling quickly through a
+	// long document adds and removes pages faster than they can be drawn, so
+	// drawing is queued and a page that has scrolled away again is skipped.
+	const wanted = new Set<HTMLElement>();
+	let rendering = 0;
+	const pump = (mine: number) => {
+		while (rendering < RENDER_CONCURRENCY && wanted.size > 0) {
+			// Newest request first: that is where the user is looking now.
+			const slot = [...wanted].pop()!;
+			wanted.delete(slot);
+			if (slot.dataset.rendered === String(mine)) continue;
+			slot.dataset.rendered = String(mine);
+			rendering++;
+			renderPage(slot, Number(slot.dataset.page), mine)
+				.catch((error) => {
+					if (mine !== generation) return;
+					slot.replaceChildren(errorBox(error));
+					if (slot.dataset.page === "1") rejectFirst(error);
+				})
+				.finally(() => {
+					rendering--;
+					pump(generation);
+				});
+		}
+	};
+
 	/** (Re)build one placeholder per page and render those scrolled into view. */
 	const layout = () => {
 		if (!doc || scroller.clientWidth === 0) return;
@@ -133,18 +167,16 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		const keepPage = slots.length ? currentPage() : 1;
 		laidOutWidth = scroller.clientWidth;
 		observer?.disconnect();
+		wanted.clear();
 		const current = scale();
 		observer = new IntersectionObserver(
 			(entries) => {
 				for (const entry of entries) {
-					if (!entry.isIntersecting) continue;
 					const slot = entry.target as HTMLElement;
-					observer?.unobserve(slot);
-					renderPage(slot, Number(slot.dataset.page), mine).catch((error) => {
-						slot.replaceChildren(errorBox(error));
-						if (slot.dataset.page === "1") rejectFirst(error);
-					});
+					if (entry.isIntersecting) wanted.add(slot);
+					else wanted.delete(slot);
 				}
+				pump(mine);
 			},
 			{ root: scroller, rootMargin: "600px 0px" },
 		);
@@ -222,6 +254,14 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		goToPage,
 		currentPage,
 		find: () => finder.open(),
+		zoom(direction) {
+			if (direction === 0) {
+				zoom = "fit";
+				layout();
+			} else {
+				step(direction > 0 ? 1.2 : 1 / 1.2);
+			}
+		},
 		onShow: () => {
 			if (doc && laidOutWidth === 0) layout();
 		},
