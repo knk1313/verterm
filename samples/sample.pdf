@@ -1,0 +1,61 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 216 >>
+stream
+BT
+/F1 28 Tf
+72 700 Td
+(Green sample PDF) Tj
+/F1 14 Tf 0 -30 Td
+(Page 1 of 2 - rendered by pdf.js inside Green.) Tj
+/F1 14 Tf 0 -30 Td
+(If you can read this, PDF preview works.) Tj
+ET
+0 0.78 0.33 rg
+72 560 468 6 re f
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 141 >>
+stream
+BT
+/F1 28 Tf
+72 700 Td
+(Second page) Tj
+/F1 14 Tf 0 -30 Td
+(Scroll, zoom with + / -, or fit to width.) Tj
+ET
+0 0.78 0.33 rg
+72 560 468 6 re f
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000247 00000 n 
+0000000514 00000 n 
+0000000640 00000 n 
+0000000832 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+902
+%%EOF

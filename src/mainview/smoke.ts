@@ -1,0 +1,333 @@
+// Self-test that runs inside the real webview when the app is launched with
+// GREEN_SMOKE=1 (see scripts/smoke.mjs). It drives the same objects the UI
+// uses and posts the result back to the Bun process.
+//
+// Scratch files are created inside the workspace (samples/) under names
+// starting with "smoke-" and removed at the end.
+
+import type { ClientBootstrap, SmokeReport } from "../shared/config";
+import { api } from "./api";
+import { rankFiles } from "./palette";
+import type { Sidebar } from "./sidebar";
+import type { TerminalTab } from "./terminal";
+import type { MarkdownTab } from "./viewers/markdown";
+import { inspectCanvas, type PdfTab } from "./viewers/pdf";
+import type { Workspace, WorkspaceManager } from "./workspaces";
+
+export interface SmokeTargets {
+	boot: ClientBootstrap;
+	workspaces: WorkspaceManager;
+	sidebar: Sidebar;
+	first: Workspace;
+	terminal: TerminalTab;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+	return Promise.race([
+		promise,
+		new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms / 1000}s: ${what}`)), ms)),
+	]);
+}
+
+/** Poll until `probe` returns something truthy. */
+async function until<T>(what: string, probe: () => T | null | undefined | false, ms = 20_000): Promise<T> {
+	const deadline = Date.now() + ms;
+	for (;;) {
+		const value = probe();
+		if (value) return value;
+		if (Date.now() > deadline) throw new Error(`timed out after ${ms / 1000}s: ${what}`);
+		await sleep(150);
+	}
+}
+
+function expect(condition: unknown, message: string): asserts condition {
+	if (!condition) throw new Error(message);
+}
+
+export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: SmokeTargets) {
+	const checks: SmokeReport["checks"] = [];
+	const isWindows = boot.platform === "win32";
+	const files = first.files;
+	const layout = first.layout;
+	let backend = boot.ptyBackend;
+	const marker = `needle${Date.now().toString(36)}`;
+
+	const check = async (name: string, run: () => Promise<string>) => {
+		try {
+			checks.push({ name, ok: true, detail: await run() });
+		} catch (error) {
+			checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+		}
+	};
+	const open = async (path: string) => {
+		const opened = workspaces.openFile(first, path);
+		await withTimeout(opened.loaded, 20_000, `load ${path}`);
+		return opened.view;
+	};
+	const closeFront = () => layout.closeActive();
+
+	await check("app-launch", async () => `view loaded, workspace=${boot.root.path}`);
+
+	await check("terminal", async () => {
+		backend = await withTimeout(terminal.whenReady, 30_000, "pty ready");
+		// The marker only appears if the shell really evaluates the arithmetic,
+		// so the echoed command line itself cannot satisfy the check.
+		await sleep(500);
+		terminal.send(`${isWindows ? 'echo "GREEN_$(6*7)"' : "echo GREEN_$((6*7))"}\r`);
+		await until("shell output", () => terminal.output().includes("GREEN_42"), 30_000);
+		const canvas = terminal.el.querySelector("canvas");
+		expect(canvas && canvas.width > 0, "terminal canvas was not created");
+		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height})`;
+	});
+
+	await check("markdown", async () => {
+		const view = (await open("sample.md")) as MarkdownTab;
+		await withTimeout(view.settled(), 30_000, "mermaid render");
+		const count = (selector: string) => view.el.querySelectorAll(`.markdown-body ${selector}`).length;
+		const heading = view.el.querySelector(".markdown-body h1")?.textContent ?? "";
+		expect(heading, "no <h1> rendered");
+		expect(count("pre code [class^='hljs-']") > 0, "code block was not syntax highlighted");
+		expect(count("table tr") > 0, "table was not rendered");
+		expect(count(".mermaid-diagram svg") === 1, "mermaid diagram was not rendered");
+		expect(count(".katex") >= 2, `math was not rendered (${count(".katex")} of 2)`);
+		expect(count("li.task input[type=checkbox]") === 2, "task list checkboxes missing");
+		const scroller = view.el.querySelector<HTMLElement>(".viewer-scroll")!;
+		expect(
+			scroller.clientHeight > 100 && scroller.scrollHeight > scroller.clientHeight,
+			`preview is not scrollable (${scroller.clientHeight} of ${scroller.scrollHeight}px visible)`,
+		);
+		const outline = view.el.querySelectorAll(".outline-item").length;
+		expect(outline >= 5, `outline has ${outline} headings`);
+		return `h1="${heading}", highlight + table + mermaid + ${count(".katex")} formulas + tasks, outline=${outline}`;
+	});
+
+	await check("pdf", async () => {
+		const view = (await open("sample.pdf")) as PdfTab;
+		const firstPage = await withTimeout(view.firstPage, 40_000, "pdf first page render");
+		// Judge what is on screen after things settle, not just the first render.
+		await sleep(1200);
+		const shown = view.el.querySelector<HTMLCanvasElement>('.pdf-page[data-page="1"] canvas');
+		expect(shown, "page 1 has no canvas on screen");
+		const paint = inspectCanvas(shown);
+		const stats = `paper=${(paint.paper * 100).toFixed(1)}% ink=${(paint.ink * 100).toFixed(2)}%`;
+		// A real page is mostly white paper with some ink. An unpainted canvas is
+		// transparent (paper=0), an all-white one has no ink.
+		expect(paint.paper >= 0.5, `page 1 was not painted (${stats})`);
+		expect(paint.ink >= 0.001, `page 1 is blank (${stats})`);
+		const spans = await until("text layer", () => view.el.querySelectorAll(".textLayer span").length);
+		view.goToPage(2);
+		await until("page jump", () => view.currentPage() === 2, 5000);
+		return `pages=${firstPage.pages}, painted (${stats}), selectable text spans=${spans}, jumped to page 2`;
+	});
+
+	await check("find-in-file", async () => {
+		const pdf = layout.activeView as PdfTab;
+		const inPdf = await pdf.finder.search("Green");
+		expect(inPdf > 0, "no match for 'Green' in the PDF");
+		pdf.finder.close();
+		const markdown = (await open("sample.md")) as MarkdownTab;
+		markdown.find?.();
+		const input = markdown.el.querySelector<HTMLInputElement>(".find-input");
+		expect(input, "find bar did not open");
+		input.value = "markdown";
+		input.dispatchEvent(new Event("input"));
+		const counter = await until("markdown find count", () => {
+			const text = markdown.el.querySelector(".find-count")?.textContent ?? "";
+			return /^\d+ \/ \d+$/.test(text) ? text : null;
+		}, 5000);
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		return `pdf: ${inPdf} matches, markdown preview: ${counter}`;
+	});
+
+	await check("edit", async () => {
+		expect(await first.explorer.apply({ op: "create-file", path: "smoke-edit.md" }), "could not create smoke-edit.md");
+		const view = (await open("smoke-edit.md")) as MarkdownTab;
+		view.setMode("source");
+		const text = `# Smoke edit\n\n${marker} was written by the editor.\n`;
+		view.setText(text);
+		const isDirty = () => view.dirty === true;
+		expect(isDirty(), "editing did not mark the tab as unsaved");
+		expect(layout.el.querySelector(".tab-dirty"), "unsaved mark is not shown on the tab");
+		await view.save?.();
+		expect(!isDirty(), "saving did not clear the unsaved state");
+		const onDisk = new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
+		expect(onDisk === text, `file on disk differs: ${JSON.stringify(onDisk.slice(0, 80))}`);
+		view.setMode("preview");
+		expect(view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", "preview did not follow the edit");
+		closeFront();
+		return `typed ${text.length} chars, saved, read back identical, preview updated`;
+	});
+
+	await check("file-ops", async () => {
+		const explorer = first.explorer;
+		expect(await explorer.apply({ op: "create-dir", path: "smoke-dir" }), "create folder failed");
+		expect(await explorer.apply({ op: "move", path: "smoke-edit.md", to: "smoke-dir/smoke-renamed.md" }), "move failed");
+		const root = (await files.tree("")).map((entry) => entry.name);
+		const inside = (await files.tree("smoke-dir")).map((entry) => entry.name);
+		expect(root.includes("smoke-dir") && !root.includes("smoke-edit.md"), `root listing is wrong: ${root.join(", ")}`);
+		expect(inside.includes("smoke-renamed.md"), `moved file is missing: ${inside.join(", ")}`);
+		// Escaping the workspace must be refused by the server.
+		const escaped = await files.fs({ op: "create-file", path: "../smoke-escape.txt" }).then(
+			() => true,
+			() => false,
+		);
+		expect(!escaped, "creating a file outside the workspace was allowed");
+		return "created a folder, moved + renamed a file into it, path escape refused";
+	});
+
+	await check("quick-open", async () => {
+		const all = await files.files();
+		expect(all.includes("hello.py") && all.includes("docs/notes.md"), `file list is incomplete (${all.length} files)`);
+		const fuzzy = rankFiles(all, "hlo");
+		const byName = rankFiles(all, "notes");
+		expect(fuzzy[0] === "hello.py", `"hlo" ranked ${fuzzy[0]} first`);
+		expect(byName[0] === "docs/notes.md", `"notes" ranked ${byName[0]} first`);
+		return `${all.length} files indexed; "hlo" -> ${fuzzy[0]}, "notes" -> ${byName[0]}`;
+	});
+
+	await check("search", async () => {
+		sidebar.show("search");
+		const result = await sidebar.search.run(marker);
+		expect(result, "search returned nothing");
+		expect(result.matchCount === 1, `expected 1 match for the marker, got ${result.matchCount}`);
+		expect(result.files[0]?.path === "smoke-dir/smoke-renamed.md", `match is in ${result.files[0]?.path}`);
+		const row = sidebar.search.el.querySelector<HTMLElement>(".search-match");
+		expect(row, "result row was not rendered");
+		row.click();
+		const view = await until("result opens in the editor", () => {
+			const front = layout.activeView;
+			return front?.path === "smoke-dir/smoke-renamed.md" ? front : null;
+		});
+		await sleep(400);
+		const selected = getSelection()?.toString() ?? "";
+		closeFront();
+		sidebar.show("files");
+		void view;
+		return `1 match in ${result.files[0]!.path}:${result.files[0]!.matches[0]!.line}, opened at the match (selection="${selected}")`;
+	});
+
+	await check("git", async () => {
+		await workspaces.refreshGit(first);
+		const status = first.git;
+		expect(status?.repo, "samples/ is not inside a git repository");
+		const entry = status.files.find((file) => file.path === "smoke-dir/smoke-renamed.md");
+		expect(entry, `new file is not in git status (${status.files.length} changes)`);
+		const opened = workspaces.openDiff(first, entry.path);
+		await withTimeout(opened.loaded, 20_000, "diff");
+		const added = opened.view.el.querySelectorAll(".diff-row.add").length;
+		expect(added >= 3, `diff shows ${added} added lines`);
+		closeFront();
+		sidebar.show("git");
+		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
+		sidebar.show("files");
+		return `branch=${status.branch}, ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files`;
+	});
+
+	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
+
+	await check("shell-integration", async () => {
+		second = workspaces.create(boot.root);
+		const shell = second.terminal;
+		await withTimeout(shell.whenReady, 30_000, "second pty ready");
+		if (isWindows) {
+			// See src/bun/process-info.ts: no process inspection on Windows.
+			return "skipped on Windows (working directory needs OSC 7 / 9;9 from the shell)";
+		}
+		await sleep(400);
+		shell.send("cd docs\r");
+		await until("cwd follows cd", () => shell.status?.cwd?.endsWith("/samples/docs"));
+		expect(shell.title.endsWith("/samples/docs"), `tab title is "${shell.title}"`);
+		shell.send("cd /\r");
+		await until("workspace re-roots outside its folder", () => second!.workspace.root.path === "/");
+		shell.send(`cd '${boot.root.path}'\r`);
+		await until("workspace returns", () => second!.workspace.root.path !== "/");
+		return `tab title and sidebar follow cd; leaving the folder re-rooted the tree to "/" and back to ${second.workspace.root.name}`;
+	});
+
+	await check("sidebar-info", async () => {
+		expect(second, "no second workspace");
+		if (isWindows) return "skipped on Windows (no process / port inspection)";
+		const shell = second.terminal;
+		shell.send("python3 -m http.server 39411 --bind 127.0.0.1 >/dev/null 2>&1 &\r");
+		shell.send("sleep 8\r");
+		await until("foreground process", () => shell.status?.process === "sleep");
+		const ports = await until("listening port", () => (shell.status?.ports.includes(39411) ? shell.status.ports : null));
+		const row = document.querySelector(".workspace.active")?.textContent ?? "";
+		expect(row.includes("sleep · Running"), `sidebar row shows "${row}"`);
+		expect(row.includes(":39411"), "port is not listed in the sidebar");
+		expect(row.includes(second.workspace.root.branch ?? "\0"), "branch is not listed in the sidebar");
+		shell.send("\x03");
+		await sleep(300);
+		shell.send("kill %1\r");
+		return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+	});
+
+	await check("notifications", async () => {
+		expect(second, "no second workspace");
+		const { workspace, terminal: shell } = second;
+		workspaces.switchTo(first); // the notifying terminal is now in the background
+		await sleep(300);
+		shell.send(
+			isWindows
+				? 'Write-Host -NoNewline "$([char]27)]9;smoke-notice$([char]7)"\r'
+				: "printf '\\033]9;smoke-notice\\007'\r",
+		);
+		const notice = await until("notification", () => workspaces.notifications.latestUnread(workspace));
+		expect(notice.body === "smoke-notice", `notification body is "${notice.body}"`);
+		expect(workspace.layout.attentionViews().includes(shell), "terminal tab is not flagged");
+		await sleep(200);
+		const shown = document.querySelector(".workspace-notice")?.textContent;
+		expect(shown === "smoke-notice", `sidebar shows "${shown}"`);
+		expect(workspaces.notifications.jumpToUnread(), "nothing to jump to");
+		expect(workspaces.current === workspace, "jump did not switch workspace");
+		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);
+		workspaces.close(workspace);
+		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it";
+	});
+
+	await check("browser", async () => {
+		workspaces.switchTo(first);
+		const view = workspaces.openBrowser(first, `${location.origin}/index.css`);
+		const url = await withTimeout(view.loaded, 25_000, "browser navigation");
+		await sleep(500);
+		const surface = view.el.querySelector<HTMLElement>(".browser-surface")!;
+		const page = surface.firstElementChild!.getBoundingClientRect();
+		const size = `${Math.round(page.width)}x${Math.round(page.height)}`;
+		expect(
+			Math.abs(page.height - surface.clientHeight) < 2 && page.height > 200,
+			`page area is ${size} inside a ${surface.clientWidth}x${surface.clientHeight} pane`,
+		);
+		const engine = view.engine;
+		closeFront();
+		return `${engine} loaded ${url} at ${size}`;
+	});
+
+	await check("panes", async () => {
+		const before = layout.paneCount;
+		layout.split("row");
+		layout.split("column");
+		await sleep(800);
+		expect(layout.paneCount === before + 2, `expected ${before + 2} panes, got ${layout.paneCount}`);
+		const canvases = layout.el.querySelectorAll(".pane .terminal-host canvas").length;
+		expect(canvases >= 3, `expected 3 terminals, got ${canvases}`);
+		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs`;
+	});
+
+	await check("cleanup", async () => {
+		await files.fs({ op: "trash", path: "smoke-dir" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-edit.md" }).catch(() => {});
+		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
+		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
+		return "scratch files removed";
+	});
+
+	const report: SmokeReport = {
+		ok: checks.every((each) => each.ok),
+		platform: boot.platform,
+		ptyBackend: backend,
+		checks,
+	};
+	await api.smoke(report);
+}
