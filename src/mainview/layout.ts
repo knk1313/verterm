@@ -36,6 +36,8 @@ export interface TabView {
 	zoom?(direction: 1 | -1 | 0): void;
 	/** Clear the screen (terminals). */
 	clear?(): void;
+	/** The settings were edited: pick up what can change while running. */
+	configChanged?(): void;
 	/** What to remember about this tab for the next launch (null = do not restore). */
 	state?(): TabState | null;
 	focus?(): void;

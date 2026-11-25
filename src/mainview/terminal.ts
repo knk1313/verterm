@@ -103,6 +103,32 @@ export function createTerminalTab(
 		});
 	});
 
+	// The ANSI palette is the programs' own (an agent's colours); only the
+	// default colours, the cursor and the two greens follow the app theme.
+	const colors = () => ({
+		background: theme.background,
+		foreground: options.foreground ?? theme.text,
+		cursor: theme.accent,
+		cursorAccent: theme.background,
+		selectionBackground: `${theme.accent}55`,
+		black: "#2a2a2a",
+		red: "#ff6b6b",
+		green: theme.accentSoft,
+		yellow: "#e6c452",
+		blue: "#5aa9e6",
+		magenta: "#c58af9",
+		cyan: "#4dd0c8",
+		white: "#cccccc",
+		brightBlack: "#6b6b6b",
+		brightRed: "#ff8a8a",
+		brightGreen: theme.accent,
+		brightYellow: "#ffd866",
+		brightBlue: "#7cc0ff",
+		brightMagenta: "#d9a9ff",
+		brightCyan: "#6fe7df",
+		brightWhite: "#f5f5f5",
+	});
+
 	const start = async () => {
 		wasmReady ??= init();
 		await wasmReady;
@@ -112,29 +138,7 @@ export function createTerminalTab(
 			fontSize: Math.round(options.fontSize * textScale()),
 			scrollback: options.scrollback,
 			cursorBlink: options.cursorBlink,
-			theme: {
-				background: theme.background,
-				foreground: options.foreground ?? theme.text,
-				cursor: theme.accent,
-				cursorAccent: theme.background,
-				selectionBackground: `${theme.accent}55`,
-				black: "#2a2a2a",
-				red: "#ff6b6b",
-				green: theme.accentSoft,
-				yellow: "#e6c452",
-				blue: "#5aa9e6",
-				magenta: "#c58af9",
-				cyan: "#4dd0c8",
-				white: "#cccccc",
-				brightBlack: "#6b6b6b",
-				brightRed: "#ff8a8a",
-				brightGreen: theme.accent,
-				brightYellow: "#ffd866",
-				brightBlue: "#7cc0ff",
-				brightMagenta: "#d9a9ff",
-				brightCyan: "#6fe7df",
-				brightWhite: "#f5f5f5",
-			},
+			theme: colors(),
 		});
 		fit = new FitAddon();
 		term.loadAddon(fit);
@@ -237,6 +241,24 @@ export function createTerminalTab(
 		},
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
+		configChanged() {
+			if (!term) return;
+			term.options.fontFamily = options.fontFamily;
+			term.options.fontSize = Math.round(options.fontSize * textScale());
+			term.options.cursorBlink = options.cursorBlink;
+			// Cursor and selection follow at once; text already on screen keeps
+			// the colours it was drawn with until the program repaints it.
+			term.renderer?.setTheme(colors());
+			// Setting the option starts the blink everywhere; only the focused terminal may blink.
+			term.renderer?.setCursorBlink(document.activeElement === term.textarea && options.cursorBlink);
+			refit();
+			// ghostty-web's fit ignores calls for 50 ms after a resize: ask once more.
+			setTimeout(() => {
+				refit();
+				renderer?.poke();
+			}, 80);
+			renderer?.poke();
+		},
 		clear() {
 			term?.clear();
 			renderer?.poke();

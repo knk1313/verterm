@@ -62,7 +62,6 @@ body.filepanel-hidden #filepanel, body.filepanel-hidden #panel-resizer { display
 .titlebar { flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; padding: 0 8px; }
 /* macOS: room for the inset traffic lights; the strip doubles as the drag area. */
 body.mac .titlebar { height: 38px; }
-body.mac .titlebar .icon-btn { display: grid; }
 /* With the sidebar hidden the traffic lights overlap the first tab strip. */
 body.mac.sidebar-hidden #stage { padding-top: 28px; }
 
@@ -391,6 +390,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .address { flex: 1; min-width: 80px; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: 12px var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
 .address:focus { border-color: var(--accent); }
 .browser-surface { flex: 1; min-height: 0; position: relative; background: #fff; }
+.browser-surface > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 
 /* ── Settings ────────────────────────────────────────── */
 .settings-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, 0.4); }
@@ -423,4 +423,3 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); 
 .settings-key.recording { border-color: var(--accent); color: var(--accent); }
 .settings-reset:disabled { visibility: hidden; }
 .text-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
-.browser-surface > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }

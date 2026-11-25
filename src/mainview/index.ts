@@ -3,10 +3,12 @@
 import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
 import { h } from "./dom";
+import { icons } from "./icons";
 import { toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
-import { bindShortcuts, formatChord } from "./shortcuts";
+import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
+import { toggleSettings } from "./settings";
 import { runSmoke } from "./smoke";
 import { applyTheme } from "./theme";
 import { startWatcher } from "./watcher";
@@ -44,6 +46,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomOut: "縮小",
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
+	openSettings: "設定",
 };
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
@@ -98,33 +101,55 @@ async function main() {
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
 		openBrowser: () => void workspaces.openBrowser(current()),
 		focusTerminal: () => layout().focusTerminal(),
-		commandPalette: () => commandPalette(commands),
+		commandPalette: () => commandPalette(commands()),
 		// PDFs and images zoom themselves; everything else follows the text size.
 		zoomIn: () => zoom(1),
 		zoomOut: () => zoom(-1),
 		zoomReset: () => zoom(0),
 		clearTerminal: () => layout().activeView?.clear?.(),
+		openSettings: () => settings(),
 	};
 	const zoom = (direction: 1 | -1 | 0) => {
 		const view = layout().activeView;
 		if (view?.zoom) view.zoom(direction);
 		else zoomText(direction);
 	};
-	const commands: Command[] = (Object.keys(ACTION_TITLES) as KeyAction[])
-		.filter((action) => action !== "commandPalette")
-		.map((action) => ({
-			title: ACTION_TITLES[action],
-			keywords: action,
-			shortcut: boot.config.keys[action]?.[0] ? formatChord(boot.config.keys[action][0]!, isMac) : undefined,
-			run: () => actions[action](),
-		}));
+	const settings = (page?: string) =>
+		toggleSettings(
+			{
+				boot,
+				isMac,
+				actionTitles: ACTION_TITLES,
+				apply() {
+					applyTheme(boot.config);
+					refreshShortcuts();
+					for (const workspace of workspaces.list) for (const view of workspace.layout.views()) view.configChanged?.();
+				},
+				saved() {
+					void current().explorer.refresh();
+				},
+			},
+			page,
+		);
+	$("btn-settings").innerHTML = icons.gear;
+	$("btn-settings").addEventListener("click", () => settings());
+	// Built on demand: the shortcuts shown follow the settings.
+	const commands = (): Command[] =>
+		(Object.keys(ACTION_TITLES) as KeyAction[])
+			.filter((action) => action !== "commandPalette")
+			.map((action) => ({
+				title: ACTION_TITLES[action],
+				keywords: action,
+				shortcut: boot.config.keys[action]?.[0] ? formatChord(boot.config.keys[action][0]!, isMac) : undefined,
+				run: () => actions[action](),
+			}));
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
 		selectWorkspace: (index) => workspaces.select(index),
 		selectTab: (index) => layout().selectTab(index),
 	});
 
-	startWatcher(workspaces, boot.config.preview.autoReload, () => sidebar?.render());
+	startWatcher(workspaces, () => boot.config.preview.autoReload, () => sidebar?.render());
 
 	// Links ghostty-web opens from terminal output (Cmd/Ctrl + click on a URL):
 	// a local dev server goes to the built-in browser, anything else to the system one.
