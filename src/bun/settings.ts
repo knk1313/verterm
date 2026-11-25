@@ -7,12 +7,15 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../green.config";
-import { assignConfig, configOverrides, mergeConfig, type GreenConfig, type SessionState } from "../shared/config";
+import { assignConfig, configOverrides, mergeConfig, type GreenConfig, type LayoutState, type SessionState } from "../shared/config";
 
 const GREEN_HOME = join(homedir(), ".green");
 const USER_CONFIG = join(GREEN_HOME, "config.json");
 const STATE_FILE = join(GREEN_HOME, "state.json");
 const SESSION_FILE = join(GREEN_HOME, "session.json");
+const PROJECTS_FILE = join(GREEN_HOME, "projects.json");
+/** Layouts are remembered for this many folders (the most recently used). */
+const MAX_PROJECTS = 200;
 
 function readJson(path: string): unknown {
 	try {
@@ -84,5 +87,42 @@ export function saveSession(session: SessionState) {
 		writeFileSync(SESSION_FILE, JSON.stringify(session));
 	} catch (error) {
 		console.error("[green] could not save the session:", error);
+	}
+}
+
+type Projects = Record<string, { layout: LayoutState; savedAt: number }>;
+let projects: Projects | null = null;
+
+/**
+ * Each folder's own panes and tabs, kept apart from the session: closing a
+ * workspace and opening its folder again later brings its layout back.
+ * `pristine` (smoke runs) keeps them in memory only.
+ */
+export function projectLayout(path: string, pristine: boolean): LayoutState | null {
+	projects ??= pristine ? {} : ((readJson(PROJECTS_FILE) as Projects | undefined) ?? {});
+	return projects[path]?.layout ?? null;
+}
+
+export function saveProjectLayouts(workspaces: SessionState["workspaces"], pristine: boolean) {
+	projects ??= pristine ? {} : ((readJson(PROJECTS_FILE) as Projects | undefined) ?? {});
+	let changed = false;
+	const seen = new Set<string>();
+	for (const { root, layout } of workspaces) {
+		// Two workspaces on one folder: the first (the older one) speaks for it.
+		if (seen.has(root)) continue;
+		seen.add(root);
+		if (JSON.stringify(projects[root]?.layout) === JSON.stringify(layout)) continue;
+		projects[root] = { layout, savedAt: Date.now() };
+		changed = true;
+	}
+	if (!changed) return;
+	const newest = Object.entries(projects).sort((a, b) => b[1].savedAt - a[1].savedAt).slice(0, MAX_PROJECTS);
+	projects = Object.fromEntries(newest);
+	if (pristine) return;
+	try {
+		mkdirSync(GREEN_HOME, { recursive: true });
+		writeFileSync(PROJECTS_FILE, JSON.stringify(projects));
+	} catch (error) {
+		console.error("[green] could not save the project layouts:", error);
 	}
 }

@@ -18,6 +18,9 @@ export interface ViewerContext {
 /** Tab identity for a file: the same path in two roots is two different tabs. */
 export const fileKey = (rootId: string, path: string) => `file:${rootId}:${path}`;
 
+/** The root id inside a file or diff tab's key, or null for other tabs (terminals, browsers). */
+export const rootOfKey = (key: string): string | null => /^(?:file|diff):([^:]+):/.exec(key)?.[1] ?? null;
+
 export const escapeHtml = (text: string) =>
 	text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 

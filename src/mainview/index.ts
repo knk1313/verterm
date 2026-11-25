@@ -62,7 +62,6 @@ async function main() {
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => sidebar?.render());
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
-		openExternal: (url) => void api.openExternal(url).catch(console.error),
 	});
 
 	const current = () => workspaces.current;
@@ -154,15 +153,13 @@ async function main() {
 
 	startWatcher(workspaces, () => boot.config.preview.autoReload, () => sidebar?.render());
 
-	// Links ghostty-web opens from terminal output (Cmd/Ctrl + click on a URL):
-	// a local dev server goes to the built-in browser, anything else to the system one.
+	// Every link opens in the built-in browser, next to what you are doing:
+	// URLs in terminal output (ghostty-web calls window.open), links in a
+	// Markdown preview, the usage pages. A browser tab has its own button for
+	// handing a page to the system browser.
 	window.open = (url) => {
 		const target = String(url ?? "");
-		if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)([:/]|$)/i.test(target)) {
-			workspaces.openBrowser(current(), target);
-		} else if (/^https?:/i.test(target)) {
-			void api.openExternal(target).catch(console.error);
-		}
+		if (/^https?:/i.test(target)) workspaces.openBrowser(current(), target);
 		return null;
 	};
 
@@ -180,7 +177,8 @@ async function main() {
 		document.body.classList.toggle("sidebar-hidden", session.sidebarHidden);
 		document.body.classList.toggle("filepanel-hidden", session.panelHidden);
 	}
-	first ??= workspaces.create(boot.root);
+	// With "restore" off, a launch starts clean; the folder's own layout is for reopening it later.
+	first ??= boot.config.session.restore ? await workspaces.open(boot.root) : workspaces.create(boot.root);
 	void workspaces.refreshGit(workspaces.current);
 
 	// Remember the layout whenever it settles, and once more as the window closes.

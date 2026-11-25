@@ -80,6 +80,13 @@ type LayoutNode = Pane | Split;
 
 export type Direction = "left" | "right" | "up" | "down";
 
+export interface PaneGitInfo {
+	branch: string | null;
+	files: number;
+	insertions: number;
+	deletions: number;
+}
+
 export interface LayoutHooks {
 	/** Create a terminal tab (the layout opens it in the focused pane). */
 	createTerminal(): TabView;
@@ -94,6 +101,7 @@ export class PaneLayout {
 	private root: LayoutNode;
 	private focused: Pane;
 	private closeWarned: TabView | null = null;
+	private gitInfo: PaneGitInfo | null = null;
 
 	constructor(private hooks: LayoutHooks) {
 		this.focused = this.createPane();
@@ -266,13 +274,35 @@ export class PaneLayout {
 	}
 
 	/** Snapshot of the split tree and its tabs. */
-	serialize(): LayoutState {
+	/** Branch and size of the uncommitted change, shown at the right of every pane's tab strip. */
+	setGitInfo(info: PaneGitInfo | null) {
+		if (JSON.stringify(info) === JSON.stringify(this.gitInfo)) return;
+		this.gitInfo = info;
+		for (const el of this.el.querySelectorAll<HTMLElement>(".pane-git")) this.drawGitInfo(el);
+	}
+
+	private drawGitInfo(el: HTMLElement) {
+		const info = this.gitInfo;
+		el.hidden = !info?.branch;
+		if (!info?.branch) return;
+		el.title = `${info.branch}: ${info.files} 個のファイルに変更（+${info.insertions} −${info.deletions}）`;
+		el.replaceChildren(
+			h("span.pane-git-icon", { html: icons.branch }),
+			h("span.pane-git-branch", null, info.branch),
+			...(info.insertions > 0 ? [h("span.pane-git-add", null, `+${info.insertions}`)] : []),
+			...(info.deletions > 0 ? [h("span.pane-git-del", null, `−${info.deletions}`)] : []),
+			// Untracked or binary files change no counted line: still say something changed.
+			...(info.files > 0 && info.insertions === 0 && info.deletions === 0 ? [h("span.pane-git-add", null, `${info.files}*`)] : []),
+		);
+	}
+
+	serialize(keep: (view: TabView) => boolean = () => true): LayoutState {
 		const walk = (node: LayoutNode): LayoutState => {
 			if (node.type === "split") {
 				return { type: "split", direction: node.direction, ratio: node.ratio, a: walk(node.a), b: walk(node.b) };
 			}
 			const kept = node.tabs.flatMap((tab) => {
-				const state = tab.view.state?.();
+				const state = keep(tab.view) ? tab.view.state?.() : null;
 				return state ? [{ state, active: tab === node.active }] : [];
 			});
 			return {
@@ -510,7 +540,9 @@ export class PaneLayout {
 			iconButton(icons.splitRight, "右に分割", act(() => this.split("row"))),
 			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
 		);
-		pane.el.append(h("header.pane-head", null, tabsEl, actions), bodyEl);
+		const info = h("div.pane-git");
+		this.drawGitInfo(info);
+		pane.el.append(h("header.pane-head", null, tabsEl, info, actions), bodyEl);
 		// Dropping a tab on the empty part of a strip moves it to the end of that pane.
 		tabsEl.addEventListener("dragover", (event) => {
 			if (dragged?.layout === this) event.preventDefault();

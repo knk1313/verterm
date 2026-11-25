@@ -9,15 +9,14 @@ import type {
 	RootInfo,
 	SessionState,
 	TabState,
-	TerminalStatus,
-} from "../shared/config";
+	TerminalStatus, AgentState } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { PaneLayout, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { createTerminalTab, type TerminalTab } from "./terminal";
-import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
+import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, rootOfKey, type ViewerContext } from "./viewers";
 
 export interface Workspace {
 	root: RootInfo;
@@ -38,6 +37,8 @@ export interface OpenedFile {
 export interface WorkspaceActivity {
 	cwd: string | null;
 	agent: string | null;
+	/** What an agent reported through its hooks; the most urgent one across the workspace's terminals. */
+	agentState: AgentState | null;
 	process: string | null;
 	busy: boolean;
 	ports: number[];
@@ -151,10 +152,16 @@ export class WorkspaceManager {
 	}
 
 	/** Ask for a folder and open it as a new workspace. */
+	/** A workspace for `root`, continuing with the panes and tabs last used in that folder. */
+	async open(root: RootInfo) {
+		const saved = await api.projectLayout(root.id).catch(() => null);
+		return this.create(root, saved ?? undefined);
+	}
+
 	async openFolder() {
 		try {
 			const { root } = await api.pickFolder();
-			if (root) this.create(root);
+			if (root) await this.open(root);
 		} catch (error) {
 			console.error(error);
 		}
@@ -221,7 +228,14 @@ export class WorkspaceManager {
 
 	/** Everything needed to reopen the window as it is now. */
 	snapshot(): SessionState["workspaces"] {
-		return this.list.map((workspace) => ({ root: workspace.root.path, layout: workspace.layout.serialize() }));
+		// File tabs are remembered by a path relative to the workspace's folder.
+		// After the folder followed a `cd`, tabs opened in the previous folder
+		// would be reopened against the new one (a different file of the same
+		// name, or none), so they are left out.
+		return this.list.map((workspace) => ({
+			root: workspace.root.path,
+			layout: workspace.layout.serialize((view) => !view.key || rootOfKey(view.key) === null || rootOfKey(view.key) === workspace.root.id),
+		}));
 	}
 
 	/** Show a file's changes against HEAD. */
@@ -249,6 +263,7 @@ export class WorkspaceManager {
 		const status = await workspace.files.gitStatus().catch(() => null);
 		workspace.git = status;
 		workspace.explorer.setGitStatus(status);
+		workspace.layout.setGitInfo(status?.repo ? { branch: status.branch, files: status.files.length, insertions: status.insertions, deletions: status.deletions } : null);
 		this.notify();
 	}
 
@@ -272,8 +287,12 @@ export class WorkspaceManager {
 		const primary = this.primaryTerminal(workspace)?.status ?? null;
 		const withAgent = terminals.find((terminal) => terminal.status?.agent)?.status ?? null;
 		const ports = new Set(terminals.flatMap((terminal) => terminal.status?.ports ?? []));
+		// "Waiting for you" outranks "working", which outranks "finished".
+		const rank = { waiting: 0, running: 1, done: 2 } as const;
+		const reported = terminals.flatMap((terminal) => terminal.status?.agentState ?? []).sort((a, b) => rank[a.state] - rank[b.state])[0];
 		return {
 			cwd: primary?.cwd ?? null,
+			agentState: reported ?? null,
 			agent: withAgent?.agent ?? null,
 			process: (withAgent ?? primary)?.process ?? null,
 			busy: (withAgent ?? primary)?.busy ?? false,
@@ -345,17 +364,16 @@ export class WorkspaceManager {
 	/** Shell integration: tab titles and the workspace's folder follow `cd`. */
 	private onTerminalStatus(workspace: Workspace, terminal: TerminalTab, status: TerminalStatus) {
 		if (status.cwd) workspace.layout.setTitle(terminal, status.cwd);
-		// The workspace's folder (file tree, search, git) follows the shell when it
-		//   - leaves the folder: re-root on the new place (its repository if it is in one);
-		//   - enters a repository below the folder (e.g. `cd ~/dev/app` from ~): re-root on it.
-		// Moving around inside the folder, or inside the repository the folder
-		// belongs to, changes nothing.
+		// The workspace's folder (file tree, search, git) is where the shell is:
+		// the repository it is in, or else the directory itself, so the tree
+		// matches the folder named in the workspace's row. One exception: a
+		// folder opened inside a repository stays put while the shell moves
+		// around within it.
 		const target = status.root;
 		if (target && status.cwdPath !== null && terminal === this.primaryTerminal(workspace)) {
 			const here = workspace.root.path;
-			const leftRoot = !isInside(status.cwdPath, here);
-			const enteredProject = target.branch !== null && target.path !== here && isInside(target.path, here);
-			if (leftRoot || enteredProject) this.setRoot(workspace, target);
+			const settled = target.branch !== null && isInside(here, target.path) && isInside(status.cwdPath, here);
+			if (!settled) this.setRoot(workspace, target);
 		}
 		this.notify();
 	}
@@ -365,6 +383,7 @@ export class WorkspaceManager {
 		workspace.root = root;
 		workspace.files = api.forRoot(root.id);
 		workspace.git = null;
+		workspace.layout.setGitInfo(null);
 		workspace.pullRequest = null;
 		workspace.explorer.reset(workspace.files, root.path).catch(console.error);
 		void this.refreshGit(workspace);
@@ -379,7 +398,9 @@ export class WorkspaceManager {
 			const workspace = this.active;
 			if (!workspace) return;
 			const front = workspace.layout.activeView;
-			void workspace.explorer.reveal(front?.path ?? null);
+			// Only a file of the folder the tree is showing can be selected in it.
+			const inTree = front?.key && rootOfKey(front.key) === workspace.root.id;
+			void workspace.explorer.reveal(inTree ? (front?.path ?? null) : null);
 			if (front && document.hasFocus()) this.notifications.markRead(front);
 			this.onChange();
 		});
