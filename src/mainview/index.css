@@ -121,6 +121,9 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 /* The top-left pane's tab strip is also a window drag area on macOS. */
 .tabs { flex: 1; display: flex; overflow-x: auto; overflow-y: hidden; min-width: 0; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
+.tabs { position: relative; --fade-left: 0px; --fade-right: 0px; -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); }
+.tabs.more-left { --fade-left: 28px; }
+.tabs.more-right { --fade-right: 28px; }
 .pane-actions { display: flex; align-items: center; gap: 1px; padding: 0 4px; opacity: 0; transition: opacity 0.12s; }
 .pane:hover .pane-actions, .pane.focused .pane-actions { opacity: 1; }
 

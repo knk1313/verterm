@@ -103,6 +103,7 @@ export class WorkspaceManager {
 					lastTerminal = this.createTerminal(workspace);
 					return lastTerminal;
 				},
+				createBrowser: () => createBrowserTab("about:blank", this.viewerContext(workspace)),
 				onChange: () => this.notify(),
 			}),
 		};

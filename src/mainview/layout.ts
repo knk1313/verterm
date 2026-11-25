@@ -97,11 +97,15 @@ export interface PaneGitInfo {
 export interface LayoutHooks {
 	/** Create a terminal tab (the layout opens it in the focused pane). */
 	createTerminal(): TabView;
+	/** Create an empty browser tab. */
+	createBrowser(): TabView;
 	/** The focused pane or its active tab changed. */
 	onChange(): void;
 }
 
 const MIN_PANE = 90;
+/** CSS round() (Safari 15.4+, Chromium 125+). */
+const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
 
 export class PaneLayout {
 	readonly el = h("div.layout");
@@ -111,8 +115,6 @@ export class PaneLayout {
 	private gitInfo: PaneGitInfo | null = null;
 
 	constructor(private hooks: LayoutHooks) {
-/** CSS round() (Safari 15.4+, Chromium 125+). */
-const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
 		this.focused = this.createPane();
 		this.root = this.focused;
 		this.render();
@@ -213,15 +215,14 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 
 	/** Move a tab into the pane that holds `anchor`, placing it before `anchor` (or last if null). */
 	moveNextTo(view: TabView, anchor: TabView | null, targetPaneView: TabView = anchor ?? view) {
-		const source = this.paneOf(view);
 		const target = this.paneOf(targetPaneView);
-		const tab = source?.tabs.find((candidate) => candidate.view === view);
 		if (target) this.moveInto(view, target, anchor);
 	}
 
 	private moveInto(view: TabView, target: Pane, anchor: TabView | null) {
 		const source = this.paneOf(view);
-		if (!source || !target || !tab || view === anchor) return;
+		const tab = source?.tabs.find((candidate) => candidate.view === view);
+		if (!source || !tab || view === anchor) return;
 		this.detach(source, tab, source !== target);
 		const at = anchor ? target.tabs.findIndex((candidate) => candidate.view === anchor) : -1;
 		target.tabs.splice(at < 0 ? target.tabs.length : at, 0, tab);
@@ -230,7 +231,6 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 		this.activate(target, tab);
 	}
 
-	/** Take a tab out of its pane without disposing the view. */
 	/** Move a tab into a new pane on one side of `target` (dropping a tab on a pane's edge). */
 	private moveToEdge(view: TabView, target: Pane, side: "left" | "right" | "top" | "bottom") {
 		const source = this.paneOf(view);
@@ -340,6 +340,7 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 		window.addEventListener("mouseup", up, true);
 	}
 
+	/** Take a tab out of its pane without disposing the view. */
 	private detach(pane: Pane, tab: Tab, collapseIfEmpty = true) {
 		const index = pane.tabs.indexOf(tab);
 		pane.tabs.splice(index, 1);
@@ -660,6 +661,7 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 			"div.pane-actions",
 			null,
 			iconButton(icons.plus, "新しいターミナル", act(() => this.newTerminal())),
+			iconButton(icons.globe, "新しいブラウザーのタブ", act(() => this.open(this.hooks.createBrowser()))),
 			iconButton(icons.splitRight, "右に分割", act(() => this.split("row"))),
 			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
 		);
@@ -772,6 +774,13 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 		this.hooks.onChange();
 	}
 
+	/** Tell the stylesheet which ends of a tab strip are cut off. */
+	private markOverflow(pane: Pane) {
+		const strip = pane.tabsEl;
+		strip.classList.toggle("more-left", strip.scrollLeft > 1);
+		strip.classList.toggle("more-right", strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
+	}
+
 	private renderTabs(pane: Pane) {
 		pane.tabsEl.replaceChildren(
 			...pane.tabs.map((tab) => {
@@ -806,6 +815,14 @@ const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(
 			}),
 		);
 		pane.tabsEl.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		// Keep the active tab in view (scrolling only the strip, never an ancestor).
+		const strip = pane.tabsEl;
+		const current = strip.querySelector<HTMLElement>(".tab.active");
+		if (current) {
+			if (current.offsetLeft < strip.scrollLeft) strip.scrollLeft = current.offsetLeft;
+			else if (current.offsetLeft + current.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = current.offsetLeft + current.offsetWidth - strip.clientWidth;
+		}
+		this.markOverflow(pane);
 		// cmux-style ring around a pane that is waiting for attention.
 		pane.el.classList.toggle("attention", pane.tabs.some((tab) => tab.attention));
 	}

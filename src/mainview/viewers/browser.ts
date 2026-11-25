@@ -82,6 +82,7 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 	const useWebview = customElements.get("electrobun-webview") !== undefined;
 	let current = normalizeUrl(initialUrl);
 	let shown = false;
+	let disposed = false;
 	let overlay = false;
 	let resolveLoaded!: (url: string) => void;
 	const loaded = new Promise<string>((resolve) => {
@@ -183,6 +184,9 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 			if (current === "about:blank") address.focus();
 		},
 		dispose() {
+			// Once only: removing the native view a second time is reported as an error by Electrobun.
+			if (disposed) return;
+			disposed = true;
 			stopOverlay();
 			webview?.toggleHidden(true);
 			webview?.remove();
