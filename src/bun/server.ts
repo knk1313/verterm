@@ -1,0 +1,246 @@
+// Local backend for the view: static UI, file access, and terminal sockets.
+//
+// The UI is served over http://127.0.0.1:<random port> instead of Electrobun's
+// views:// scheme + RPC so that exactly the same code path runs in WKWebView
+// (macOS) and WebView2 (Windows), and binary payloads (PDFs, images, PTY
+// output) travel as plain HTTP / WebSocket frames.
+//
+// Access control: the server only listens on loopback, every /api and /ws
+// request must carry the per-launch random token, and the Host header must be
+// the loopback address (blocks DNS-rebinding from a browser on this machine).
+
+import { stat } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+import type { ClientBootstrap, FsOperation, GreenConfig, SmokeReport } from "../shared/config";
+import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from "./files";
+import { gitDiff, gitStatus, pullRequest } from "./git";
+import { expectedBackend } from "./pty";
+import { RootRegistry } from "./roots";
+import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+
+export interface ServerOptions {
+	config: GreenConfig;
+	root: string;
+	viewsDir: string;
+	token: string;
+	smoke: boolean;
+	pickFolder: () => Promise<string | null>;
+	openExternal: (url: string) => void;
+	notify: (title: string, body: string) => void;
+	fs: FsHost;
+	onFolderOpened: (path: string) => void;
+	onSmokeReport: (report: SmokeReport) => void;
+}
+
+const json = (value: unknown, status = 200) =>
+	new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+	});
+
+const fail = (status: number, message: string) => json({ error: message }, status);
+
+const STATIC_TYPES: Record<string, string> = {
+	".html": "text/html; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".wasm": "application/wasm",
+	".json": "application/json",
+	".svg": "image/svg+xml",
+};
+
+async function serveStatic(viewsDir: string, pathname: string): Promise<Response> {
+	const base = resolve(viewsDir);
+	const target = resolve(base, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
+	if (!target.startsWith(base + sep)) return fail(403, "forbidden");
+	const file = Bun.file(target);
+	if (!(await file.exists())) return fail(404, "not found");
+	const type = STATIC_TYPES[extname(target).toLowerCase()];
+	return new Response(file, {
+		headers: { ...(type ? { "content-type": type } : {}), "cache-control": "no-store" },
+	});
+}
+
+export function startServer(options: ServerOptions) {
+	const { config } = options;
+	const roots = new RootRegistry();
+	const firstRoot = roots.add(options.root);
+
+	const bootstrap = (): ClientBootstrap => ({
+		config,
+		root: roots.info(firstRoot)!,
+		platform: process.platform,
+		ptyBackend: expectedBackend(),
+		smoke: options.smoke,
+	});
+
+	/** JSON API. `query` is the URL's search params; returns null for unknown routes. */
+	const handleApi = async (pathname: string, query: URLSearchParams, request: Request): Promise<Response | null> => {
+		const isPost = request.method === "POST";
+		const rootId = query.get("root");
+		const relative = query.get("path") ?? "";
+
+		switch (pathname) {
+			case "/api/config":
+				return json(bootstrap());
+
+			case "/api/root": {
+				const info = roots.info(rootId ?? "");
+				return info ? json(info) : fail(404, "unknown root");
+			}
+
+			case "/api/tree": {
+				const entries = await roots.list(rootId, relative, config.explorer);
+				return entries ? json(entries) : fail(404, "no such directory");
+			}
+
+			case "/api/stat": {
+				const target = roots.resolve(rootId, relative);
+				if (!target) return fail(404, "not found");
+				const info = await stat(target);
+				return json({ size: info.size, mtimeMs: info.mtimeMs });
+			}
+
+			case "/api/file": {
+				if (request.method === "PUT") {
+					const target = roots.resolveNew(rootId, relative);
+					if (!target) return fail(404, "not found");
+					const expected = query.get("mtime");
+					const written = await writeFile(target, await request.arrayBuffer(), expected ? Number(expected) : null);
+					return written.ok ? json(written) : fail(409, "ディスク上のファイルが変更されています");
+				}
+				const target = roots.resolve(rootId, relative);
+				if (!target) return fail(404, "not found");
+				if (!(await stat(target)).isFile()) return fail(400, "not a file");
+				return new Response(Bun.file(target), {
+					headers: {
+						"cache-control": "no-store",
+						"x-content-type-options": "nosniff",
+						// Workspace files are untrusted: never let one run as a page
+						// in this origin (where it could read the token).
+						"content-security-policy": "sandbox; default-src 'none'",
+					},
+				});
+			}
+
+			case "/api/files": {
+				const root = roots.path(rootId);
+				return root ? json(await listFiles(root, config.explorer)) : fail(404, "unknown root");
+			}
+
+			case "/api/search": {
+				const root = roots.path(rootId);
+				if (!root) return fail(404, "unknown root");
+				const options = {
+					query: query.get("q") ?? "",
+					caseSensitive: query.get("case") === "1",
+					regex: query.get("regex") === "1",
+				};
+				if (!options.query) return json({ files: [], matchCount: 0, truncated: false });
+				try {
+					return json(await searchFiles(root, options, config.explorer));
+				} catch (error) {
+					if (error instanceof SyntaxError) return fail(400, `正規表現が正しくありません: ${error.message}`);
+					throw error;
+				}
+			}
+
+			case "/api/fs": {
+				if (!isPost) return fail(405, "method not allowed");
+				try {
+					await applyFsOperation(roots, rootId, (await request.json()) as FsOperation, options.fs);
+					return json({ ok: true });
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
+			case "/api/git/status": {
+				const root = roots.path(rootId);
+				return root ? json(await gitStatus(root)) : fail(404, "unknown root");
+			}
+
+			case "/api/git/diff": {
+				const root = roots.path(rootId);
+				if (!root || !relative) return fail(404, "not found");
+				return json({ diff: await gitDiff(root, relative) });
+			}
+
+			case "/api/git/pr": {
+				const root = roots.path(rootId);
+				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/notify": {
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json()) as { title?: string; body?: string };
+				options.notify(String(body.title ?? "Green").slice(0, 200), String(body.body ?? "").slice(0, 500));
+				return json({ ok: true });
+			}
+
+			case "/api/pick-folder": {
+				if (!isPost) return fail(405, "method not allowed");
+				const picked = await options.pickFolder();
+				if (!picked) return json({ root: null });
+				const id = roots.add(picked);
+				options.onFolderOpened(roots.path(id)!);
+				return json({ root: roots.info(id) });
+			}
+
+			case "/api/open-external": {
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json()) as { url?: string };
+				if (!body.url || !/^https?:\/\//i.test(body.url)) return fail(400, "http(s) only");
+				options.openExternal(body.url);
+				return json({ ok: true });
+			}
+
+			case "/api/smoke": {
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				options.onSmokeReport((await request.json()) as SmokeReport);
+				return json({ ok: true });
+			}
+		}
+		return null;
+	};
+
+	const server = Bun.serve<TerminalSocketData>({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request, srv) {
+			const url = new URL(request.url);
+			const host = request.headers.get("host") ?? "";
+			if (host !== `127.0.0.1:${srv.port}` && host !== `localhost:${srv.port}`) {
+				return fail(403, "bad host");
+			}
+			const { pathname, searchParams } = url;
+			const guarded = pathname.startsWith("/api/") || pathname.startsWith("/ws/");
+			if (!guarded) {
+				if (request.method !== "GET") return fail(405, "method not allowed");
+				return serveStatic(options.viewsDir, pathname);
+			}
+			if (searchParams.get("t") !== options.token) return fail(401, "bad token");
+
+			if (pathname === "/ws/pty") {
+				const cwd = roots.resolve(searchParams.get("root"), "") ?? roots.path(firstRoot)!;
+				const data = terminalSocketData(cwd, searchParams.get("cols"), searchParams.get("rows"));
+				return srv.upgrade(request, { data }) ? undefined : fail(400, "websocket upgrade failed");
+			}
+
+			try {
+				return (await handleApi(pathname, searchParams, request)) ?? fail(404, "not found");
+			} catch (error) {
+				console.error("[green] request failed:", pathname, error);
+				return fail(500, error instanceof Error ? error.message : String(error));
+			}
+		},
+		websocket: terminalSocketHandler(config, roots, options.smoke),
+	});
+
+	return {
+		port: server.port,
+		url: `http://127.0.0.1:${server.port}/?t=${options.token}`,
+		stop: () => server.stop(true),
+	};
+}

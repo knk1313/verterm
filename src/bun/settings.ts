@@ -1,0 +1,57 @@
+// Where Green's configuration and remembered state come from.
+//
+//   config : green.config.ts (compiled in)  <-  ~/.green/config.json (optional, runtime)
+//   state  : ~/.green/state.json (last opened folder)
+
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import defaults from "../../green.config";
+import { mergeConfig, type GreenConfig } from "../shared/config";
+
+const GREEN_HOME = join(homedir(), ".green");
+const USER_CONFIG = join(GREEN_HOME, "config.json");
+const STATE_FILE = join(GREEN_HOME, "state.json");
+
+function readJson(path: string): unknown {
+	try {
+		return JSON.parse(readFileSync(path, "utf8"));
+	} catch (error) {
+		if (existsSync(path)) console.error(`[green] ignoring unreadable ${path}:`, error);
+		return undefined;
+	}
+}
+
+export function isDirectory(path: string | null | undefined): path is string {
+	if (!path) return false;
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/** `pristine` (smoke runs) ignores the user's files so results are reproducible. */
+export function loadConfig(pristine: boolean): GreenConfig {
+	return mergeConfig(defaults, pristine ? undefined : readJson(USER_CONFIG));
+}
+
+/** First existing of: $GREEN_WORKSPACE, config.workspace, last opened folder, home. */
+export function initialWorkspace(config: GreenConfig, pristine: boolean): string {
+	const state = (pristine ? {} : (readJson(STATE_FILE) ?? {})) as { lastWorkspace?: string };
+	const expandHome = (path: string | null) => (path?.startsWith("~") ? join(homedir(), path.slice(1)) : path);
+	return (
+		[process.env.GREEN_WORKSPACE, expandHome(config.workspace), state.lastWorkspace]
+			.map((candidate) => (candidate ? resolve(candidate) : null))
+			.find(isDirectory) ?? homedir()
+	);
+}
+
+export function rememberWorkspace(path: string) {
+	try {
+		mkdirSync(GREEN_HOME, { recursive: true });
+		writeFileSync(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
+	} catch (error) {
+		console.error("[green] could not save state:", error);
+	}
+}
