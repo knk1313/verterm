@@ -82,6 +82,51 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height})`;
 	});
 
+	await check("terminal-input", async () => {
+		const host = terminal.el.querySelector<HTMLElement>(".terminal-host")!;
+		const canvas = host.querySelector("canvas")!;
+		const input = terminal.inputElement();
+		expect(input, "terminal has no input element");
+		expect(!host.hasAttribute("contenteditable"), "terminal host is still contenteditable");
+
+		// A long listing, then try to scroll the element every way a user could.
+		terminal.send(`${isWindows ? "1..150 | % { \"line-$_\" }" : "seq -f 'line-%g' 1 150"}\r`);
+		await until("long output", () => terminal.output().includes("line-150"), 15_000);
+		host.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, deltaX: 80, bubbles: true }));
+		host.scrollLeft = 60;
+		host.scrollTop = 40;
+		await sleep(200);
+		const drift = Math.abs(canvas.getBoundingClientRect().left - host.getBoundingClientRect().left);
+		expect(
+			host.scrollLeft === 0 && host.scrollTop === 0 && drift < 1,
+			`terminal scrolled as an element (left=${host.scrollLeft}, top=${host.scrollTop}, canvas drift=${drift}px)`,
+		);
+
+		// IME: the composition box must sit on the cursor, not at the corner,
+		// and the committed text must reach the shell.
+		terminal.focus?.();
+		terminal.send("echo  ime=");
+		await sleep(400);
+		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		input.value = "にほんご";
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "にほんご", bubbles: true }));
+		await sleep(50);
+		const box = input.getBoundingClientRect();
+		const origin = host.getBoundingClientRect();
+		const visible = getComputedStyle(input).opacity === "1";
+		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語", bubbles: true }));
+		terminal.send("\r");
+		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		expect(visible, "composition box is not visible while composing");
+		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
+		expect(box.left - origin.left > 20 && box.top - origin.top > 20, `composition box is at the corner (${at})`);
+		expect(loose === 0, "composition text leaked into the terminal element");
+		await sleep(50);
+		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell`;
+	});
+
 	await check("markdown", async () => {
 		const view = (await open("sample.md")) as MarkdownTab;
 		await withTimeout(view.settled(), 30_000, "mermaid render");
@@ -291,6 +336,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal }: S
 		workspaces.switchTo(first);
 		const view = workspaces.openBrowser(first, `${location.origin}/index.css`);
 		const url = await withTimeout(view.loaded, 25_000, "browser navigation");
+		expect(/^https?:\/\//.test(url), `navigation reported "${url}" instead of a URL`);
+		const address = view.el.querySelector<HTMLInputElement>(".address")?.value ?? "";
+		expect(/^https?:\/\//.test(address), `address bar shows "${address}"`);
 		await sleep(500);
 		const surface = view.el.querySelector<HTMLElement>(".browser-surface")!;
 		const page = surface.firstElementChild!.getBoundingClientRect();
