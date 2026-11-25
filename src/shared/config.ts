@@ -55,6 +55,10 @@ export interface GreenConfig {
 		/** Also show agent notifications as desktop (OS) notifications. */
 		desktop: boolean;
 	};
+	usage: {
+		/** Show AI plan usage (Claude, OpenAI Codex, GitHub Copilot) at the bottom of the sidebar. */
+		show: boolean;
+	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -278,6 +282,31 @@ export interface TreeEntry {
 	/** Path relative to the workspace root, always with forward slashes. */
 	path: string;
 	dir: boolean;
+}
+
+/** One bar in the usage panel. */
+export interface UsageMeter {
+	/** The window or quota this measures ("5時間", "プレミアム"). */
+	label: string;
+	/** 0-100, or null when only an amount is known (no limit to compare with). */
+	usedPercent: number | null;
+	detail: string;
+	/** When the window starts over (ms since epoch), if known. */
+	resetsAt: number | null;
+}
+
+export interface UsageProvider {
+	id: "claude" | "openai" | "copilot";
+	name: string;
+	plan: string | null;
+	meters: UsageMeter[];
+	/** Why there are no meters, or a caveat about them. */
+	note: string | null;
+}
+
+export interface UsageReport {
+	fetchedAt: number;
+	providers: UsageProvider[];
 }
 
 export interface SmokeReport {

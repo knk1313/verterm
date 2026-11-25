@@ -45,6 +45,7 @@ const server = startServer({
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
 	token: crypto.randomUUID().replaceAll("-", ""),
 	smoke,
+	demo: smoke || process.env.GREEN_DEMO === "1",
 	pickFolder,
 	openExternal: (url) => void Utils.openExternal(url),
 	// Smoke runs must not pop real notifications on the developer's desktop.

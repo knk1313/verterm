@@ -24,6 +24,7 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { isDirectory } from "./settings";
+import { usageReport } from "./usage";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
@@ -35,6 +36,8 @@ export interface ServerOptions {
 	viewsDir: string;
 	token: string;
 	smoke: boolean;
+	/** Show fixed sample data instead of the user's own (smoke runs, screenshots). */
+	demo: boolean;
 	pickFolder: () => Promise<string | null>;
 	openExternal: (url: string) => void;
 	notify: (title: string, body: string) => void;
@@ -190,6 +193,10 @@ export function startServer(options: ServerOptions) {
 				const root = roots.path(rootId);
 				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
 			}
+
+			case "/api/usage":
+				if (!config.usage.show) return json({ fetchedAt: Date.now(), providers: [] });
+				return json(await usageReport(options.demo, query.get("refresh") === "1"));
 
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");

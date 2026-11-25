@@ -9,6 +9,7 @@ import type {
 	SearchResult,
 	SessionState,
 	TreeEntry,
+	UsageReport,
 } from "../shared/config";
 
 const token = new URLSearchParams(location.search).get("t") ?? "";
@@ -69,6 +70,7 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: GreenConfig) =>
 		request<{ config: GreenConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,

@@ -43,6 +43,9 @@ export default defineConfig({
 	notifications: {
 		desktop: true,
 	},
+	usage: {
+		show: true,
+	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {
 		newWorkspace: ["cmd+n"],
