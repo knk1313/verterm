@@ -8,6 +8,7 @@
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import type { GreenConfig, TerminalStatus } from "../shared/config";
+import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import { inspectShells, processInfoSupported } from "./process-info";
 import { defaultShell, spawnPty, type PtySession } from "./pty";
@@ -70,7 +71,7 @@ function shellEnvironment(): Record<string, string> {
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value !== undefined) env[key] = value;
 	}
-	return { ...env, TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Green" };
+	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Green" };
 }
 
 export function terminalSocketHandler(
@@ -175,8 +176,12 @@ export function terminalSocketHandler(
 				send(socket, { type: "ready", backend: session.backend, shell: shell.shell });
 				pushStatus(terminal);
 
-				session.onData((chunk) => {
+				const whole = new Utf8Chunker();
+				session.onData((raw) => {
 					if (socket.data.closed) return;
+					// Never send half of a multi-byte character (see Utf8Chunker).
+					const chunk = whole.push(raw);
+					if (chunk.length === 0) return;
 					socket.send(chunk);
 					terminal.lastOutputAt = Date.now();
 					lastActivityAt = terminal.lastOutputAt;
