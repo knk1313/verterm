@@ -140,7 +140,32 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(loose === 0, "composition text leaked into the terminal element");
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell`;
+
+		// Copy takes the text selected on the canvas (without the padding cell
+		// after each full-width character); paste types into the shell.
+		// Select by dragging across the visible screen, as a user would (there is
+		// scrollback above it, which is where selection coordinates can go wrong).
+		const area = canvas.getBoundingClientRect();
+		const mouse = (type: string, x: number, y: number) =>
+			new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "mouseup" ? 0 : 1, bubbles: true, cancelable: true });
+		canvas.dispatchEvent(mouse("mousedown", area.left + 2, area.top + 2));
+		canvas.dispatchEvent(mouse("mousemove", area.left + area.width / 2, area.top + area.height / 2));
+		canvas.dispatchEvent(mouse("mousemove", area.right - 4, area.bottom - 4));
+		document.dispatchEvent(mouse("mouseup", area.right - 4, area.bottom - 4));
+		await sleep(100);
+		const copy = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+		input.dispatchEvent(copy);
+		const copied = copy.clipboardData?.getData("text/plain") ?? "";
+		expect(
+			copied.includes("ime=日本語") && copy.defaultPrevented,
+			`copy gave ${copied.length} chars (handled=${copy.defaultPrevented}): ${JSON.stringify(copied.slice(-120))}`,
+		);
+		const clipboard = new DataTransfer();
+		clipboard.setData("text/plain", isWindows ? 'echo "paste=$(40+2)"' : "echo paste=$((40+2))");
+		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+		terminal.send("\r");
+		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
 	});
 
 	await check("markdown", async () => {
@@ -244,6 +269,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `layout restored from a snapshot: ${restored}`;
 	});
 
+	await check("tabs", async () => {
+		// The viewer pane holds sample.md and sample.pdf at this point.
+		const views = layout.views();
+		const markdown = views.find((view) => view.path === "sample.md");
+		const pdf = views.find((view) => view.path === "sample.pdf");
+		expect(markdown && pdf, "expected sample.md and sample.pdf to be open");
+		const before = layout.paneCount;
+		layout.moveToSplit(pdf, "column");
+		expect(layout.paneCount === before + 1, `moving a tab to a split gave ${layout.paneCount} panes`);
+		expect(layout.visibleViews().includes(pdf) && layout.visibleViews().includes(markdown), "both tabs should be visible after the move");
+		layout.moveNextTo(pdf, markdown);
+		expect(layout.paneCount === before, `moving it back left ${layout.paneCount} panes`);
+		const order = layout.views().filter((view) => view === pdf || view === markdown).map((view) => view.title);
+		expect(order[0] === pdf.title, `tab order is ${order.join(", ")}`);
+		expect(layout.activeView === pdf, "the moved tab should be in front");
+		return `moved ${pdf.title} into its own split and back before ${markdown.title}; ${layout.paneCount} panes`;
+	});
+
 	await check("terminal-links", async () => {
 		const cwd = boot.root.path;
 		const hit = await workspaces.resolveTerminalPath(first, cwd, "docs/notes.md");
@@ -255,6 +298,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const { parsePathToken } = await import("./terminal-links");
 		const parsed = parsePathToken("src/a.ts:12:3");
 		expect(parsed.path === "src/a.ts" && parsed.line === 12 && parsed.column === 3, JSON.stringify(parsed));
+		// Windows spelling: backslashes, and a drive letter that is not a line number.
+		const backslashed = await workspaces.resolveTerminalPath(first, cwd, "docs\\notes.md");
+		expect(backslashed === "docs/notes.md", `"docs\\notes.md" resolved to ${backslashed}`);
+		const drive = parsePathToken("D:\\a\\b.ts:7");
+		expect(drive.path === "D:\\a\\b.ts" && drive.line === 7, JSON.stringify(drive));
 		return "paths in output resolve against the shell's directory; missing and outside paths are not links";
 	});
 
