@@ -1,0 +1,58 @@
+# 作りとファイル構成
+
+## 作りについて
+
+- ターミナルは、変化があったときだけ描きます。ghostty-web は本来、すべてのターミナルを毎秒60回描き直すため、何もしていなくても CPU を使い続けます。これを差し替えています（`src/mainview/terminal-render.ts`）。ライブラリーの内部に触れているので、`ghostty-web` は版を固定しています。
+- PDF は、表示範囲に近いページだけを、同時に2ページまで描きます。速くスクロールして通り過ぎたページは描きません。
+
+- 画面は、メインプロセスが `127.0.0.1` の空きポートで立てるサーバーから配信します。ファイルの中身と PTY の入出力も、同じサーバーの HTTP と WebSocket で運びます。2つの OS で同じ経路を通すためです。
+- サーバーは起動ごとの乱数トークンを要求し、Host ヘッダーと Origin ヘッダーも確かめます。トークンは読み込み直後にページの URL から消し、ページには Referrer を送らない指定と、スクリプトをアプリ自身のものに限る CSP を付けています。
+- Markdown の中の HTML は、許可したタグと属性だけを残します（`id`、`name`、`style`、イベントハンドラー、`javascript:` などのリンクは残しません）。プレビューはアプリの API と同じオリジンで動くためです。
+- 読み書きできるのは、起動時のフォルダー、フォルダー選択ダイアログで選んだフォルダー、ターミナルで `cd` した先の中だけです。
+- ターミナルの描画は、cmux が使うネイティブの libghostty ではありません。ネイティブ版は macOS 専用で、WebView の中に置けないためです。エスケープシーケンスの解釈は Ghostty と同じコードで、描画は Canvas です。
+- 内蔵ブラウザーは、ページの上に重ねて描かれる別の WebView です。メニューやクイックオープンを開いている間は、隠れないように一時的に非表示にします。
+
+## ファイル構成
+
+```text
+green.config.ts          既定の設定（色、フォント、シェル、ショートカット）
+electrobun.config.ts     ビルド設定（同梱するファイルの一覧）
+src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
+src/bun/                 メインプロセス（Bun）
+  index.ts               起動。サーバーを立ててウィンドウを開く
+  settings.ts            設定と前回のフォルダーの読み書き
+  server.ts              HTTP のルーティング
+  roots.ts               読めるフォルダーの管理、ツリーの一覧、git のブランチ
+  files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除
+  git.ts                 git の状態、差分、プルリクエスト
+  usage.ts               AI の使用量（ログと gh から集める）
+  agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
+  osc.ts                 通知とフォルダー変更のエスケープシーケンスの検出
+  locale.ts              シェルの文字コード（UTF-8）と、出力を文字の境界で区切る処理
+  process-info.ts        実行中のコマンド、フォルダー、ポートの取得
+  pty.ts                 PTY の実装（OS ごとの切り替え）
+  menu.ts                アプリケーションメニュー
+src/mainview/            画面（WebView）
+  index.ts               起動。各部品をつなぐ
+  workspaces.ts          ワークスペースの追加・切り替え、タブを開く処理
+  layout.ts              ペインの分割ツリーとタブ
+  sidebar.ts             左のワークスペース一覧と、右のパネルの切り替え
+  explorer.ts            ファイルツリーとファイル操作
+  search-panel.ts        全文検索のパネル
+  git-panel.ts           変更一覧のパネル
+  settings.ts            設定の画面
+  palette.ts             クイックオープン
+  notifications.ts       通知の記録と一覧
+  usage.ts               使用量のパネル
+  findbar.ts             プレビュー用のファイル内検索
+  overlay.ts             トースト、右クリックメニュー
+  terminal.ts            ターミナルのタブ
+  terminal-input.ts      ターミナルのキー入力と日本語入力
+  viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブ
+  shortcuts.ts           ショートカットの解釈
+  watcher.ts             開いているファイル、ブランチ、変更の監視
+  smoke.ts               アプリ内の自動テスト
+scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
+samples/                 確認用のファイル
+```
