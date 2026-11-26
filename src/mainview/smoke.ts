@@ -1588,9 +1588,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// The page is opened with an overlay already up: it must stay hidden once
 		// Electrobun has created the native view, and come back when it closes.
 		overlayOpened();
-		const view = workspaces.openBrowser(first, `${location.origin}/index.css`);
+		let view: ReturnType<typeof workspaces.openBrowser>;
 		let url: string;
 		try {
+			view = workspaces.openBrowser(first, `${location.origin}/index.css`);
 			url = await withTimeout(view.loaded, 25_000, "browser navigation");
 			const native = view.el.querySelector("electrobun-webview") as (HTMLElement & { hidden: boolean; webviewId: number | null }) | null;
 			if (native) {
