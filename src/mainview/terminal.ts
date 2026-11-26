@@ -124,7 +124,10 @@ export function createTerminalTab(
 		foreground: options.foreground ?? theme.text,
 		cursor: theme.accent,
 		cursorAccent: theme.background,
-		selectionBackground: `${theme.accent}55`,
+		// A neutral grey, not the accent: a large green block was hard on the eyes.
+		// The text keeps its colour (ghostty-web's default draws it dark).
+		selectionBackground: `${options.foreground ?? theme.text}40`,
+		selectionForeground: options.foreground ?? theme.text,
 		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])),
 	});
 
@@ -146,7 +149,7 @@ export function createTerminalTab(
 		// same colour for them and an ANSI colour, they win (set last).
 		const order = Object.entries(created).sort(([a], [b]) => Number(a === "background" || a === "foreground") - Number(b === "background" || b === "foreground"));
 		for (const [name, was] of order) {
-			if (name !== "selectionBackground" && isHexColor(was) && now[name] && now[name]!.toLowerCase() !== was.toLowerCase()) map.set(rgbKey(was), now[name]!);
+			if (name !== "selectionBackground" && name !== "selectionForeground" && isHexColor(was) && now[name] && now[name]!.toLowerCase() !== was.toLowerCase()) map.set(rgbKey(was), now[name]!);
 		}
 		painter.rgbToCSS = map.size === 0 ? original : (r, g, b) => map.get(`${r},${g},${b}`) ?? original(r, g, b);
 	};

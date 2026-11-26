@@ -35,6 +35,10 @@ export default defineConfig({
 	notifications: {
 		desktop: true,
 	},
+	browser: {
+		// 新しいブラウザーのタブに、カードで出すサイト（3つまで）
+		shortcuts: ["github.com", "google.com", "localhost:3000"],
+	},
 	usage: {
 		show: true,
 	},

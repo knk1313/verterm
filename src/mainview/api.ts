@@ -87,6 +87,7 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	agentHooks: () => request<{ claude: boolean }>("/api/agent-hooks"),
 	enableAgentHooks: () => request<{ claude: boolean }>("/api/agent-hooks", {}, post()),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),

@@ -47,6 +47,10 @@ export interface VertermConfig {
 		/** Also show agent notifications as desktop (OS) notifications. */
 		desktop: boolean;
 	};
+	browser: {
+		/** Up to three sites shown as cards on a new browser tab ("github.com", "localhost:3000"). */
+		shortcuts: string[];
+	};
 	usage: {
 		/** Show AI plan usage (Claude, OpenAI Codex, GitHub Copilot) at the bottom of the sidebar. */
 		show: boolean;
