@@ -26,38 +26,6 @@ export interface TerminalInput {
 const WIDE_CHARACTER =
 	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F200}-\u{1F2FF}\u{20000}-\u{3FFFD}]|\p{Emoji_Presentation}/u;
 const WIDE_THEN_SPACE = new RegExp(`(${WIDE_CHARACTER.source}) `, "gu");
-const segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
-	? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-	: null;
-
-const graphemes = (text: string): string[] => {
-	if (segmenter) return Array.from(segmenter.segment(text), ({ segment }) => segment);
-	const result: string[] = [];
-	let regionalIndicators = 0;
-	let joined = false;
-	for (const character of Array.from(text)) {
-		const codePoint = character.codePointAt(0)!;
-		const isMark =
-			(codePoint >= 0x0300 && codePoint <= 0x036f) ||
-			(codePoint >= 0x1ab0 && codePoint <= 0x1aff) ||
-			(codePoint >= 0x1dc0 && codePoint <= 0x1dff) ||
-			(codePoint >= 0x20d0 && codePoint <= 0x20ff) ||
-			(codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
-			(codePoint >= 0xfe20 && codePoint <= 0xfe2f) ||
-			(codePoint >= 0xe0100 && codePoint <= 0xe01ef) ||
-			(codePoint >= 0x1f3fb && codePoint <= 0x1f3ff);
-		const isRegionalIndicator = codePoint >= 0x1f1e6 && codePoint <= 0x1f1ff;
-		if (!result.length || (!isMark && character !== "\u200d" && !joined && !(isRegionalIndicator && regionalIndicators % 2))) {
-			result.push(character);
-		} else {
-			result[result.length - 1] += character;
-		}
-		joined = character === "\u200d";
-		regionalIndicators = isRegionalIndicator ? regionalIndicators + 1 : isMark || joined ? regionalIndicators : 0;
-	}
-	return result;
-};
-
 /**
  * ghostty-web returns the second cell of a wide character as a space, so
  * "日本語" is copied as "日 本 語". Dropping the one space after each wide
@@ -116,7 +84,13 @@ export function attachTerminalInput(
 		scrollbarWidth: "none",
 		whiteSpace: "pre",
 	});
-	composition.append(caret);
+	const text = document.createElement("span");
+	Object.assign(text.style, {
+		textDecoration: "underline",
+		textDecorationThickness: "1px",
+		textUnderlineOffset: "3px",
+	});
+	composition.append(text, caret);
 	host.append(composition);
 	input.wrap = "off";
 	let paneFocused = false;
@@ -128,17 +102,13 @@ export function attachTerminalInput(
 		height: term.renderer?.charHeight ?? 16,
 	});
 
-	const cellCount = (text: string) => {
-		let cells = 0;
-		for (const segment of graphemes(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
-		return cells;
-	};
+	// Composed text is drawn in its natural width with one continuous
+	// underline, as in native text fields, rather than spread over cells.
+	let caretOffset = 0;
 
 	const syncScroll = () => {
-		const caretCells = cellCount(input.value.slice(0, input.selectionStart));
-		const caretOffset = caretCells * cell().width;
 		const maxScroll = Math.max(0, composition.scrollWidth - composition.clientWidth);
-		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + cell().width));
+		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + 2));
 	};
 
 	/** Move the (normally invisible) input onto the cursor cell. */
@@ -155,35 +125,24 @@ export function attachTerminalInput(
 		composition.style.lineHeight = `${height}px`;
 	};
 
-	/** Fit the visible composition box to its text (full-width characters take two cells). */
-	const resize = () => {
-		const cells = Math.max(1, cellCount(input.value));
-		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
-		input.style.width = `${Math.max(cell().width, Math.min(cells * cell().width, available))}px`;
-		composition.style.left = input.style.left;
-		composition.style.width = input.style.width;
-		syncScroll();
-	};
-
 	const renderComposition = () => {
-		composition.replaceChildren(caret);
-		for (const segment of graphemes(input.value)) {
-			const span = document.createElement("span");
-			const width = cell().width * (WIDE_CHARACTER.test(segment) ? 2 : 1);
-			span.textContent = segment;
-			Object.assign(span.style, {
-				display: "inline-block",
-				flex: `0 0 ${width}px`,
-				width: `${width}px`,
-				height: "100%",
-				lineHeight: "inherit",
-				textDecoration: "underline",
-			});
-			composition.append(span);
-		}
-		const caretCells = cellCount(input.value.slice(0, input.selectionStart));
-		caret.style.left = `${caretCells * cell().width}px`;
-		queueMicrotask(syncScroll);
+		text.textContent = input.value;
+		const node = text.firstChild;
+		const end = Math.min(input.selectionStart ?? input.value.length, input.value.length);
+		if (node && end > 0) {
+			const range = document.createRange();
+			range.setStart(node, 0);
+			range.setEnd(node, end);
+			caretOffset = range.getBoundingClientRect().width;
+		} else caretOffset = 0;
+		caret.style.left = `${caretOffset}px`;
+		// Fit the box to the text, up to the right edge of the terminal.
+		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
+		const width = `${Math.max(cell().width, Math.min(text.getBoundingClientRect().width + 2, available))}px`;
+		input.style.width = width;
+		composition.style.left = input.style.left;
+		composition.style.width = width;
+		syncScroll();
 	};
 
 	const reveal = (visible: boolean) => {
@@ -202,13 +161,13 @@ export function attachTerminalInput(
 			outline: "none",
 		});
 		Object.assign(composition.style, {
-			display: visible ? "flex" : "none",
+			display: visible ? "block" : "none",
 			zIndex: visible ? "4" : "",
 			font: input.style.font,
 			lineHeight: `${cell().height}px`,
 			color: colors.text,
 		});
-		if (!visible) composition.replaceChildren(caret);
+		if (!visible) text.textContent = "";
 	};
 
 	const onStart = () => {
@@ -216,10 +175,7 @@ export function attachTerminalInput(
 		reveal(true);
 	};
 	const onUpdate = () =>
-		queueMicrotask(() => {
-			resize();
-			renderComposition();
-		});
+		queueMicrotask(renderComposition);
 	const onEnd = () => {
 		// ghostty-web's own listener (on the host) sends the committed text;
 		// clear our copy after it has run.
@@ -230,10 +186,8 @@ export function attachTerminalInput(
 		}, 0);
 	};
 	const onInput = () => {
-		if (composing) {
-			resize();
-			renderComposition();
-		} else input.value = ""; // ordinary keys are sent by ghostty-web's keydown handler
+		if (composing) renderComposition();
+		else input.value = ""; // ordinary keys are sent by ghostty-web's keydown handler
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
 	const onHostFocus = () => input.focus({ preventScroll: true });
