@@ -49,7 +49,7 @@ npm run smoke
 
 `.github/workflows/ci.yml` が、`macos-latest` と `windows-latest` で同じスモークテストを実行します。main への push と、プルリクエストで動きます（手動でも実行できます）。ルートの `*.md`、`docs/`、Issue・PR のテンプレートだけの変更では動きません（`samples/` の Markdown はテストの入力なので動きます）。スモークテストのあとに、配布用のビルド（`npm run build`）が通ることも確かめます。結果の JSON は Artifacts に残ります。
 
-`.github/workflows/pr-review.yml` は、プルリクエストの差分を Claude にレビューさせ、指摘を1件のレビューコメントとして投稿します（[knk1313/pr-review](https://github.com/knk1313/pr-review)）。何を問題とみなすかは、ベースのブランチの `REVIEW.md` に従います。下書きのプルリクエストと、`skip-review` のラベルが付いたプルリクエストではレビューしません。リポジトリのシークレットに `ANTHROPIC_API_KEY` が必要です。
+`.github/workflows/pr-review.yml` は、同じリポジトリ内から作成されたプルリクエストの差分を Claude にレビューさせ、指摘を1件のレビューコメントとして投稿します（[knk1313/pr-review](https://github.com/knk1313/pr-review)）。何を問題とみなすかは、ベースのブランチの `REVIEW.md` に従います。下書き、`skip-review` ラベル付き、フォークからのプルリクエスト、および Dependabot のプルリクエストはレビューしません。リポジトリのシークレットに `ANTHROPIC_API_KEY` が必要です。
 
 ## 手動
 
