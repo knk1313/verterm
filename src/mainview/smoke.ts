@@ -21,6 +21,7 @@ import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
 import { decodeText } from "./viewers/shared";
+import { normalizeUrl } from "./viewers/browser";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 import { textScale, zoomText } from "./zoom";
@@ -1151,6 +1152,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			JSON.stringify(boot.config.browser.shortcuts) === '["example.com/docs","localhost:5173"]',
 			`shortcuts typed in the settings did not reach the configuration: ${JSON.stringify(boot.config.browser.shortcuts)}`,
 		);
+		// The start page shows three cards: a fourth is cut off here, and the user is told.
+		// Added to three already there, so the kept value equals the old one and the box must still be redrawn.
+		type("ショートカット", "a.example, b.example, c.example");
+		type("ショートカット", "a.example, b.example, c.example, d.example");
+		expect(
+			JSON.stringify(boot.config.browser.shortcuts) === '["a.example","b.example","c.example"]' && field("ショートカット").value === "a.example, b.example, c.example",
+			`four shortcuts were kept as ${JSON.stringify(boot.config.browser.shortcuts)}`,
+		);
+		expect([...document.querySelectorAll(".toast")].some((el) => el.textContent?.includes("3 つまで")), "cutting the shortcuts to three gave no toast");
 		type("ショートカット", shortcutsBefore);
 		panel.querySelector<HTMLElement>(".settings-tab")?.click();
 		// Switching the theme changes the app and the terminal's 16 colours together.
@@ -1159,8 +1169,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const choose = (id: string) => cards().find((card) => card.dataset.theme === id)!.click();
 		expect(cards().length >= 8 && chosen() === "verterm", `theme list has ${cards().length} entries, "${chosen()}" selected`);
 		expect(cards().every((card) => card.querySelector<HTMLElement>(".theme-preview")!.offsetHeight > 30), "theme cards have no preview");
+		const selectionBefore = terminal.selectionColors();
 		choose("dracula");
 		expect(cssVar("--bg") === "#282a36" && boot.config.theme.ansi[1] === "#ff5555", `Dracula gave background ${cssVar("--bg")}, red ${boot.config.theme.ansi[1]}`);
+		// The terminal's selection is drawn in the new theme's text colour, not the old one's.
+		const selection = terminal.selectionColors();
+		const draculaText = boot.config.theme.text.toLowerCase();
+		expect(
+			selectionBefore && selection && selection.foreground.toLowerCase() === draculaText && selection.background.toLowerCase().startsWith(draculaText) && selection.foreground !== selectionBefore.foreground,
+			`terminal selection after the theme switch: ${JSON.stringify(selection)} (was ${JSON.stringify(selectionBefore)}, text ${draculaText})`,
+		);
 		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
 		choose("verterm");
 		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
@@ -1585,6 +1603,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 	await check("browser", async () => {
 		workspaces.switchTo(first);
+		const urlIn = (tab: { state?: () => unknown }) => (tab.state?.() as { url?: string } | null)?.url;
 		// A new tab is the start page (no native view yet): clock, search box and
 		// the shortcut cards from the settings.
 		const blank = workspaces.openBrowser(first);
@@ -1609,6 +1628,50 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const names = [...single.el.querySelectorAll(".browser-start-card-title")].map((card) => card.textContent);
 			expect(names.length === 1 && names[0] === "example.com", `start page cards after changing the setting: ${JSON.stringify(names)}`);
 			closeFront();
+		} finally {
+			boot.config.browser.shortcuts = savedShortcuts;
+		}
+		// The start page's own controls: the search box, the reload button and a card.
+		const cardUrl = `${location.origin}/index.css?card`;
+		boot.config.browser.shortcuts = [cardUrl];
+		try {
+			const tab = workspaces.openBrowser(first);
+			await sleep(100);
+			const urlOf = () => urlIn(tab);
+			const search = () => tab.el.querySelector<HTMLInputElement>(".browser-start-search")!;
+			const enter = (init: KeyboardEventInit, keyCode?: number) => {
+				const event = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, ...init });
+				// keyCode is not settable through the constructor everywhere.
+				if (keyCode !== undefined) Object.defineProperty(event, "keyCode", { value: keyCode });
+				search().dispatchEvent(event);
+			};
+			// The Enter that commits an IME conversion is not a search.
+			search().value = "verterm smoke";
+			enter({ isComposing: true });
+			expect(urlOf() === "about:blank", `the Enter that commits a conversion (isComposing) navigated to ${urlOf()}`);
+			enter({}, 229);
+			expect(urlOf() === "about:blank" && !tab.el.querySelector("electrobun-webview, iframe"), `the Enter that commits a conversion (keyCode 229) navigated to ${urlOf()}`);
+			// Reload on the start page draws it again (the typed text goes) and loads nothing.
+			tab.el.querySelector<HTMLElement>('.viewer-bar button[title="再読み込み"]')!.click();
+			expect(search().value === "" && urlOf() === "about:blank", `reload on the start page left "${search().value}" at ${urlOf()}`);
+			// A card opens its site.
+			tab.el.querySelector<HTMLElement>(".browser-start-card")!.click();
+			expect(urlOf() === cardUrl && tab.el.querySelector<HTMLElement>(".browser-start")!.hidden, `clicking the card went to ${urlOf()}`);
+			await withTimeout(tab.loaded, 25_000, "card navigation");
+			closeFront();
+			// A plain Enter goes where the box says (the app's own file: no network).
+			const typed = workspaces.openBrowser(first);
+			await sleep(100);
+			const box = typed.el.querySelector<HTMLInputElement>(".browser-start-search")!;
+			const boxUrl = `${location.origin}/index.css?search`;
+			box.value = boxUrl;
+			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+			expect(urlIn(typed) === boxUrl, `Enter in the search box went to ${urlIn(typed)}`);
+			await withTimeout(typed.loaded, 25_000, "search box navigation");
+			closeFront();
+			// A word that is not an address becomes a Google search (not loaded: the test stays off the network).
+			const searched = normalizeUrl("verterm smoke");
+			expect(searched === "https://www.google.com/search?q=verterm%20smoke", `a word in the search box becomes ${searched}`);
 		} finally {
 			boot.config.browser.shortcuts = savedShortcuts;
 		}
@@ -1669,6 +1732,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			view.navigate("about:blank");
 			const startPage = view.el.querySelector<HTMLElement>(".browser-start")!;
 			expect(!startPage.hidden && native.hidden === true, "returning to the start page did not hide the page");
+			// Reload there redraws the start page; reloading the hidden page would bring it back.
+			// The native reload is counted (wrapped on the element, put back after), not waited for.
+			const reloading = native as unknown as { reload(): void };
+			const own = Object.getOwnPropertyDescriptor(reloading, "reload");
+			let reloads = 0;
+			const reload = reloading.reload.bind(native);
+			reloading.reload = () => {
+				reloads++;
+				reload();
+			};
+			try {
+				view.el.querySelector<HTMLElement>('.viewer-bar button[title="再読み込み"]')!.click();
+			} finally {
+				if (own) Object.defineProperty(reloading, "reload", own);
+				else delete (reloading as { reload?: unknown }).reload;
+			}
+			expect(reloads === 0 && !startPage.hidden && native.hidden === true && urlIn(view) === "about:blank", `reload on the start page reloaded the hidden page ${reloads} time(s) (at ${urlIn(view)})`);
 			(native as unknown as { loadURL(url: string): void }).loadURL(`${location.origin}/index.css?again`);
 			await until("page shown again after it navigated", () => startPage.hidden && native.hidden === false, 15_000);
 		}
