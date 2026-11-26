@@ -5,7 +5,8 @@ name: smoke
 #
 # To keep Actions cheap: types are checked first on Linux, and the smoke test
 # runs only after they pass. A pull request runs the smoke test on Windows only
-# (AGENTS.md has the author run `npm run smoke` on macOS before opening it);
+# (AGENTS.md has the author run `npm run smoke` on macOS before opening it),
+# unless it changes the build (then on macOS too, with the release build);
 # macOS runs on pushes to main and on manual runs. Draft pull requests run
 # nothing until they are marked ready for review.
 
@@ -53,6 +54,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      os: ${{ steps.plan.outputs.os }}
+      build: ${{ steps.plan.outputs.build }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -74,14 +78,36 @@ jobs:
       # Projects the SDK into .hutch/devkit (tsc reads its types).
       - run: npx electrobun prepare
       - run: npm run typecheck
+      # The release build (--env=stable, what README tells users to run) is not
+      # the smoke test's dev build, but it differs only by what the build is told
+      # (config, toolchain, dependencies). A pull request that changes those
+      # builds it, on macOS too; one that does not runs the smoke test on Windows
+      # only. Pushes to main and manual runs do everything. Nothing is uploaded.
+      - name: Which systems, and the release build?
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          build=true
+          os='["macos-latest", "windows-latest"]'
+          # When the list cannot be had (API error, huge pull request), do everything to be safe.
+          if [ "$EVENT" = pull_request ] && files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY") \
+            && ! grep -qE '^(electrobun\.config\.ts|hutch\.config\.ts|verterm\.config\.ts|package(-lock)?\.json|\.nvmrc|tsconfig\.json|scripts/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            build=false
+            os='["windows-latest"]'
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "os=$os" >> "$GITHUB_OUTPUT"
 
   smoke:
     needs: typecheck
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests: Windows only (macOS is run by hand before opening one).
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(needs.typecheck.outputs.os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -112,28 +138,8 @@ jobs:
       - run: npx electrobun prepare
       - name: Smoke test (launches the real app)
         run: node scripts/smoke.mjs
-      # The release build (--env=stable, what README tells users to run) is not
-      # the smoke test's dev build, but it differs only by what the build is told
-      # (config, toolchain, dependencies). A pull request builds it only when it
-      # changes those; every push to main builds it regardless. Nothing is uploaded.
-      - name: Does the change touch the build?
-        id: build
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          # When the list cannot be had (API error, huge pull request), build to be safe.
-          if ! files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY"); then
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(electrobun\.config\.ts|hutch\.config\.ts|verterm\.config\.ts|package(-lock)?\.json|\.nvmrc|tsconfig\.json|scripts/|\.github/workflows/ci\.yml$)' <<< "$files"; then
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-          fi
       - name: Release build
-        if: github.event_name != 'pull_request' || steps.build.outputs.needed == 'true'
+        if: needs.typecheck.outputs.build == 'true'
         run: npm run build
       - uses: actions/upload-artifact@v7
         if: always()
