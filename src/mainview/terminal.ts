@@ -28,6 +28,8 @@ export interface TerminalTab extends TabView {
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
+	/** Active renderer metrics used by the terminal-input smoke check. */
+	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number } | null;
 	/**
 	 * Which of our patches into ghostty-web's private fields took effect (for
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
@@ -240,6 +242,10 @@ export function createTerminalTab(
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
+		fontMetrics: () =>
+			term?.renderer
+				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth }
+				: null,
 		hooked: () => ({
 			render: renderer !== null,
 			recolor: typeof (term?.renderer as unknown as { rgbToCSS?: unknown } | undefined)?.rgbToCSS === "function",

@@ -137,27 +137,60 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.send("echo  ime=");
 		await sleep(400);
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-		input.value = "あ「A」さ";
-		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
-		await sleep(50);
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
+		input.value = "あ「A」さ";
+		input.setSelectionRange(input.value.length, input.value.length);
+		const metrics = terminal.fontMetrics();
+		expect(metrics, "terminal renderer has no font metrics");
+		input.style.left = `${host.clientWidth - metrics.charWidth * 3}px`;
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
+		await sleep(50);
 		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
 		const inputStyle = getComputedStyle(input);
 		const compositionStyle = composition && getComputedStyle(composition);
 		expect(
 			compositionStyle?.display === "flex" &&
 				compositionStyle.fontFamily === inputStyle.fontFamily &&
-				compositionStyle.fontSize === inputStyle.fontSize &&
+				inputStyle.fontFamily === metrics.fontFamily &&
+				inputStyle.fontSize === `${metrics.fontSize}px` &&
+				compositionStyle.fontSize === `${metrics.fontSize}px` &&
 				compositionStyle.lineHeight === inputStyle.lineHeight,
 			"composition text does not match the terminal input font metrics",
 		);
-		const spans = [...(composition?.children ?? [])] as HTMLElement[];
+		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
 		const widths = spans.map((span) => span.getBoundingClientRect().width);
 		expect(
 			spans.length === 5 &&
-				[widths[0], widths[1], widths[3], widths[4]].every((width) => Math.abs(width! - widths[2]! * 2) < 1),
-			`composition advances are not 2/2/1/2/2 cells (${widths.join(", ")}px)`,
+				widths.every((width, index) => Math.abs(width - metrics.charWidth * (index === 2 ? 1 : 2)) < 1),
+			`composition advances do not match renderer cells (${widths.join(", ")}px; cell=${metrics.charWidth}px)`,
+		);
+		expect(spans.every((span) => getComputedStyle(span).textDecorationLine.includes("underline")), "composition underline is missing");
+		expect(
+			composition &&
+				composition.getBoundingClientRect().right <= host.getBoundingClientRect().right + 1 &&
+				composition.scrollWidth > composition.clientWidth,
+			"composition did not stay within the right terminal edge or expose horizontal overflow",
+		);
+		input.dispatchEvent(new Event("scroll"));
+		await sleep(20);
+		const caret = composition?.querySelector<HTMLElement>(".terminal-ime-caret");
+		expect(
+			composition &&
+				composition.scrollLeft > 0 &&
+				Math.abs(composition.scrollLeft - (composition.scrollWidth - composition.clientWidth)) < 1,
+			`composition did not scroll to its end (${composition?.scrollLeft}/${(composition?.scrollWidth ?? 0) - (composition?.clientWidth ?? 0)})`,
+		);
+		const caretBox = caret?.getBoundingClientRect();
+		const compositionBox = composition?.getBoundingClientRect();
+		expect(
+			caret &&
+				Number.parseFloat(caret.style.left) === 9 * metrics.charWidth &&
+				caretBox &&
+				compositionBox &&
+				caretBox.left >= compositionBox.left &&
+				caretBox.right <= compositionBox.right + 1,
+			"composition caret is not visible at the input selection",
 		);
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
@@ -195,7 +228,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 		terminal.send("\r");
 		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), wide/narrow composition advances are 2/1 cells, "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition matches renderer cells and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
 	});
 
 	await check("encoding", async () => {

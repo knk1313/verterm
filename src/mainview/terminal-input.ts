@@ -16,13 +16,41 @@ export interface TerminalInput {
 	copyHooked: boolean;
 }
 
-// Characters that occupy two terminal cells: CJK, kana, Hangul, full-width
-// forms, and emoji.
-const WIDE_THEN_SPACE =
-	/([\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]) /gu;
+// Wide terminal characters: Hangul, CJK, full-width forms, and emoji.
 const WIDE_CHARACTER =
-	/[\u1100-\u115F\u2329\u232A\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\u3000-\u303E\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
-const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE0F\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const WIDE_THEN_SPACE = new RegExp(`(${WIDE_CHARACTER.source}) `, "gu");
+const segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+	? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+	: null;
+
+const graphemes = (text: string): string[] => {
+	if (segmenter) return Array.from(segmenter.segment(text), ({ segment }) => segment);
+	const result: string[] = [];
+	let regionalIndicators = 0;
+	let joined = false;
+	for (const character of Array.from(text)) {
+		const codePoint = character.codePointAt(0)!;
+		const isMark =
+			(codePoint >= 0x0300 && codePoint <= 0x036f) ||
+			(codePoint >= 0x1ab0 && codePoint <= 0x1aff) ||
+			(codePoint >= 0x1dc0 && codePoint <= 0x1dff) ||
+			(codePoint >= 0x20d0 && codePoint <= 0x20ff) ||
+			(codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
+			(codePoint >= 0xfe20 && codePoint <= 0xfe2f) ||
+			(codePoint >= 0xe0100 && codePoint <= 0xe01ef) ||
+			(codePoint >= 0x1f3fb && codePoint <= 0x1f3ff);
+		const isRegionalIndicator = codePoint >= 0x1f1e6 && codePoint <= 0x1f1ff;
+		if (!result.length || (!isMark && character !== "\u200d" && !joined && !(isRegionalIndicator && regionalIndicators % 2))) {
+			result.push(character);
+		} else {
+			result[result.length - 1] += character;
+		}
+		joined = character === "\u200d";
+		regionalIndicators = isRegionalIndicator ? regionalIndicators + 1 : isMark || joined ? regionalIndicators : 0;
+	}
+	return result;
+};
 
 /**
  * ghostty-web returns the second cell of a wide character as a space, so
@@ -41,14 +69,28 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	const composition = document.createElement("span");
 	composition.className = "terminal-ime-composition";
 	composition.setAttribute("aria-hidden", "true");
+	const caret = document.createElement("span");
+	caret.className = "terminal-ime-caret";
+	caret.setAttribute("aria-hidden", "true");
+	Object.assign(caret.style, {
+		position: "absolute",
+		top: "20%",
+		height: "60%",
+		borderLeft: "1px solid currentColor",
+		pointerEvents: "none",
+	});
 	Object.assign(composition.style, {
 		position: "absolute",
 		display: "none",
 		pointerEvents: "none",
-		overflow: "hidden",
+		overflowX: "auto",
+		overflowY: "hidden",
+		scrollbarWidth: "none",
 		whiteSpace: "pre",
 	});
+	composition.append(caret);
 	host.append(composition);
+	input.wrap = "off";
 
 	const cell = () => ({
 		width: term.renderer?.charWidth ?? 8,
@@ -57,8 +99,15 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 
 	const cellCount = (text: string) => {
 		let cells = 0;
-		for (const { segment } of GRAPHEMES.segment(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
+		for (const segment of graphemes(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
 		return cells;
+	};
+
+	const syncScroll = () => {
+		const caretCells = cellCount(input.value.slice(0, input.selectionStart));
+		const caretOffset = caretCells * cell().width;
+		const maxScroll = Math.max(0, composition.scrollWidth - composition.clientWidth);
+		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + cell().width));
 	};
 
 	/** Move the (normally invisible) input onto the cursor cell. */
@@ -80,12 +129,14 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 		const cells = Math.max(1, cellCount(input.value));
 		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
 		input.style.width = `${Math.max(cell().width, Math.min(cells * cell().width, available))}px`;
+		composition.style.left = input.style.left;
 		composition.style.width = input.style.width;
+		syncScroll();
 	};
 
 	const renderComposition = () => {
-		composition.replaceChildren();
-		for (const { segment } of GRAPHEMES.segment(input.value)) {
+		composition.replaceChildren(caret);
+		for (const segment of graphemes(input.value)) {
 			const span = document.createElement("span");
 			const width = cell().width * (WIDE_CHARACTER.test(segment) ? 2 : 1);
 			span.textContent = segment;
@@ -99,6 +150,9 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			});
 			composition.append(span);
 		}
+		const caretCells = cellCount(input.value.slice(0, input.selectionStart));
+		caret.style.left = `${caretCells * cell().width}px`;
+		queueMicrotask(syncScroll);
 	};
 
 	const reveal = (visible: boolean) => {
@@ -120,7 +174,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			font: input.style.font,
 			color: colors.text,
 		});
-		if (!visible) composition.replaceChildren();
+		if (!visible) composition.replaceChildren(caret);
 	};
 
 	const onStart = () => {
@@ -174,6 +228,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	input.addEventListener("compositionupdate", onUpdate);
 	input.addEventListener("compositionend", onEnd);
 	input.addEventListener("input", onInput);
+	input.addEventListener("scroll", syncScroll);
 	input.addEventListener("focus", onFocusChange);
 	input.addEventListener("blur", onFocusChange);
 	host.addEventListener("focus", onHostFocus);
@@ -195,6 +250,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			input.removeEventListener("compositionupdate", onUpdate);
 			input.removeEventListener("compositionend", onEnd);
 			input.removeEventListener("input", onInput);
+			input.removeEventListener("scroll", syncScroll);
 			input.removeEventListener("focus", onFocusChange);
 			input.removeEventListener("blur", onFocusChange);
 			host.removeEventListener("focus", onHostFocus);
