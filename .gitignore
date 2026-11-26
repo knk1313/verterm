@@ -6,6 +6,7 @@ artifacts/
 *.tsbuildinfo
 .DS_Store
 smoke-result.json
+smoke-shots/
 .cottontail-tmp/
 
 # OS・エディター

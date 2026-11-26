@@ -10,7 +10,7 @@ import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
-import { contextMenu } from "./overlay";
+import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
@@ -55,6 +55,15 @@ function inkBox(data: Uint8ClampedArray, width: number, height: number, backgrou
 	let top = -1;
 	for (let y = 0; y < height && top < 0; y++) for (let x = 0; x < width; x++) if (inked(x, y)) { top = y; break; }
 	return { left, top };
+}
+
+/**
+ * Saves a screenshot of the window to smoke-shots/<name>.png (macOS). The
+ * checks measure; these are for looking at the screens by eye after a UI change.
+ */
+async function shot(name: string) {
+	await sleep(150); // let the change reach the screen
+	await api.smokeSnapshot(name).catch(() => null);
 }
 
 /** Poll until `probe` returns something truthy. */
@@ -157,6 +166,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}, 5_000).catch(() => null);
 		committedGlyph = drawn;
 		const drawnLeft = drawn?.left ?? -1;
+		await shot("terminal-japanese");
 		// Draw the glyph centred and left-aligned on a scratch canvas with the
 		// same font; the terminal's must be nearer the centred one.
 		const referenceLeft = (centred: boolean) => {
@@ -220,6 +230,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.setSelectionRange(input.value.length, input.value.length);
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: input.value, bubbles: true }));
 		await sleep(50);
+		await shot("ime-composition");
 		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
 		const glyphMetrics = terminal.fontMetrics();
 		if (composed && glyphMetrics && committedGlyph) {
@@ -241,6 +252,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.style.left = `${host.clientWidth - metrics.charWidth * 3}px`;
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
 		await sleep(50);
+		await shot("ime-composition-right-edge");
 		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
 		const inputStyle = getComputedStyle(input);
 		// Computed styles quote family names and add spaces after commas; compare the names alone.
@@ -1123,6 +1135,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			field(label).value = value;
 			field(label).dispatchEvent(new Event("change", { bubbles: true }));
 		};
+		const browserTab = panel.querySelector<HTMLElement>('.settings-tab[data-page="browser"]');
+		expect(browserTab, "settings have no ブラウザー page");
+		browserTab.click();
+		expect(
+			panel.querySelector<HTMLInputElement>('input[aria-label="ショートカット"]')?.value === boot.config.browser.shortcuts.join(", "),
+			"the ブラウザー page does not show the shortcuts",
+		);
+		await shot("settings-browser");
+		// What is typed there reaches the live configuration the start page reads
+		// (the "browser" check shows the cards follow it).
+		const shortcutsBefore = boot.config.browser.shortcuts.join(", ");
+		type("ショートカット", "example.com/docs, localhost:5173");
+		expect(
+			JSON.stringify(boot.config.browser.shortcuts) === '["example.com/docs","localhost:5173"]',
+			`shortcuts typed in the settings did not reach the configuration: ${JSON.stringify(boot.config.browser.shortcuts)}`,
+		);
+		type("ショートカット", shortcutsBefore);
+		panel.querySelector<HTMLElement>(".settings-tab")?.click();
 		// Switching the theme changes the app and the terminal's 16 colours together.
 		const cards = () => [...panel.querySelectorAll<HTMLElement>(".theme-card")];
 		const chosen = () => panel.querySelector<HTMLElement>(".theme-card.active")?.dataset.theme ?? "none";
@@ -1555,27 +1585,100 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 	await check("browser", async () => {
 		workspaces.switchTo(first);
-		const view = workspaces.openBrowser(first, `${location.origin}/index.css`);
-		const url = await withTimeout(view.loaded, 25_000, "browser navigation");
+		// A new tab is the start page (no native view yet): clock, search box and
+		// the shortcut cards from the settings.
+		const blank = workspaces.openBrowser(first);
+		await sleep(100);
+		const start = blank.el.querySelector<HTMLElement>(".browser-start");
+		const cards = [...blank.el.querySelectorAll<HTMLElement>(".browser-start-card")];
+		const shortcuts = boot.config.browser.shortcuts.filter((item) => item.trim()).slice(0, 3);
+		expect(
+			start && !start.hidden && start.getBoundingClientRect().height > 200 && blank.el.querySelector(".browser-start-time")?.textContent && blank.el.querySelector(".browser-start-search"),
+			"the new tab does not show the start page with a clock and a search box",
+		);
+		expect(cards.length === shortcuts.length, `start page shows ${cards.length} cards for ${shortcuts.length} shortcuts`);
+		await shot("browser-start");
+		expect(!blank.el.querySelector("electrobun-webview, iframe"), "a native page was created for an empty tab");
+		closeFront();
+		// The cards follow the setting: one site gives one card, named after it.
+		const savedShortcuts = boot.config.browser.shortcuts;
+		boot.config.browser.shortcuts = ["example.com/docs"];
+		try {
+			const single = workspaces.openBrowser(first);
+			await sleep(100);
+			const names = [...single.el.querySelectorAll(".browser-start-card-title")].map((card) => card.textContent);
+			expect(names.length === 1 && names[0] === "example.com", `start page cards after changing the setting: ${JSON.stringify(names)}`);
+			closeFront();
+		} finally {
+			boot.config.browser.shortcuts = savedShortcuts;
+		}
+		// The page is opened with an overlay already up: it must stay hidden once
+		// Electrobun has created the native view, and come back when it closes.
+		overlayOpened();
+		let view: ReturnType<typeof workspaces.openBrowser> | undefined;
+		let url: string;
+		try {
+			view = workspaces.openBrowser(first, `${location.origin}/index.css`);
+			url = await withTimeout(view.loaded, 25_000, "browser navigation");
+			const native = view.el.querySelector("electrobun-webview") as (HTMLElement & { hidden: boolean; webviewId: number | null }) | null;
+			if (native) {
+				await until("native view created", () => native.webviewId !== null, 10_000);
+				await sleep(100);
+				expect(native.hidden === true, "the page was shown over an overlay opened while it started");
+			}
+		} finally {
+			overlayClosed();
+		}
+		// Likewise a tab put behind another before its page has started.
+		const behind = workspaces.openBrowser(first, `${location.origin}/index.css`);
+		// A new tab opens in the same pane, in front of it.
+		const cover = workspaces.openBrowser(first);
+		try {
+			expect(behind.el.offsetWidth === 0, "the new tab did not cover the starting one");
+			await withTimeout(behind.loaded, 25_000, "background browser navigation");
+			const native = behind.el.querySelector("electrobun-webview") as (HTMLElement & { hidden: boolean; webviewId: number | null }) | null;
+			if (native) {
+				await until("native view created", () => native.webviewId !== null, 10_000);
+				await sleep(100);
+				expect(native.hidden === true, "a page hidden behind another tab while it started was shown");
+			}
+		} finally {
+			first.layout.revealView(cover);
+			closeFront();
+			first.layout.revealView(behind);
+			closeFront();
+			if (view) first.layout.revealView(view);
+		}
 		expect(/^https?:\/\//.test(url), `navigation reported "${url}" instead of a URL`);
 		const address = view.el.querySelector<HTMLInputElement>(".address")?.value ?? "";
 		expect(/^https?:\/\//.test(address), `address bar shows "${address}"`);
 		await sleep(500);
 		const surface = view.el.querySelector<HTMLElement>(".browser-surface")!;
-		const page = surface.firstElementChild!.getBoundingClientRect();
+		const page = surface.querySelector("electrobun-webview, iframe")!.getBoundingClientRect();
+		const native = surface.querySelector("electrobun-webview") as (HTMLElement & { hidden: boolean }) | null;
+		expect(!native || native.hidden === false, "the page stayed hidden after the overlay closed");
 		const size = `${Math.round(page.width)}x${Math.round(page.height)}`;
 		expect(
 			Math.abs(page.height - surface.clientHeight) < 2 && page.height > 200,
 			`page area is ${size} inside a ${surface.clientWidth}x${surface.clientHeight} pane`,
 		);
 		const engine = view.engine;
+		// Back to the start page, the page is hidden; if it then moves on by
+		// itself (the back button), it is shown again instead of the start page.
+		if (native) {
+			view.navigate("about:blank");
+			const startPage = view.el.querySelector<HTMLElement>(".browser-start")!;
+			expect(!startPage.hidden && native.hidden === true, "returning to the start page did not hide the page");
+			(native as unknown as { loadURL(url: string): void }).loadURL(`${location.origin}/index.css?again`);
+			await until("page shown again after it navigated", () => startPage.hidden && native.hidden === false, 15_000);
+		}
 		// Web pages must not get Electrobun's internal RPC bridge (it can run script in the app's view).
 		if (engine === "webview") {
 			const sandboxed = (surface.querySelector("electrobun-webview") as (HTMLElement & { sandbox?: boolean }) | null)?.sandbox;
 			expect(sandboxed === true, `the page is not sandboxed (sandbox=${sandboxed})`);
 		}
 		closeFront();
-		return `${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed" : ""}`;
+		return `start page with ${cards.length} shortcut cards; ${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed, hidden under an overlay and behind another tab during start-up" : ""}`;
 	});
 
 	await check("terminal-hidden", async () => {

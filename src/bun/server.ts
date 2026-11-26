@@ -49,6 +49,8 @@ export interface ServerOptions {
 	fs: FsHost;
 	onFolderOpened: (path: string) => void;
 	onSmokeReport: (report: SmokeReport) => void;
+	/** Save a screenshot of the window as <name>.png for a person or agent to look at (smoke runs, macOS). */
+	onSmokeSnapshot: (name: string) => string | null;
 	/** Previous session to offer to the view, or null (first run, smoke run, explicit workspace). */
 	loadSession: () => SessionState | null;
 	saveSession: (session: SessionState) => void;
@@ -333,6 +335,13 @@ export function startServer(options: ServerOptions) {
 				if (!isPost || !options.smoke) return fail(404, "not found");
 				options.onSmokeReport((await request.json()) as SmokeReport);
 				return json({ ok: true });
+			}
+
+			case "/api/smoke/snapshot": {
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const { name } = (await request.json()) as { name?: unknown };
+				if (typeof name !== "string" || !/^[a-z0-9-]{1,40}$/.test(name)) return fail(400, "bad name");
+				return json({ path: options.onSmokeSnapshot(name) });
 			}
 		}
 		return null;
