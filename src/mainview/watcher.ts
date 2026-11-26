@@ -8,8 +8,8 @@ const POLL_MS = 1500;
 const MISSING = -1;
 /** Branch, file tree and git status are re-read every this many polls. */
 const SLOW_EVERY = 3;
-/** The pull request is looked up every this many polls (it calls the network). */
-const PR_EVERY = 20;
+/** The pull request is looked up at most this often (it calls the network), and right after the branch changes. */
+const PR_EVERY_MS = 30_000;
 
 /**
  * Keeps what is on screen in sync with the disk: when an AI agent rewrites a
@@ -17,11 +17,23 @@ const PR_EVERY = 20;
  */
 export function startWatcher(manager: WorkspaceManager, autoReload: () => boolean, onChange: () => void) {
 	let tick = 0;
+	/** When the pull request of each folder (keyed by its RootApi) was last looked up; missing = look it up now. */
+	const prCheckedAt = new WeakMap<object, number>();
+	/** A round still in progress (slow disk, a large repository): skip the beat rather than pile up requests. */
+	let running = false;
 	setInterval(async () => {
-		if (document.hidden) return;
+		if (running || document.hidden) return;
+		running = true;
+		try {
+			await poll(++tick % SLOW_EVERY === 0);
+		} finally {
+			running = false;
+		}
+	}, POLL_MS);
+
+	async function poll(slow: boolean) {
 		const workspace = manager.current;
 		const files = workspace.files;
-		const slow = ++tick % SLOW_EVERY === 0;
 
 		if (autoReload()) {
 			for (const view of workspace.layout.visibleViews()) {
@@ -60,12 +72,15 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 			if (info.branch !== workspace.root.branch) {
 				workspace.root = info;
 				workspace.pullRequest = null;
+				prCheckedAt.delete(files); // a new branch: look its pull request up now
 				onChange();
 			}
 			await workspace.explorer.refresh();
 			await manager.refreshGit(workspace);
-			if (tick % PR_EVERY === SLOW_EVERY || workspace.pullRequest === null) {
-				const pr = tick % PR_EVERY === SLOW_EVERY ? await files.pullRequest().catch(() => null) : workspace.pullRequest;
+			if (Date.now() - (prCheckedAt.get(files) ?? 0) >= PR_EVERY_MS) {
+				prCheckedAt.set(files, Date.now());
+				const pr = await files.pullRequest().catch(() => null);
+				if (workspace.files !== files) return;
 				if (pr?.number !== workspace.pullRequest?.number || pr?.state !== workspace.pullRequest?.state) {
 					workspace.pullRequest = pr;
 					onChange();
@@ -74,5 +89,5 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 		} catch {
 			// transient
 		}
-	}, POLL_MS);
+	}
 }
