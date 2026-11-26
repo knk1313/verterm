@@ -52,7 +52,8 @@ button { font: inherit; color: inherit; }
 button.primary:focus-visible, .settings-tab.active:focus-visible, .workspace.active:focus-visible, .workspace.active :focus-visible { outline: 2px solid var(--on-accent); outline-offset: -3px; }
 
 /* ── Shared controls ──────────────────────────────── */
-.icon-btn { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
+/* padding: 0 — WebKit gives buttons side padding that leaves less room than the 14px icon, pushing it off centre. */
+.icon-btn { display: grid; place-items: center; width: 24px; height: 24px; flex: none; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 button.primary { padding: 6px 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
 button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, #fff); }
@@ -108,7 +109,7 @@ body.mac .titlebar { height: 38px; }
 .workspace-icon { display: grid; place-items: center; flex: none; }
 .workspace-icon svg { width: 11px; height: 11px; }
 .workspace-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
-.workspace-close { position: absolute; top: 6px; right: 5px; display: none; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
+.workspace-close { position: absolute; top: 6px; right: 5px; display: none; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .workspace:hover .workspace-close, .workspace:focus-within .workspace-close { display: grid; }
 .workspace-close:hover { background: rgba(0, 0, 0, 0.18); }
 /* Selected workspace: the one solid block of accent colour. */
@@ -125,6 +126,11 @@ body.mac .titlebar { height: 38px; }
 .workspace-meta.status.agent-waiting { color: var(--accent); font-weight: 600; }
 .workspace.active .workspace-meta.status.agent-waiting { color: inherit; text-decoration: underline; }
 .workspace-meta.status.agent-done { opacity: 0.75; }
+.workspace-agent { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; font: 11.5px/17px var(--sans); }
+.workspace-agent .workspace-icon { height: 17px; }
+.workspace-agent-text { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.workspace-agent.asking { color: #d7b54a; }
+.workspace.active .workspace-agent.asking { color: var(--on-accent); font-weight: 600; }
 
 .chip { padding: 0 2px; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .chip:hover { color: var(--text); }
@@ -158,10 +164,12 @@ body.mac .titlebar { height: 38px; }
 
 /* ── File panel: switcher, tree, search, changes ──── */
 .files { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.files-head { flex: none; display: flex; align-items: center; gap: 2px; height: 30px; margin-top: 2px; padding: 0 6px 0 12px; min-width: 0; overflow: hidden; }
-.panel-tab { position: relative; }
-.panel-tab.active { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); border-radius: 5px 5px 0 0; }
-.panel-tab[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; top: -1px; right: -3px; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font: 600 9px/13px var(--sans); text-align: center; }
+/* Same height and bottom edge as .pane-head beside it, so the active tab's underline lines up with the pane's tab bar. */
+.files-head { flex: none; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); min-width: 0; overflow: hidden; }
+/* As tall as the header: the underline sits on the header's bottom border. */
+.panel-tab { position: relative; height: 100%; border-radius: 0; }
+.panel-tab.active { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.panel-tab[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; top: 2px; right: -3px; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: var(--on-accent); font: 600 9px/13px var(--sans); text-align: center; }
 .files-actions { display: flex; gap: 2px; margin-left: auto; }
 .files-actions[hidden], .tree-host[hidden], .side-panel[hidden] { display: none; }
 .panel-host { flex: 1; min-height: 0; display: flex; }
@@ -250,7 +258,7 @@ body.mac .titlebar { height: 38px; }
 .tab-icon { display: grid; place-items: center; flex: none; }
 .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
-.tab-close { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: 0; cursor: pointer; flex: none; }
+.tab-close { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: 0; cursor: pointer; flex: none; }
 .tab:hover .tab-close, .tab.active .tab-close { opacity: 0.65; }
 .tab-close:focus-visible { opacity: 1; }
 .tab-close:hover { opacity: 1; background: var(--hover); }

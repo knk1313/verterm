@@ -213,6 +213,13 @@ export interface AgentState {
 	state: "running" | "waiting" | "done";
 	/** When it entered this state (ms since epoch). */
 	since: number;
+	/**
+	 * One line from the agent's transcript, when it can be read: the tool call
+	 * it waits to be allowed, or the first line of its last reply (see src/bun/agent-transcript.ts).
+	 */
+	detail?: string | null;
+	/** True when `detail` is a tool call waiting to be allowed (or a question), not the agent's own words. */
+	asking?: boolean;
 }
 
 /** Live state of one terminal, pushed over its socket whenever it changes. */

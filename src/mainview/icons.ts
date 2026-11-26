@@ -24,6 +24,8 @@ export const icons = {
 	splitDown: svg('<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 8h13"/>'),
 	bell: svg('<path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.3H2.8z"/><path d="M6.5 14a1.6 1.6 0 0 0 3 0"/>'),
 	bolt: svg('<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/>'),
+	warning: svg('<path d="M8 2 14.5 13.5h-13z"/><path d="M8 6.5v3M8 11.5v.01"/>'),
+	bot: svg('<rect x="2.5" y="5" width="11" height="8.5" rx="2"/><path d="M8 5V2.5M6 9v.5M10 9v.5"/>'),
 	search: svg('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/>'),
 	files: svg('<path d="M5.5 1.5h5l3 3v7.5h-8z"/><path d="M10.5 1.5v3h3"/><path d="M5.5 4.5h-3v10h8v-2.5"/>'),
 	git: svg('<circle cx="4" cy="3.5" r="1.6"/><circle cx="4" cy="12.5" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M4 5.1v5.8M4 8h6.4"/>'),

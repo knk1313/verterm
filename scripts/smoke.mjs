@@ -12,7 +12,8 @@
 // Usage: node scripts/smoke.mjs [--skip-build]
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,6 +54,34 @@ if (!launcher) {
 }
 console.log(`› launching ${launcher}`);
 
+// A Claude Code configuration folder of its own, holding two made-up session
+// transcripts: one waiting for a command to be allowed, one finished. The app
+// reads transcripts only inside $CLAUDE_CONFIG_DIR/projects (or ~/.claude/projects),
+// and the user's own folder is not touched.
+const claudeDir = mkdtempSync(join(tmpdir(), "verterm-smoke-claude-"));
+process.on("exit", () => rmSync(claudeDir, { recursive: true, force: true })); // also on Ctrl+C or a failure
+process.on("SIGINT", () => process.exit(130));
+const transcripts = join(claudeDir, "projects", "smoke");
+mkdirSync(transcripts, { recursive: true });
+const jsonl = (...entries) => entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+const prompt = { type: "user", message: { role: "user", content: "テストを流して" } };
+const toolUse = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "npm test" } }] } };
+writeFileSync(join(transcripts, "waiting.jsonl"), jsonl(prompt, { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "テストを流します。" }] } }, toolUse));
+writeFileSync(
+	join(transcripts, "done.jsonl"),
+	jsonl(
+		prompt,
+		toolUse,
+		{ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] } },
+		{ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "## 結果\n\n**テストはすべて通りました**。\n詳しくは下に書きます。" }] } },
+	),
+);
+
+// A transcript outside the projects folder, and a link to it from inside: neither may be read.
+const outside = join(claudeDir, "outside.jsonl");
+writeFileSync(outside, jsonl(prompt, toolUse));
+if (!isWindows) symlinkSync(outside, join(transcripts, "link.jsonl"));
+
 rmSync(resultFile, { force: true });
 const child = spawn(launcher, [], {
 	cwd: dirname(launcher),
@@ -62,6 +91,9 @@ const child = spawn(launcher, [], {
 		VERTERM_SMOKE: "1",
 		VERTERM_SMOKE_OUT: resultFile,
 		VERTERM_WORKSPACE: join(root, "samples"),
+		CLAUDE_CONFIG_DIR: claudeDir,
+		VERTERM_SMOKE_TRANSCRIPTS: transcripts,
+		VERTERM_SMOKE_OUTSIDE: outside,
 	},
 });
 let exited = false;

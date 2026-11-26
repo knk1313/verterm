@@ -18,7 +18,13 @@ const HOOK_SCRIPT = `#!/bin/sh
 # Written by verTerm. Usage: agent-hook.sh <agent> <running|waiting|done|exit>
 # Tells the verTerm terminal this agent runs in what the agent is doing.
 # Never fails and never prints to stdout (hooks treat output as data).
-{ printf '\\033]7777;verterm-agent;%s;%s\\007' "$1" "$2" > /dev/tty; } 2>/dev/null
+# For Claude Code it also passes on the session transcript's path, taken from
+# the hook's JSON on stdin, so verTerm can show what the agent asks or last said.
+transcript=
+if [ "$1" = claude ] && [ ! -t 0 ]; then
+	transcript=$(sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
+fi
+{ printf '\\033]7777;verterm-agent;%s;%s;%s\\007' "$1" "$2" "$transcript" > /dev/tty; } 2>/dev/null
 exit 0
 `;
 
