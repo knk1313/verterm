@@ -155,7 +155,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Computed styles quote family names and add spaces after commas; compare the names alone.
 		const family = (value: string) => value.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")).join(",");
 		expect(
-			compositionStyle?.display === "flex" &&
+			compositionStyle?.display === "block" &&
 				family(compositionStyle.fontFamily) === family(inputStyle.fontFamily) &&
 				family(inputStyle.fontFamily) === family(metrics.fontFamily) &&
 				inputStyle.fontSize === `${metrics.fontSize}px` &&
@@ -164,14 +164,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				compositionStyle.lineHeight === `${metrics.charHeight}px`,
 			`composition text does not match the terminal input font metrics (${compositionStyle?.fontFamily} / ${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize}, line ${inputStyle.lineHeight}/${compositionStyle?.lineHeight} vs ${metrics.charHeight}px)`,
 		);
+		// The composed text keeps its natural width (no per-cell spacing) under one continuous underline.
 		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
-		const widths = spans.map((span) => span.getBoundingClientRect().width);
+		const textWidth = spans[0]?.getBoundingClientRect().width ?? 0;
 		expect(
-			spans.length === 5 &&
-				widths.every((width, index) => Math.abs(width - metrics.charWidth * (index === 2 ? 1 : 2)) < 1),
-			`composition advances do not match renderer cells (${widths.join(", ")}px; cell=${metrics.charWidth}px)`,
+			spans.length === 1 && spans[0].textContent === "あ「A」さ" && textWidth > 0 && textWidth < metrics.charWidth * 9 - 1,
+			`composition is not one naturally spaced text run (${spans.length} spans, ${textWidth}px; cells=${metrics.charWidth * 9}px)`,
 		);
-		expect(spans.every((span) => getComputedStyle(span).textDecorationLine.includes("underline")), "composition underline is missing");
+		expect(getComputedStyle(spans[0]).textDecorationLine.includes("underline"), "composition underline is missing");
 		expect(
 			composition &&
 				composition.getBoundingClientRect().right <= host.getBoundingClientRect().right + 1 &&
@@ -191,7 +191,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const compositionBox = composition?.getBoundingClientRect();
 		expect(
 			caret &&
-				Math.abs(Number.parseFloat(caret.style.left) - 9 * metrics.charWidth) < 0.5 &&
+				Math.abs(Number.parseFloat(caret.style.left) - textWidth) < 0.5 &&
 				caretBox &&
 				compositionBox &&
 				caretBox.left >= compositionBox.left &&
@@ -314,7 +314,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition matches renderer cells and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is one naturally spaced underlined run and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
