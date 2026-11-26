@@ -206,8 +206,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
 			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
 				.map((byte) => byte.toString(16).padStart(2, "0"))
-				.join(" ");
-			await until("bracketed paste reaches the PTY", () => terminal.output().includes(expected), 10_000);
+				.join("");
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				terminal.send(`printf '${ctrlReady}\\n'; stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane\r`);
