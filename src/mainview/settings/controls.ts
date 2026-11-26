@@ -139,7 +139,8 @@ function inputControl(editor: SettingsEditor, field: Field, value: unknown, base
 
 /** The controls at the right of a field's row (every kind except the theme cards). */
 export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement[] {
-	if (field.kind === "hooks") return [hooksButton(editor, field)];
+	// Nothing to reset here, but the empty slot keeps this button's right edge in line with the other rows.
+	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(false, () => {})];
 	const value = read(editor.config, field.at);
 	const base = read(editor.defaults, field.at);
 	const set = (next: unknown) => {
