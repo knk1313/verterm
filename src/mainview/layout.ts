@@ -161,9 +161,9 @@ export class PaneLayout {
 
 	/** Bring a specific tab to the front and focus its pane. */
 	revealView(view: TabView): boolean {
-		const pane = this.paneOf(view);
-		const tab = pane?.tabs.find((candidate) => candidate.view === view);
-		if (!pane || !tab) return false;
+		const found = this.locate(view);
+		if (!found) return false;
+		const { pane, tab } = found;
 		this.focus(pane);
 		this.activate(pane, tab);
 		return true;
@@ -203,9 +203,9 @@ export class PaneLayout {
 
 	/** Move a tab into a new pane beside its current one. */
 	moveToSplit(view: TabView, direction: "row" | "column") {
-		const pane = this.paneOf(view);
-		const tab = pane?.tabs.find((candidate) => candidate.view === view);
-		if (!pane || !tab || pane.tabs.length < 2) return; // already alone in its pane
+		const found = this.locate(view);
+		if (!found || found.pane.tabs.length < 2) return; // already alone in its pane
+		const { pane, tab } = found;
 		this.detach(pane, tab);
 		this.focused = pane;
 		this.splitWith(direction, () => this.open(view));
@@ -218,9 +218,9 @@ export class PaneLayout {
 	}
 
 	private moveInto(view: TabView, target: Pane, anchor: TabView | null) {
-		const source = this.paneOf(view);
-		const tab = source?.tabs.find((candidate) => candidate.view === view);
-		if (!source || !tab || view === anchor) return;
+		const found = this.locate(view);
+		if (!found || view === anchor) return;
+		const { pane: source, tab } = found;
 		this.detach(source, tab, source !== target);
 		const at = anchor ? target.tabs.findIndex((candidate) => candidate.view === anchor) : -1;
 		target.tabs.splice(at < 0 ? target.tabs.length : at, 0, tab);
@@ -231,9 +231,9 @@ export class PaneLayout {
 
 	/** Move a tab into a new pane on one side of `target` (dropping a tab on a pane's edge). */
 	private moveToEdge(view: TabView, target: Pane, side: "left" | "right" | "top" | "bottom") {
-		const source = this.paneOf(view);
-		const tab = source?.tabs.find((candidate) => candidate.view === view);
-		if (!source || !tab) return;
+		const found = this.locate(view);
+		if (!found) return;
+		const { pane: source, tab } = found;
 		if (source === target && source.tabs.length < 2) return; // it already has that pane to itself
 		this.detach(source, tab, source !== target);
 		this.focused = target;
@@ -332,11 +332,10 @@ export class PaneLayout {
 
 	/** Close a specific tab without asking (used when a shell exits). */
 	closeView(view: TabView) {
-		const pane = this.paneOf(view);
-		const tab = pane?.tabs.find((candidate) => candidate.view === view);
-		if (!pane || !tab) return;
+		const found = this.locate(view);
+		if (!found) return;
 		view.dirty = false;
-		this.close(pane, tab);
+		this.close(found.pane, found.tab);
 	}
 
 	/** Put the keyboard in a terminal: the one in front if any, else the nearest, else a new one. */
@@ -561,9 +560,9 @@ export class PaneLayout {
 
 	/** Flag a tab (terminal bell) until the user looks at it. */
 	markAttention(view: TabView, visible: boolean) {
-		const pane = this.paneOf(view);
-		const tab = pane?.tabs.find((candidate) => candidate.view === view);
-		if (!pane || !tab) return;
+		const found = this.locate(view);
+		if (!found) return;
+		const { pane, tab } = found;
 		if (visible && pane.active === tab && pane === this.focused && document.hasFocus()) return;
 		tab.attention = true;
 		this.renderTabs(pane);
@@ -585,6 +584,15 @@ export class PaneLayout {
 
 	private paneOf(view: TabView) {
 		return this.panes().find((pane) => pane.tabs.some((tab) => tab.view === view));
+	}
+
+	/** The pane and tab holding `view`, if it is open in this layout. */
+	private locate(view: TabView): { pane: Pane; tab: Tab } | null {
+		for (const pane of this.panes()) {
+			const tab = pane.tabs.find((candidate) => candidate.view === view);
+			if (tab) return { pane, tab };
+		}
+		return null;
 	}
 
 	private createPane(): Pane {
@@ -768,7 +776,6 @@ export class PaneLayout {
 				return el;
 			}),
 		);
-		pane.tabsEl.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 		// Keep the active tab in view (scrolling only the strip, never an ancestor).
 		const strip = pane.tabsEl;
 		const current = strip.querySelector<HTMLElement>(".tab.active");
