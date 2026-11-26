@@ -15,6 +15,7 @@ import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
+import { glyphX } from "./terminal-glyphs";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
@@ -40,6 +41,20 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 		promise,
 		new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`timed out after ${ms / 1000}s: ${what}`)), ms)),
 	]);
+}
+
+/** Where a glyph's ink starts (left and top, in pixels) in an RGBA area, against its background colour. */
+function inkBox(data: Uint8ClampedArray, width: number, height: number, background: number[]): { left: number; top: number } | null {
+	const inked = (x: number, y: number) => {
+		const at = (y * width + x) * 4;
+		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90;
+	};
+	let left = -1;
+	for (let x = 0; x < width && left < 0; x++) for (let y = 0; y < height; y++) if (inked(x, y)) { left = x; break; }
+	if (left < 0) return null;
+	let top = -1;
+	for (let y = 0; y < height && top < 0; y++) for (let x = 0; x < width; x++) if (inked(x, y)) { top = y; break; }
+	return { left, top };
 }
 
 /** Poll until `probe` returns something truthy. */
@@ -98,6 +113,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `UI ready in ${uiReadyMs} ms, first shell ready in ${promptMs} ms, bundle ${size}`;
 	});
 
+	/** The ink of a committed "あ" within its two cells (measured by "terminal", compared by "terminal-input"). */
+	let committedGlyph: { left: number; top: number } | null = null;
+
 	await check("terminal", async () => {
 		backend = await withTimeout(terminal.whenReady, 30_000, "pty ready");
 		// The marker only appears if the shell really evaluates the arithmetic,
@@ -110,8 +128,62 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// These patches fall back silently to ghostty-web's own behaviour if its
 		// private fields change (an upgrade); only this check would notice.
 		const hooked = terminal.hooked();
-		expect(hooked.render && hooked.recolor && hooked.copy, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
-		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place`;
+		expect(hooked.render && hooked.recolor && hooked.copy && hooked.wideGlyphs, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
+		// A wide character is drawn centred in its two cells: its left margin
+		// matches the glyph drawn centred on a scratch canvas with the same font.
+		terminal.send("echo WIDE_あ_END\r");
+		const glyphRow = () => terminal.screenText().split("\n").findLastIndex((line) => line.startsWith("WIDE_あ"));
+		await until("wide character output", () => glyphRow() >= 0, 10_000);
+		await sleep(300);
+		const metrics = terminal.fontMetrics();
+		expect(metrics, "terminal renderer has no font metrics");
+		const ratio = canvas.width / canvas.getBoundingClientRect().width;
+		const span = metrics.charWidth * 2;
+		const cellX = Math.round(5 * metrics.charWidth * ratio);
+		const areaWidth = Math.round(span * ratio);
+		const areaHeight = Math.round(metrics.charHeight * ratio);
+		const screen = canvas.getContext("2d")!;
+		// The row is looked up again until the glyph is drawn there (the prompt that follows may scroll it).
+		const measure = () => {
+			const cellY = Math.round(glyphRow() * metrics.charHeight * ratio);
+			const background = [...screen.getImageData(cellX, cellY, 1, 1).data];
+			return inkBox(screen.getImageData(cellX, cellY, areaWidth, areaHeight).data, areaWidth, areaHeight, background);
+		};
+		// Showing the workspace repaints it at once, also while the window is hidden
+		// or covered (then the terminal does not draw on its own).
+		const drawn = await until("wide character drawn", () => {
+			workspaces.switchTo(first);
+			return measure();
+		}, 5_000).catch(() => null);
+		committedGlyph = drawn;
+		const drawnLeft = drawn?.left ?? -1;
+		// Draw the glyph centred and left-aligned on a scratch canvas with the
+		// same font; the terminal's must be nearer the centred one.
+		const referenceLeft = (centred: boolean) => {
+			const scratch = document.createElement("canvas");
+			scratch.width = areaWidth;
+			scratch.height = areaHeight;
+			const reference = scratch.getContext("2d")!;
+			reference.scale(ratio, ratio);
+			reference.fillStyle = "#000";
+			reference.fillRect(0, 0, span, metrics.charHeight);
+			reference.font = `${metrics.fontSize}px ${metrics.fontFamily}`;
+			reference.fillStyle = "#fff";
+			reference.fillText("あ", centred ? glyphX(reference, "あ", 0, span) : 0, metrics.charHeight * 0.8);
+			return inkBox(reference.getImageData(0, 0, areaWidth, areaHeight).data, areaWidth, areaHeight, [0, 0, 0])?.left ?? -1;
+		};
+		const centredLeft = referenceLeft(true);
+		const leftAlignedLeft = referenceLeft(false);
+		expect(drawnLeft >= 0, `the wide character was not drawn (row ${glyphRow()}, screen ${JSON.stringify(terminal.screenText().split("\n").slice(0, 6))})`);
+		// Where the glyph nearly fills its two cells (Windows' Japanese font), centred
+		// and left-aligned differ by a pixel or less and cannot be told apart.
+		const measurable = centredLeft - leftAlignedLeft >= 2;
+		expect(
+			!measurable || Math.abs(drawnLeft - centredLeft) < Math.abs(drawnLeft - leftAlignedLeft),
+			`wide character is not centred in its two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`,
+		);
+		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
+		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
 	});
 
 	await check("terminal-input", async () => {
@@ -142,6 +214,26 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
+		// A composition at the cursor draws its glyphs where the committed text
+		// will be: "あ" has its ink at the same place in its two cells.
+		input.value = "あいう";
+		input.setSelectionRange(input.value.length, input.value.length);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: input.value, bubbles: true }));
+		await sleep(50);
+		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
+		const glyphMetrics = terminal.fontMetrics();
+		if (composed && glyphMetrics && committedGlyph) {
+			const scale = composed.width / composed.getBoundingClientRect().width;
+			const width = Math.round(glyphMetrics.charWidth * 2 * scale);
+			// Leave out the underline along the bottom.
+			const height = Math.round(glyphMetrics.charHeight * scale) - Math.ceil(3 * scale);
+			const pixels = composed.getContext("2d")!;
+			const ink = inkBox(pixels.getImageData(0, 0, width, height).data, width, height, [...pixels.getImageData(0, 0, 1, 1).data]);
+			expect(
+				ink && Math.abs(ink.left - committedGlyph.left) <= 1 && Math.abs(ink.top - committedGlyph.top) <= 1,
+				`composed "あ" is not where the committed one is drawn (composed ${JSON.stringify(ink)}, committed ${JSON.stringify(committedGlyph)})`,
+			);
+		} else expect(false, "no composition canvas or committed glyph to compare");
 		input.value = "あ「A」さ";
 		input.setSelectionRange(input.value.length, input.value.length);
 		const metrics = terminal.fontMetrics();
@@ -151,28 +243,40 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await sleep(50);
 		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
 		const inputStyle = getComputedStyle(input);
-		const compositionStyle = composition && getComputedStyle(composition);
 		// Computed styles quote family names and add spaces after commas; compare the names alone.
 		const family = (value: string) => value.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")).join(",");
 		expect(
-			compositionStyle?.display === "block" &&
-				family(compositionStyle.fontFamily) === family(inputStyle.fontFamily) &&
-				family(inputStyle.fontFamily) === family(metrics.fontFamily) &&
+			family(inputStyle.fontFamily) === family(metrics.fontFamily) &&
 				inputStyle.fontSize === `${metrics.fontSize}px` &&
-				compositionStyle.fontSize === `${metrics.fontSize}px` &&
-				inputStyle.lineHeight === `${metrics.charHeight}px` &&
-				compositionStyle.lineHeight === `${metrics.charHeight}px`,
-			`composition text does not match the terminal input font metrics (${compositionStyle?.fontFamily} / ${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize}, line ${inputStyle.lineHeight}/${compositionStyle?.lineHeight} vs ${metrics.charHeight}px)`,
+				inputStyle.lineHeight === `${metrics.charHeight}px`,
+			`IME input does not match the terminal font metrics (${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize}, line ${inputStyle.lineHeight} vs ${metrics.charHeight}px)`,
 		);
-		// The composed text keeps its natural width (no per-cell spacing) under one continuous underline.
-		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
-		const textWidth = spans[0]?.getBoundingClientRect().width ?? 0;
+		// The composition is drawn like committed text: on a canvas, on the cell
+		// grid ("あ「A」さ" is 9 cells), so nothing moves when it is committed.
+		const drawn = composition?.querySelector("canvas");
 		expect(
-			// Width is not compared with the cells: a CJK monospace font can be exactly two cells wide.
-			spans.length === 1 && spans[0].textContent === "あ「A」さ" && textWidth > 0,
-			`composition is not one text run (${spans.length} spans, ${textWidth}px)`,
+			composition &&
+				getComputedStyle(composition).display === "block" &&
+				composition.children.length === 1 &&
+				drawn &&
+				Math.abs(drawn.getBoundingClientRect().width - metrics.charWidth * 9) < 0.5 &&
+				Math.abs(drawn.getBoundingClientRect().height - metrics.charHeight) < 0.5,
+			`composition is not drawn on the cell grid (${drawn?.getBoundingClientRect().width}px; 9 cells = ${metrics.charWidth * 9}px)`,
 		);
-		expect(getComputedStyle(spans[0]).textDecorationLine.includes("underline"), "composition underline is missing");
+		// One underline in the theme accent along the bottom, an opaque background
+		// (hiding WebKit's own marked-text underline), and no caret line.
+		const probe = document.createElement("span");
+		probe.style.color = "var(--accent)";
+		document.body.append(probe);
+		const accent = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
+		probe.remove();
+		const pixels = drawn!.getContext("2d")!;
+		const under = [...pixels.getImageData(Math.floor(drawn!.width / 2), drawn!.height - 1, 1, 1).data];
+		const corner = [...pixels.getImageData(0, 0, 1, 1).data];
+		expect(
+			under.slice(0, 3).every((value, index) => Math.abs(value - accent[index]!) <= 2) && corner[3] === 255,
+			`composition underline is not the theme accent or the background is not opaque (underline ${under}, accent ${accent}, corner ${corner})`,
+		);
 		expect(
 			composition &&
 				composition.getBoundingClientRect().right <= host.getBoundingClientRect().right + 1 &&
@@ -181,23 +285,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		input.dispatchEvent(new Event("scroll"));
 		await sleep(20);
-		const caret = composition?.querySelector<HTMLElement>(".terminal-ime-caret");
 		expect(
 			composition &&
 				composition.scrollLeft > 0 &&
 				Math.abs(composition.scrollLeft - (composition.scrollWidth - composition.clientWidth)) < 1,
 			`composition did not scroll to its end (${composition?.scrollLeft}/${(composition?.scrollWidth ?? 0) - (composition?.clientWidth ?? 0)})`,
-		);
-		const caretBox = caret?.getBoundingClientRect();
-		const compositionBox = composition?.getBoundingClientRect();
-		expect(
-			caret &&
-				Math.abs(Number.parseFloat(caret.style.left) - textWidth) < 0.5 &&
-				caretBox &&
-				compositionBox &&
-				caretBox.left >= compositionBox.left &&
-				caretBox.right <= compositionBox.right + 1,
-			"composition caret is not visible at the input selection",
 		);
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
@@ -315,7 +407,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is one underlined run and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {

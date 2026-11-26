@@ -8,6 +8,7 @@
 // so both the pending text and the candidate window appear at the cursor.
 
 import type { Terminal } from "ghostty-web";
+import { glyphX, rendererMetrics } from "./terminal-glyphs";
 
 export interface TerminalInput {
 	focus(): void;
@@ -26,6 +27,8 @@ export interface TerminalInput {
 const WIDE_CHARACTER =
 	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F200}-\u{1F2FF}\u{20000}-\u{3FFFD}]|\p{Emoji_Presentation}/u;
 const WIDE_THEN_SPACE = new RegExp(`(${WIDE_CHARACTER.source}) `, "gu");
+const segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+const graphemes = (text: string): string[] => (segmenter ? Array.from(segmenter.segment(text), ({ segment }) => segment) : Array.from(text));
 /**
  * ghostty-web returns the second cell of a wide character as a space, so
  * "日本語" is copied as "日 本 語". Dropping the one space after each wide
@@ -36,7 +39,8 @@ export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$
 export function attachTerminalInput(
 	term: Terminal,
 	host: HTMLElement,
-	colors: { background: string; text: string },
+	/** Read on every use, so a theme switch applies to the next composition. */
+	colors: () => { background: string; text: string; accent: string },
 	isMac: boolean,
 ): TerminalInput {
 	const input = term.textarea;
@@ -62,53 +66,40 @@ export function attachTerminalInput(
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
 	let composing = false;
-	const composition = document.createElement("span");
+	// The composition is drawn on a canvas with the renderer's font, cell
+	// grid and glyph placement, so it looks exactly like the committed text.
+	const composition = document.createElement("div");
 	composition.className = "terminal-ime-composition";
 	composition.setAttribute("aria-hidden", "true");
-	const caret = document.createElement("span");
-	caret.className = "terminal-ime-caret";
-	caret.setAttribute("aria-hidden", "true");
-	Object.assign(caret.style, {
-		position: "absolute",
-		top: "20%",
-		height: "60%",
-		borderLeft: "1px solid currentColor",
-		pointerEvents: "none",
-	});
 	Object.assign(composition.style, {
 		position: "absolute",
 		display: "none",
 		pointerEvents: "none",
-		overflowX: "auto",
-		overflowY: "hidden",
-		scrollbarWidth: "none",
-		whiteSpace: "pre",
+		overflow: "hidden",
 	});
-	const text = document.createElement("span");
-	Object.assign(text.style, {
-		textDecoration: "underline",
-		textDecorationThickness: "1px",
-		textUnderlineOffset: "3px",
-	});
-	composition.append(text, caret);
+	const canvas = document.createElement("canvas");
+	canvas.style.display = "block";
+	composition.append(canvas);
 	host.append(composition);
 	input.wrap = "off";
 	let paneFocused = false;
 	let inputFocused = document.activeElement === input;
 	let cursorBlink = term.options.cursorBlink;
 
-	const cell = () => ({
-		width: term.renderer?.charWidth ?? 8,
-		height: term.renderer?.charHeight ?? 16,
-	});
+	const cell = () => rendererMetrics(term);
 
-	// Composed text is drawn in its natural width with one continuous
-	// underline, as in native text fields, rather than spread over cells.
+	const cellCount = (text: string) => {
+		let cells = 0;
+		for (const segment of graphemes(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
+		return cells;
+	};
+
+	// No caret is drawn; its offset only keeps the selection in view.
 	let caretOffset = 0;
 
 	const syncScroll = () => {
 		const maxScroll = Math.max(0, composition.scrollWidth - composition.clientWidth);
-		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + 2));
+		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + cell().width));
 	};
 
 	/** Move the (normally invisible) input onto the cursor cell. */
@@ -122,23 +113,41 @@ export function attachTerminalInput(
 		composition.style.left = input.style.left;
 		composition.style.top = input.style.top;
 		composition.style.height = `${height}px`;
-		composition.style.lineHeight = `${height}px`;
 	};
 
 	const renderComposition = () => {
-		text.textContent = input.value;
-		const node = text.firstChild;
-		const end = Math.min(input.selectionStart ?? input.value.length, input.value.length);
-		if (node && end > 0) {
-			const range = document.createRange();
-			range.setStart(node, 0);
-			range.setEnd(node, end);
-			caretOffset = range.getBoundingClientRect().width;
-		} else caretOffset = 0;
-		caret.style.left = `${caretOffset}px`;
+		const { width: cellWidth, height, baseline } = cell();
+		const segments = graphemes(input.value);
+		const textWidth = Math.max(1, cellCount(input.value)) * cellWidth;
+		const ratio = window.devicePixelRatio || 1;
+		canvas.width = Math.ceil(textWidth * ratio);
+		canvas.height = Math.ceil(height * ratio);
+		canvas.style.width = `${textWidth}px`;
+		canvas.style.height = `${height}px`;
+		const ctx = canvas.getContext("2d");
+		if (ctx) {
+			ctx.scale(ratio, ratio);
+			const { background, text, accent } = colors();
+			ctx.fillStyle = background;
+			ctx.fillRect(0, 0, textWidth, height);
+			ctx.font = `${term.options.fontSize}px ${term.options.fontFamily}`;
+			ctx.textBaseline = "alphabetic";
+			ctx.textAlign = "left";
+			ctx.fillStyle = text;
+			let x = 0;
+			for (const segment of segments) {
+				const span = WIDE_CHARACTER.test(segment) ? cellWidth * 2 : cellWidth;
+				ctx.fillText(segment, glyphX(ctx, segment, x, span === cellWidth ? 0 : span), baseline);
+				x += span;
+			}
+			// One continuous underline in the theme accent, as for the terminal cursor.
+			ctx.fillStyle = accent;
+			ctx.fillRect(0, height - 2, x, 2);
+		}
+		caretOffset = cellCount(input.value.slice(0, input.selectionStart ?? input.value.length)) * cellWidth;
 		// Fit the box to the text, up to the right edge of the terminal.
 		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
-		const width = `${Math.max(cell().width, Math.min(text.getBoundingClientRect().width + 2, available))}px`;
+		const width = `${Math.max(cellWidth, Math.min(textWidth, available))}px`;
 		input.style.width = width;
 		composition.style.left = input.style.left;
 		composition.style.width = width;
@@ -155,19 +164,16 @@ export function attachTerminalInput(
 			font: `${term.options.fontSize}px ${term.options.fontFamily}`,
 			// The font shorthand resets line-height; keep the cell height.
 			lineHeight: `${cell().height}px`,
-			color: visible ? "transparent" : colors.text,
-			background: colors.background,
+			color: visible ? "transparent" : colors().text,
+			background: colors().background,
 			textDecoration: "none",
 			outline: "none",
 		});
 		Object.assign(composition.style, {
 			display: visible ? "block" : "none",
 			zIndex: visible ? "4" : "",
-			font: input.style.font,
-			lineHeight: `${cell().height}px`,
-			color: colors.text,
 		});
-		if (!visible) text.textContent = "";
+		if (!visible) canvas.width = 0;
 	};
 
 	const onStart = () => {
