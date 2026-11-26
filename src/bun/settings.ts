@@ -4,6 +4,7 @@
 //   state    : ~/.verterm/state.json (last opened folder)
 //   session  : ~/.verterm/session.json (workspaces, splits, tabs)
 //   projects : ~/.verterm/projects.json (each folder's own layout)
+//   (terminal text kept between launches: ~/.verterm/scrollback/, see scrollback.ts)
 //
 // Smoke runs must not touch any of them: the functions that read or write a
 // file take `pristine`, except loadSession / saveSession, whose callers
