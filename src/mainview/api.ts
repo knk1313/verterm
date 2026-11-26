@@ -105,6 +105,13 @@ export const api = {
 			body: JSON.stringify(session),
 			keepalive: true,
 		}),
+	/** A terminal tab's text kept from the previous run (null if none, or the option is off). */
+	scrollback: (id: string) => request<{ text: string | null; savedAt: number | null }>("/api/scrollback", { id }),
+	/** Keep a terminal's text for the next run (ignored while the option is off). `keepalive` as for saveSession. */
+	saveScrollback: (id: string, text: string, keepalive = false) =>
+		request<{ saved: boolean }>("/api/scrollback", { id }, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), keepalive }),
+	/** Forget a terminal's text (its tab was closed). */
+	deleteScrollback: (id: string) => request("/api/scrollback", { id }, { method: "DELETE", keepalive: true }),
 	/** Tell the main process which tabs hold unsaved edits (it asks before quitting). */
 	reportUnsaved: (titles: string[]) =>
 		request("/api/unsaved", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ titles }) }),

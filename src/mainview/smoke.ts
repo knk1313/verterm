@@ -752,6 +752,110 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `layout restored from a snapshot, and again when the folder is reopened: ${restored}`;
 	});
 
+	await check("scrollback", async () => {
+		// Terminal text kept between launches (session.restoreScrollback). This run
+		// keeps it in a scratch folder of its own, never in ~/.verterm.
+		const session = boot.config.session;
+		const before = { restoreScrollback: session.restoreScrollback, scrollbackLines: session.scrollbackLines };
+		const setOption = async (on: boolean, lines = before.scrollbackLines) => {
+			session.restoreScrollback = on;
+			session.scrollbackLines = lines;
+			await api.saveConfig(boot.config);
+		};
+		const terminalsOf = (workspace: Workspace) => workspace.layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		const printLines = (tag: string, count: number) =>
+			isWindows ? `1..${count} | % { "${tag}_$_" }\r` : `for i in $(seq 1 ${count}); do echo ${tag}_$i; done\r`;
+		const savedText = async (id: string) => (await api.scrollback(id)).text;
+		const opened: Workspace[] = [];
+		const restore = (state: ReturnType<Workspace["layout"]["serialize"]>) => {
+			const copy = workspaces.create(boot.root, state).workspace;
+			opened.push(copy);
+			return copy;
+		};
+		const wide = `日本語_${marker}`;
+		try {
+			expect(!before.restoreScrollback, "terminal text is kept by default");
+			// Off: nothing is written, and nothing comes back.
+			const source = workspaces.create(boot.root).workspace;
+			opened.push(source);
+			source.layout.split("row");
+			await sleep(300);
+			const [left, right] = terminalsOf(source);
+			expect(left && right, `expected two terminals side by side, got ${terminalsOf(source).length}`);
+			await Promise.all([left, right].map((view) => withTimeout(view.whenReady, 30_000, "terminal ready")));
+			left.send(printLines("LEFT", 150));
+			left.send(`echo ${wide}\r`);
+			right.send(`echo RIGHT_ONLY_${marker}\r`);
+			await until("left output", () => left.output().includes(wide) && left.historyText()?.includes(wide), 20_000);
+			await until("right output", () => right.historyText()?.includes(`RIGHT_ONLY_${marker}`), 20_000);
+			expect((await left.saveScrollback()) === false, "a terminal's text was saved with the option off");
+			expect((await api.saveScrollback(left.scrollbackId, "secret")).saved === false, "the server kept text with the option off");
+
+			// On, with a cap of 100 lines.
+			await setOption(true, 100);
+			expect((await savedText(left.scrollbackId)) === null, "text sent while the option was off was kept");
+			expect((await left.saveScrollback()) && (await right.saveScrollback()), "the terminals' text was not saved");
+			const kept = (await savedText(left.scrollbackId)) ?? "";
+			const keptLines = kept.split("\n");
+			expect(keptLines.length <= 100, `kept ${keptLines.length} lines with a cap of 100`);
+			expect(kept.includes("LEFT_150") && !keptLines.includes("LEFT_1"), `the cap did not keep the last lines: ${JSON.stringify(keptLines.slice(0, 3))}`);
+			expect(kept.includes(wide), `wide characters did not survive: ${JSON.stringify(keptLines.find((line) => line.includes(marker)))}`);
+			expect(!(await savedText(right.scrollbackId))?.includes("LEFT_150"), "one terminal's text was saved under another's id");
+			// The server enforces the cap too, whatever the view sends.
+			await api.saveScrollback(right.scrollbackId, Array.from({ length: 500 }, (_, i) => `SERVER_${i}`).join("\n"));
+			const capped = ((await savedText(right.scrollbackId)) ?? "").split("\n");
+			expect(capped.length === 100 && capped[99] === "SERVER_499", `the server kept ${capped.length} lines, last ${capped[capped.length - 1]}`);
+			await right.saveScrollback();
+
+			// Restoring the layout puts each terminal's text back in its own tab, between markers.
+			const state = source.layout.serialize();
+			const copy = restore(state);
+			await sleep(300);
+			const [copyLeft, copyRight] = terminalsOf(copy);
+			expect(copyLeft && copyRight, "the restored layout has no two terminals");
+			await until("restored text", () => copyLeft.historyText()?.includes("LEFT_150") && copyRight.historyText()?.includes(`RIGHT_ONLY_${marker}`), 20_000);
+			const leftHistory = copyLeft.historyText() ?? "";
+			const rightHistory = copyRight.historyText() ?? "";
+			expect(!leftHistory.includes("RIGHT_ONLY") && !rightHistory.includes("LEFT_150"), "restored text went to the wrong tab");
+			expect(/── 前回のセッション（.*に保存） ──/.test(leftHistory) && leftHistory.includes("── ここまで前回のセッション ──"), "the restored text has no marker lines");
+			expect(leftHistory.includes(wide), "wide characters were not restored as they were");
+			// A second copy of the same tab keeps its own text under a new id.
+			expect(copyLeft.scrollbackId !== left.scrollbackId, "two open tabs share one saved text");
+			workspaces.switchTo(copy);
+			await shot("terminal-scrollback-restored");
+
+			// Closing a tab drops its saved text.
+			source.layout.closeView(left);
+			let deleted = false;
+			for (let tries = 0; tries < 20 && !deleted; tries++) {
+				await sleep(150);
+				deleted = (await savedText(left.scrollbackId)) === null;
+			}
+			expect(deleted, "a closed tab's text is still kept");
+
+			// Turning the option off deletes everything kept.
+			expect(await savedText(right.scrollbackId), "the open tab's text is missing");
+			await setOption(false);
+			await setOption(true, 100);
+			expect((await savedText(right.scrollbackId)) === null, "turning the option off did not delete the kept text");
+
+			// Off: a restored layout shows no old text.
+			await right.saveScrollback();
+			await setOption(false);
+			const plain = restore(source.layout.serialize());
+			// Old text would be written before the shell is connected, i.e. before "ready".
+			await sleep(300);
+			await Promise.all(terminalsOf(plain).map((view) => withTimeout(view.whenReady, 30_000, "terminal ready")));
+			const shown = terminalsOf(plain).map((view) => view.historyText() ?? "").join("\n");
+			expect(!shown.includes("前回のセッション") && !shown.includes(`RIGHT_ONLY_${marker}`), "old text came back with the option off");
+			return `capped at 100 lines (view and server); restored into the matching tabs with markers; "${wide}" intact; closing a tab and turning the option off delete the text; nothing kept or shown while off`;
+		} finally {
+			for (const workspace of opened) workspaces.close(workspace);
+			await setOption(before.restoreScrollback, before.scrollbackLines);
+			workspaces.switchTo(first);
+		}
+	});
+
 	await check("tabs", async () => {
 		// The viewer pane holds sample.md and sample.pdf at this point.
 		const views = layout.views();

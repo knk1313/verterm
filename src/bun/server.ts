@@ -28,6 +28,7 @@ import { RootRegistry } from "./roots";
 import { claudeHooksRegistered, enableClaudeHooks } from "./agent-hooks";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
+import { capScrollback, isScrollbackId, scrollbackEnabled, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
@@ -59,6 +60,8 @@ export interface ServerOptions {
 	/** The panes and tabs last used in a folder, and the hook that records them. */
 	projectLayout: (path: string) => LayoutState | null;
 	saveProjects: (workspaces: SessionState["workspaces"]) => void;
+	/** Terminal text kept between launches (used only while session.restoreScrollback is on). */
+	scrollback: ScrollbackStore;
 }
 
 const json = (value: unknown, status = 200) =>
@@ -321,6 +324,33 @@ export function startServer(options: ServerOptions) {
 				}
 				const session: RestoredSession = { ...saved, workspaces, active };
 				return json({ session: workspaces.length > 0 ? session : null });
+			}
+
+			case "/api/scrollback": {
+				// A terminal tab's text from the previous run. Tabs are named by a
+				// random id (checked by the store: no path can be formed from it).
+				const id = query.get("id") ?? "";
+				if (!isScrollbackId(id)) return fail(400, "bad id");
+				if (request.method === "DELETE") {
+					options.scrollback.delete(id);
+					return json({ ok: true });
+				}
+				// With the option off nothing is written or handed out (what was kept is deleted when it is turned off).
+				const enabled = scrollbackEnabled(config);
+				if (request.method === "PUT") {
+					const body = (await request.json()) as { text?: unknown };
+					if (typeof body?.text !== "string") return fail(400, "bad text");
+					if (!enabled) return json({ saved: false });
+					try {
+						options.scrollback.write(id, capScrollback(body.text, config.session.scrollbackLines));
+					} catch (error) {
+						console.error("[verterm] could not save a terminal's text:", error);
+						return fail(500, "could not save");
+					}
+					return json({ saved: true });
+				}
+				const saved = enabled ? options.scrollback.read(id) : null;
+				return json(saved ?? { text: null, savedAt: null });
 			}
 
 			case "/api/unsaved": {

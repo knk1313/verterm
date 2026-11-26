@@ -31,6 +31,9 @@ export default defineConfig({
 	},
 	session: {
 		restore: true,
+		// ターミナルの文字も保存して戻すか。出力には秘密情報が含まれ得るため、既定ではオフ
+		restoreScrollback: false,
+		scrollbackLines: 1000, // 1つのターミナルにつき保存する行数（最大 10000）
 	},
 	notifications: {
 		desktop: true,

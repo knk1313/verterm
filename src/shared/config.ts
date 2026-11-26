@@ -42,6 +42,14 @@ export interface VertermConfig {
 	session: {
 		/** Reopen the previous workspaces, splits and tabs on launch. */
 		restore: boolean;
+		/**
+		 * Also keep each terminal's text (the normal screen, plain text) and show
+		 * it again in the same tab. Off by default: output can hold secrets.
+		 * Turning it off deletes what was kept (see src/bun/scrollback.ts).
+		 */
+		restoreScrollback: boolean;
+		/** How many of a terminal's last lines are kept (at most 10000). */
+		scrollbackLines: number;
 	};
 	notifications: {
 		/** Also show agent notifications as desktop (OS) notifications. */
@@ -103,6 +111,9 @@ export function defineConfig(config: VertermConfig): VertermConfig {
 }
 
 /** Equal as JSON: the same data, whatever objects hold it. */
+/** Lines of a terminal's text kept between launches at most (session.scrollbackLines is capped to it). */
+export const MAX_SCROLLBACK_LINES = 10_000;
+
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Recursively merge `over` into `base`. Arrays and scalars are replaced. */
@@ -163,7 +174,12 @@ export function configOverrides(defaults: unknown, config: unknown): unknown {
 
 /** One tab as remembered between launches. */
 export type TabState =
-	| { kind: "terminal"; cwd: string | null }
+	| {
+			kind: "terminal";
+			cwd: string | null;
+			/** Random id naming the tab's saved text (session.restoreScrollback). Absent in sessions saved before it existed. */
+			id?: string;
+	  }
 	| { kind: "file" | "diff"; path: string }
 	| { kind: "browser"; url: string };
 

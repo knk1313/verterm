@@ -1,7 +1,7 @@
 // Main process: start the local backend, open the window.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
@@ -10,7 +10,8 @@ import { installApplicationMenu } from "./menu";
 import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
-import { migrateLegacyHome } from "./verterm-home";
+import { migrateLegacyHome, VERTERM_HOME } from "./verterm-home";
+import { ScrollbackStore, scrollbackEnabled, scrollbackIds } from "./scrollback";
 import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
@@ -22,6 +23,8 @@ const smoke = process.env.VERTERM_SMOKE === "1";
 const SMOKE_TIMEOUT_MS = 240_000;
 
 function finishSmoke(report: SmokeReport) {
+	// Before the result is out: the smoke script may end the app as soon as it has it.
+	scrollback.clear();
 	console.log(`VERTERM_SMOKE_RESULT ${JSON.stringify(report)}`);
 	const out = process.env.VERTERM_SMOKE_OUT;
 	if (out) {
@@ -51,11 +54,31 @@ extendPath();
 const config = loadConfig(smoke);
 const workspace = initialWorkspace(config, smoke);
 
+// Terminal text kept between launches. Smoke runs keep theirs in a scratch
+// folder of their own (removed as they exit), never in ~/.verterm.
+const scrollback = new ScrollbackStore(smoke ? mkdtempSync(join(tmpdir(), "verterm-smoke-scrollback-")) : join(VERTERM_HOME, "scrollback"));
+if (smoke) {
+	process.on("exit", () => scrollback.clear());
+} else {
+	try {
+		// Off: nothing may stay behind (also when config.json was edited by hand).
+		// On: only the tabs of the saved session are wanted; the rest were closed.
+		if (scrollbackEnabled(config)) scrollback.prune(scrollbackIds(loadSession()));
+		else scrollback.clear();
+	} catch (error) {
+		console.error("[verterm] could not tidy the saved terminal text:", error);
+	}
+}
+
 const server = startServer({
 	config,
 	defaults: defaultConfig(),
 	configError: configProblem(),
-	updateConfig: (edited) => updateConfig(config, edited, smoke),
+	updateConfig: (edited) => {
+		updateConfig(config, edited, smoke);
+		// Turning the option off deletes what was kept, at once.
+		if (!scrollbackEnabled(config)) scrollback.clear();
+	},
 	root: workspace,
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
 	token: crypto.randomUUID().replaceAll("-", ""),
@@ -85,6 +108,7 @@ const server = startServer({
 	setUnsaved,
 	projectLayout: (path) => projectLayout(path, smoke),
 	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
+	scrollback,
 });
 
 installApplicationMenu();
