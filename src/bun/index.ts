@@ -7,6 +7,7 @@ import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { installApplicationMenu } from "./menu";
 import { installAgentHook } from "./agent-hooks";
+import { extendPath } from "./path-env";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
 import { defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
@@ -36,6 +37,7 @@ async function pickFolder(): Promise<string | null> {
 	return isDirectory(choice) ? choice : null;
 }
 
+extendPath();
 const config = loadConfig(smoke);
 const workspace = initialWorkspace(config, smoke);
 

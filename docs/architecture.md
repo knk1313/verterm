@@ -30,6 +30,7 @@ src/bun/                 メインプロセス（Bun）
   usage/                 AI の使用量（Claude、Codex、Copilot ごとに、ログと gh から集める）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  path-env.ts            Finder から起動したときに足りない PATH を補う
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
   osc.ts                 通知とフォルダー変更のエスケープシーケンスの検出
   locale.ts              シェルの文字コード（UTF-8）と、出力を文字の境界で区切る処理
