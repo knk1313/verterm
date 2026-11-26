@@ -5,7 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -195,6 +195,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
 		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
+	});
+
+	await check("scrollback-lines", async () => {
+		// The setting counts lines; ghostty-web takes bytes (see scrollbackBytes in
+		// terminal.ts). Print more lines than the setting: a line well back must still be there.
+		const setting = boot.config.terminal.scrollback;
+		const printed = setting + 100;
+		// historyText() reads at most MAX_SCROLLBACK_LINES (the restore cap), so look no further back.
+		const back = Math.min(setting, MAX_SCROLLBACK_LINES) - 500;
+		terminal.send(isWindows ? `1..${printed} | % { "sbl-$_" }\r` : `seq -f 'sbl-%g' 1 ${printed}\r`);
+		await until("lines printed", () => terminal.historyText()?.includes(`sbl-${printed}`), 60_000);
+		const kept = (terminal.historyText() ?? "").split("\n").map((line) => line.trim());
+		const oldest = kept.find((line) => line.startsWith("sbl-"));
+		const charWidth = terminal.fontMetrics()?.charWidth ?? 0;
+		const columns = charWidth ? Math.floor(terminal.el.querySelector<HTMLElement>(".terminal-host")!.clientWidth / charWidth) : "?";
+		expect(kept.includes(`sbl-${printed - back}`), `the line printed ${back} lines back is gone (setting ${setting}; about ${columns} columns, the setting holds up to 200; oldest kept ${oldest})`);
+		return `${printed} lines printed with the setting at ${setting}: the one ${back} lines back is kept (oldest read ${oldest})`;
 	});
 
 	await check("terminal-input", async () => {
@@ -724,10 +741,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const fullMs = Math.round(performance.now() - started);
 		terminal.finder.close();
 		expect(none === 0, `found ${none} matches for text that was never printed`);
-		// ghostty-web keeps a few hundred lines with the default setting (it is a
-		// size, not a line count). Generous ceiling: this guards against regressions.
+		// The whole setting's worth of lines is kept (see scrollbackBytes in
+		// terminal.ts) and searched. Generous ceiling: this guards against regressions.
 		const scanned = terminal.finder.scanned();
-		expect(scanned >= 300, `only ${scanned} lines were searched after printing ${lines}`);
+		expect(scanned >= boot.config.terminal.scrollback, `only ${scanned} lines were searched after printing ${lines}`);
 		expect(fullMs < 500, `searching ${scanned} lines took ${fullMs} ms`);
 		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
 	});
