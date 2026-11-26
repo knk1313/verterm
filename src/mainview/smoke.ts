@@ -1430,7 +1430,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(JSON.stringify(read) === '{"keys":{"closeTab":["cmd+e"]}}', `config file filter kept ${JSON.stringify(read)}`);
 		expect(boot.configError === null, `smoke run reports a config problem: ${boot.configError}`);
 		// Smoke runs show sample data: they never report (or touch) the user's Claude Code settings.
-		expect((await api.agentHooks()).claude === false, "agent hooks report the user's Claude Code settings in a smoke run");
+		const hooks = await api.agentHooks();
+		expect(hooks.claude === false && hooks.codex === false, `agent hooks report the user's own Claude Code / Codex settings in a smoke run: ${JSON.stringify(hooks)}`);
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
 		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
@@ -1863,9 +1864,108 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
 	});
 
+	await check("codex-state", async () => {
+		expect(second, "no second workspace");
+		// The hook script is POSIX only, and nothing is registered on Windows (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (the agent hook is a shell script)";
+		const { workspace } = second;
+		// Registration, into the made-up $CODEX_HOME of scripts/smoke.mjs (twice: the second changes nothing).
+		const result = await api.smokeCodexHooks();
+		expect(result.written[0]?.length === 2 && result.written[1]?.length === 0, `registration wrote ${JSON.stringify(result.written)}`);
+		expect(result.registered, "registered hooks are not recognised as registered");
+		for (const kept of ["# my Codex settings (keep this comment)", 'model = "gpt-5.5"', "notifications = true # inline comment", '[hooks.state."/somewhere/hooks.json:stop:0:0"]', 'trusted_hash = "sha256:0123"', '[profiles.fast]\nmodel = "gpt-5.5-mini"']) {
+			expect(result.config.includes(kept), `config.toml lost ${JSON.stringify(kept)}:\n${result.config}`);
+		}
+		const argv = result.notify as string[];
+		expect(
+			Array.isArray(argv) && argv.length === 5 && argv[0]!.endsWith("/agent-hook.sh") && argv[1] === "codex" && argv[2] === "notify" && argv[3]!.endsWith("/prev-notify.sh") && argv[4] === "--from-codex",
+			`notify is ${JSON.stringify(argv)}`,
+		);
+		const events = result.hooks.hooks ?? {};
+		for (const event of ["UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"]) {
+			expect(events[event]?.some((entry) => entry.hooks?.some((hook) => /agent-hook\.sh'? codex \w+$/.test(hook.command ?? ""))), `hooks.json has no hook for ${event}`);
+		}
+		expect(events.Stop?.[0]?.hooks?.[0]?.command === "echo user-hook", "the user's own Stop hook was not kept first");
+		// Codex just installed: no folder, no config.toml, no hooks.json yet.
+		const fresh = await api.smokeCodexHooks(true);
+		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
+		const freshNotify = fresh.notify as string[];
+		expect(Array.isArray(freshNotify) && freshNotify.length === 3 && freshNotify[2] === "notify", `notify in a new config.toml is ${JSON.stringify(freshNotify)}`);
+
+		// Two panes in the background workspace: only the one Codex reports from changes.
+		workspaces.switchTo(workspace);
+		workspace.layout.split("row");
+		const paneA = second.terminal;
+		const paneB = await until("a second terminal", () => workspaces.terminals(workspace).find((view) => view !== paneA));
+		let row = "";
+		let setsidChecked = "a hook without a terminal (setsid) -> only pane B";
+		try {
+			await withTimeout(paneB.whenReady, 30_000, "second pane ready");
+			workspaces.switchTo(first);
+			await sleep(300);
+			const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+			const tail = (pane: TerminalTab) => JSON.stringify(pane.output().slice(-300));
+			// What Codex runs after a turn: the notify command, with its JSON appended (in the terminal Codex runs in).
+			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": "t1", "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
+			// Two turns, 4 s apart (with notify alone nothing comes between them): each is a notice.
+			const notify = [...argv, payload].map(quote).join(" ");
+			const noticesFrom = (pane: TerminalTab) => workspaces.notifications.notices.filter((each) => each.view === pane).length;
+			const earlier = noticesFrom(paneA); // the Claude Code checks above report from this terminal too
+			paneA.send(`${notify}; sleep 4; ${notify}; sleep 10\r`);
+			await until("pane A reports done", () => paneA.status?.agentState?.agent === "codex" && paneA.status.agentState.state === "done");
+			await sleep(500);
+			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
+			await until("the user's own notify command ran", () => paneA.output().includes('PREV-NOTIFY[--from-codex {"type":"agent-turn-complete"'));
+			const attention = workspace.layout.attentionViews();
+			expect(attention.includes(paneA) && !attention.includes(paneB), "the reporting pane is not the only one marked");
+			const notice = workspaces.notifications.latestUnread(workspace);
+			expect(notice?.view === paneA && notice.body === "Codex の応答が終わりました", `notice: ${JSON.stringify(notice && { body: notice.body, fromA: notice.view === paneA })}`);
+			row = await until("the sidebar shows Codex's state", () => {
+				const text = [...document.querySelectorAll(".workspace")].find((each) => !each.classList.contains("active"))?.querySelector(".workspace-meta.status")?.textContent ?? "";
+				return text.includes("Codex · 完了") ? text : null;
+			});
+			await until("the second turn is a notice too", () => noticesFrom(paneA) === earlier + 2, 10_000).catch((error: Error) => {
+				throw new Error(`${error.message} (${noticesFrom(paneA) - earlier} notices, state ${JSON.stringify(paneA.status?.agentState)}, pane A: ${tail(paneA)})`);
+			});
+			expect(noticesFrom(paneB) === 0, "pane B has a notice of pane A's");
+			// What a Codex hook runs: in a session of its own, without a terminal (Codex
+			// starts hooks with setsid), with the hook's JSON on stdin. It must still reach pane B.
+			const setsid =
+				"import os,subprocess,sys; pid=os.fork(); " +
+				'(os.setsid(), os._exit(subprocess.run(sys.argv[1:], input=b"{}").returncode)) if pid==0 else os.waitpid(pid,0)';
+			// python3 stands in for setsid (not on macOS); without it this part is skipped.
+			paneB.send(`if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(argv[0]!)} codex waiting; echo hook-''ran; sleep 8; else echo no-''python3; fi\r`);
+			const python = await until("the hook ran or python3 is missing", () => (tail(paneB).includes("hook-ran") ? "yes" : tail(paneB).includes("no-python3") ? "no" : null));
+			if (python === "no") setsidChecked = "a hook without a terminal not checked (no python3)";
+			else {
+				try {
+					await until("pane B reports waiting", () => paneB.status?.agentState?.agent === "codex" && paneB.status.agentState.state === "waiting");
+				} catch (error) {
+					throw new Error(`${(error as Error).message}; pane B: ${tail(paneB)}`);
+				}
+			}
+			expect(paneA.status?.agentState?.state === "done", `pane A changed to ${JSON.stringify(paneA.status?.agentState)}`);
+			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
+			workspaces.notifications.forget((each) => each.owner === workspace);
+			workspaces.switchTo(workspace);
+			await until("the row leads with Codex's state", () =>
+				document.querySelector(".workspace.active .workspace-line")?.querySelector(".workspace-meta.status")?.textContent?.includes("Codex · 入力待ち"),
+			);
+			await shot("sidebar-codex");
+			workspaces.switchTo(first);
+			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
+		} finally {
+			paneB.send("\x03exit\r");
+			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
+		}
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+	});
+
 	await check("notifications", async () => {
 		expect(second, "no second workspace");
 		const { workspace, terminal: shell } = second;
+		// The agent checks above leave notices of their own: start from none.
+		workspaces.notifications.forget(() => true);
 		workspaces.switchTo(first); // the notifying terminal is now in the background
 		await sleep(300);
 		shell.send(

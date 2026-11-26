@@ -113,7 +113,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 	};
 	api.agentHooks().then(
 		(result) => {
-			editor.hooksRegistered = result.claude;
+			editor.hooksRegistered = result;
 			if (close) draw();
 		},
 		() => {},

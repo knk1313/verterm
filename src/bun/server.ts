@@ -9,8 +9,9 @@
 // request must carry the per-launch random token, and the Host header must be
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
-import { stat } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
 	FileStat,
@@ -25,7 +26,8 @@ import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
-import { claudeHooksRegistered, enableClaudeHooks } from "./agent-hooks";
+import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks } from "./agent-hooks";
+import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
@@ -126,6 +128,9 @@ async function serveStatic(viewsDir: string, pathname: string): Promise<Response
 
 export function startServer(options: ServerOptions) {
 	const { config } = options;
+	// Ask the login shell for $CODEX_HOME now (once, cached), so the settings'
+	// hook buttons need not wait for it. Never in a smoke or demo run.
+	if (!options.smoke && !options.demo) void codexHome().catch(() => {});
 	const roots = new RootRegistry();
 	const firstRoot = roots.add(options.root);
 
@@ -241,12 +246,21 @@ export function startServer(options: ServerOptions) {
 			}
 
 			case "/api/agent-hooks": {
-				// Edits the user's Claude Code settings: only on their click, never in a smoke run.
-				if (!isPost) return json({ claude: options.demo ? false : await claudeHooksRegistered() });
+				// Edits the user's Claude Code / Codex settings: only on their click, never in a smoke run.
+				// Side by side: finding Codex's folder may wait for a login shell (see codexHome).
+				const registered = async () => {
+					if (options.demo) return { claude: false, codex: false };
+					const [claude, codex] = await Promise.all([claudeHooksRegistered(), codexHooksRegistered()]);
+					return { claude, codex };
+				};
+				if (!isPost) return json(await registered());
 				if (options.demo) return fail(400, "見本の表示中は登録しません");
+				const { agent } = (await request.json().catch(() => ({}))) as { agent?: unknown };
 				try {
-					await enableClaudeHooks();
-					return json({ claude: true });
+					if (agent === "codex") await enableCodexHooks();
+					else if (agent === "claude") await enableClaudeHooks();
+					else return fail(400, "bad agent");
+					return json(await registered());
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));
 				}
@@ -365,6 +379,36 @@ export function startServer(options: ServerOptions) {
 				if (!isPost || !options.smoke) return fail(404, "not found");
 				options.onSmokeReport((await request.json()) as SmokeReport);
 				return json({ ok: true });
+			}
+
+			case "/api/smoke/codex-hooks": {
+				// Registers the hook with the made-up Codex folder scripts/smoke.mjs sets
+				// up ($CODEX_HOME in a temporary folder), never with the user's ~/.codex.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const home = process.env.CODEX_HOME ?? "";
+				const temp = await realpath(tmpdir()).catch(() => tmpdir());
+				const real = await realpath(home).catch(() => "");
+				if (!real.startsWith(temp + sep) || home.includes("'")) {
+					return fail(400, "CODEX_HOME is not a temporary folder");
+				}
+				// `fresh`: a Codex folder that does not exist yet (no config.toml, no hooks.json).
+				const { fresh } = (await request.json().catch(() => ({}))) as { fresh?: unknown };
+				const folder = fresh === true ? join(home, "fresh", "codex") : home;
+				const hookPath = join(folder, "agent-hook.sh");
+				const target = { home: folder, hookPath, hookCommand: `'${hookPath}'` };
+				try {
+					const written = [await enableCodexHooks(target), await enableCodexHooks(target)];
+					const config = await Bun.file(join(folder, "config.toml")).text();
+					return json({
+						written,
+						registered: await codexHooksRegistered(target),
+						config,
+						notify: parseToml(config)?.notify,
+						hooks: JSON.parse(await Bun.file(join(folder, "hooks.json")).text()),
+					});
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
 			}
 
 			case "/api/smoke/scrollback": {

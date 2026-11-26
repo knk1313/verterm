@@ -82,6 +82,38 @@ const outside = join(claudeDir, "outside.jsonl");
 writeFileSync(outside, jsonl(prompt, toolUse));
 if (!isWindows) symlinkSync(outside, join(transcripts, "link.jsonl"));
 
+// A Codex folder of its own ($CODEX_HOME), with settings of the kind a user
+// already has: a commented config.toml with a notify command of their own (a
+// script that prints what it was called with), a table of trusted hooks, and a
+// hooks.json with a hook of their own. The "codex-state" check registers
+// verTerm's hook here and checks that all of it is kept; ~/.codex is not touched.
+const codexDir = mkdtempSync(join(tmpdir(), "verterm-smoke-codex-"));
+process.on("exit", () => rmSync(codexDir, { recursive: true, force: true }));
+const previousNotify = join(codexDir, "prev-notify.sh");
+writeFileSync(previousNotify, "#!/bin/sh\nprintf 'PREV-NOTIFY[%s]\\n' \"$*\"\n", { mode: 0o755 });
+writeFileSync(
+	join(codexDir, "config.toml"),
+	[
+		"# my Codex settings (keep this comment)",
+		'model = "gpt-5.5"',
+		"notify = [",
+		`  ${JSON.stringify(previousNotify)}, # my own notifier`,
+		'  "--from-codex",',
+		"]",
+		"",
+		"[tui]",
+		"notifications = true # inline comment",
+		"",
+		'[hooks.state."/somewhere/hooks.json:stop:0:0"]',
+		'trusted_hash = "sha256:0123"',
+		"",
+		"[profiles.fast]",
+		'model = "gpt-5.5-mini"',
+		"",
+	].join("\n"),
+);
+writeFileSync(join(codexDir, "hooks.json"), `${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-hook" }] }] } }, null, 2)}\n`);
+
 rmSync(resultFile, { force: true });
 // Screenshots of key screens (macOS): look at them after a change to the UI.
 const shotsDir = join(root, "smoke-shots");
@@ -97,6 +129,7 @@ const child = spawn(launcher, [], {
 		VERTERM_SMOKE_SHOTS: shotsDir,
 		VERTERM_WORKSPACE: join(root, "samples"),
 		CLAUDE_CONFIG_DIR: claudeDir,
+		CODEX_HOME: codexDir,
 		VERTERM_SMOKE_TRANSCRIPTS: transcripts,
 		VERTERM_SMOKE_OUTSIDE: outside,
 	},
