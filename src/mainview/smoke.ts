@@ -208,7 +208,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await until("lines printed", () => terminal.historyText()?.includes(`sbl-${printed}`), 60_000);
 		const kept = (terminal.historyText() ?? "").split("\n").map((line) => line.trim());
 		const oldest = kept.find((line) => line.startsWith("sbl-"));
-		expect(kept.includes(`sbl-${printed - back}`), `the line printed ${back} lines back is gone (setting ${setting}; oldest kept ${oldest})`);
+		const charWidth = terminal.fontMetrics()?.charWidth ?? 0;
+		const columns = charWidth ? Math.floor(terminal.el.querySelector<HTMLElement>(".terminal-host")!.clientWidth / charWidth) : "?";
+		expect(kept.includes(`sbl-${printed - back}`), `the line printed ${back} lines back is gone (setting ${setting}; about ${columns} columns, the setting holds up to 200; oldest kept ${oldest})`);
 		return `${printed} lines printed with the setting at ${setting}: the one ${back} lines back is kept (oldest read ${oldest})`;
 	});
 
