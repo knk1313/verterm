@@ -30,7 +30,12 @@ const WIDE_THEN_SPACE =
  */
 export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$1");
 
-export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
+export function attachTerminalInput(
+	term: Terminal,
+	host: HTMLElement,
+	colors: { background: string; text: string },
+	isMac: boolean,
+): TerminalInput {
 	const input = term.textarea;
 	if (!input) {
 		let paneFocused = false;
@@ -116,6 +121,23 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
 	const onHostFocus = () => input.focus({ preventScroll: true });
+	// ghostty-web's DOM paste handler sends clipboard text directly to onData,
+	// skipping Terminal.paste() and its bracketed-paste handling.
+	const onPaste = (event: ClipboardEvent) => {
+		const text = event.clipboardData?.getData("text/plain") || event.clipboardData?.getData("text");
+		if (!text) return;
+		event.preventDefault();
+		event.stopPropagation();
+		term.paste(text);
+	};
+	// On macOS, Ctrl+V is an application shortcut (e.g. Claude Code's image
+	// paste), not the system's text-paste shortcut. Forward its control byte.
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (!isMac || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.code !== "KeyV") return;
+		event.preventDefault();
+		event.stopPropagation();
+		term.input("\x16", true);
+	};
 	// Belt and braces: the host must never scroll, whatever ends up inside it.
 	const onScroll = () => {
 		host.scrollLeft = 0;
@@ -152,6 +174,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	input.addEventListener("focus", onFocus);
 	input.addEventListener("blur", onBlur);
 	host.addEventListener("focus", onHostFocus);
+	host.addEventListener("paste", onPaste, true);
+	host.addEventListener("keydown", onKeyDown, true);
 	host.addEventListener("scroll", onScroll);
 	host.addEventListener("copy", onCopy);
 	host.addEventListener("cut", onCopy);
@@ -185,6 +209,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			input.removeEventListener("focus", onFocus);
 			input.removeEventListener("blur", onBlur);
 			host.removeEventListener("focus", onHostFocus);
+			host.removeEventListener("paste", onPaste, true);
+			host.removeEventListener("keydown", onKeyDown, true);
 			host.removeEventListener("scroll", onScroll);
 			host.removeEventListener("copy", onCopy);
 			host.removeEventListener("cut", onCopy);
