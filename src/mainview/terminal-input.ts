@@ -19,10 +19,12 @@ export interface TerminalInput {
 }
 
 // Wide terminal characters: Hangul, CJK, full-width forms, and emoji.
+// Emoji count as wide only when they are shown as emoji by default
+// (Emoji_Presentation, East Asian Width W): U+1F321 and its kind stay narrow.
 // U+FE0F (emoji presentation) is left out on purpose: it would make the copy
 // correction drop a real space typed after "❤️", and count "©️" as two cells.
 const WIDE_CHARACTER =
-	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F200}-\u{1F2FF}\u{20000}-\u{3FFFD}]|\p{Emoji_Presentation}/u;
 const WIDE_THEN_SPACE = new RegExp(`(${WIDE_CHARACTER.source}) `, "gu");
 const segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
 	? new Intl.Segmenter(undefined, { granularity: "grapheme" })
@@ -63,7 +65,12 @@ const graphemes = (text: string): string[] => {
  */
 export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$1");
 
-export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
+export function attachTerminalInput(
+	term: Terminal,
+	host: HTMLElement,
+	colors: { background: string; text: string },
+	isMac: boolean,
+): TerminalInput {
 	const input = term.textarea;
 	if (!input) {
 		let paneFocused = false;
@@ -187,6 +194,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			width: visible ? `${cell().width}px` : "1px",
 			zIndex: visible ? "3" : "",
 			font: `${term.options.fontSize}px ${term.options.fontFamily}`,
+			// The font shorthand resets line-height; keep the cell height.
+			lineHeight: `${cell().height}px`,
 			color: visible ? "transparent" : colors.text,
 			background: colors.background,
 			textDecoration: "none",
@@ -196,6 +205,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			display: visible ? "flex" : "none",
 			zIndex: visible ? "4" : "",
 			font: input.style.font,
+			lineHeight: `${cell().height}px`,
 			color: colors.text,
 		});
 		if (!visible) composition.replaceChildren(caret);
@@ -227,6 +237,23 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
 	const onHostFocus = () => input.focus({ preventScroll: true });
+	// ghostty-web's DOM paste handler sends clipboard text directly to onData,
+	// skipping Terminal.paste() and its bracketed-paste handling.
+	const onPaste = (event: ClipboardEvent) => {
+		const text = event.clipboardData?.getData("text/plain") || event.clipboardData?.getData("text");
+		if (!text) return;
+		event.preventDefault();
+		event.stopPropagation();
+		term.paste(text);
+	};
+	// On macOS, Ctrl+V is an application shortcut (e.g. Claude Code's image
+	// paste), not the system's text-paste shortcut. Forward its control byte.
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (!isMac || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.code !== "KeyV") return;
+		event.preventDefault();
+		event.stopPropagation();
+		term.input("\x16", true);
+	};
 	// Belt and braces: the host must never scroll, whatever ends up inside it.
 	const onScroll = () => {
 		host.scrollLeft = 0;
@@ -264,6 +291,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	input.addEventListener("focus", onFocus);
 	input.addEventListener("blur", onBlur);
 	host.addEventListener("focus", onHostFocus);
+	host.addEventListener("paste", onPaste, true);
+	host.addEventListener("keydown", onKeyDown, true);
 	host.addEventListener("scroll", onScroll);
 	host.addEventListener("copy", onCopy);
 	host.addEventListener("cut", onCopy);
@@ -298,6 +327,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			input.removeEventListener("focus", onFocus);
 			input.removeEventListener("blur", onBlur);
 			host.removeEventListener("focus", onHostFocus);
+			host.removeEventListener("paste", onPaste, true);
+			host.removeEventListener("keydown", onKeyDown, true);
 			host.removeEventListener("scroll", onScroll);
 			host.removeEventListener("copy", onCopy);
 			host.removeEventListener("cut", onCopy);

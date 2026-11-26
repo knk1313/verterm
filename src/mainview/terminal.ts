@@ -29,7 +29,7 @@ export interface TerminalTab extends TabView {
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
 	/** Active renderer metrics used by the terminal-input smoke check. */
-	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number } | null;
+	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number; charHeight: number } | null;
 	/**
 	 * Which of our patches into ghostty-web's private fields took effect (for
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
@@ -160,7 +160,7 @@ export function createTerminalTab(
 		});
 		created = colors() as Record<string, string>;
 		term.open(host);
-		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
+		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text }, boot.platform === "darwin");
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
 		// Shift+Enter starts a new line instead of submitting (Claude Code and
@@ -260,7 +260,7 @@ export function createTerminalTab(
 		inputElement: () => term?.textarea ?? null,
 		fontMetrics: () =>
 			term?.renderer
-				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth }
+				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
 		hooked: () => ({
 			render: renderer !== null,
