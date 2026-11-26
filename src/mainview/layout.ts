@@ -748,10 +748,10 @@ export class PaneLayout {
 			...pane.tabs.map((tab) => {
 				const el = h(
 					"div.tab",
-					{ role: "tab", title: tab.view.path ?? tab.view.title },
+					{ role: "tab", title: tab.view.path ?? tab.view.title, "aria-selected": String(tab === pane.active) },
 					h("span.tab-icon", { html: tab.view.icon }),
 					h("span.tab-title", null, tab.view.title),
-					tab.attention ? h("span.tab-dot") : null,
+					tab.attention ? h("span.tab-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 					tab.view.dirty ? h("span.tab-dirty", { title: "未保存" }) : null,
 					h("button.tab-close", {
 						title: "閉じる",
