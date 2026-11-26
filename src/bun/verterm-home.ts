@@ -4,16 +4,16 @@
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 export const VERTERM_HOME = join(homedir(), ".verterm");
 
 /** Where the app kept the same files while it was called Green. Read once, by migrateLegacyHome, and never written. */
 export const LEGACY_HOME = join(homedir(), ".green");
 
-/** Write an executable script into ~/.verterm unless it is already there unchanged. Throws on failure. */
+/** Write an executable script (into ~/.verterm) unless it is already there unchanged. Throws on failure. */
 export async function installScript(path: string, script: string) {
-	await mkdir(VERTERM_HOME, { recursive: true });
+	await mkdir(dirname(path), { recursive: true });
 	if ((await readFile(path, "utf8").catch(() => "")) !== script) await writeFile(path, script, { mode: 0o755 });
 }
 

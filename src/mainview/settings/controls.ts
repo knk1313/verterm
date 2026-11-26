@@ -3,7 +3,7 @@
 // window's state) and returns fresh elements; the window redraws on change.
 
 import { isHexColor } from "../../shared/color";
-import { type ClientBootstrap, type VertermConfig, type KeyAction, sameJson } from "../../shared/config";
+import { type ClientBootstrap, type HookAgent, type VertermConfig, type KeyAction, sameJson } from "../../shared/config";
 import { THEMES } from "../../shared/themes";
 import { api } from "../api";
 import { h } from "../dom";
@@ -32,8 +32,8 @@ export interface SettingsEditor {
 	changed(): void;
 	/** Rebuild the window from the configuration. */
 	draw(): void;
-	/** Whether Claude Code's settings already call the agent hook (null: not known yet). */
-	hooksRegistered: boolean | null;
+	/** Whether each agent's settings already call the agent hook (null: not known yet). */
+	hooksRegistered: Record<HookAgent, boolean> | null;
 	/** Ends the shortcut recording in progress, if any. */
 	recording: (() => void) | null;
 }
@@ -80,13 +80,13 @@ function toggleControl(field: ValueField, value: unknown, set: (next: unknown) =
 
 /** Not a setting of verTerm's: a one-time registration in the agent's own settings. */
 function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
-	const registered = editor.hooksRegistered;
-	const button = h("button.settings-action", { "aria-label": field.label, "data-focus-key": "hooks", ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
+	const registered = editor.hooksRegistered?.[field.agent] ?? null;
+	const button = h("button.settings-action", { "aria-label": field.label, "data-focus-key": `hooks:${field.agent}`, ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
 	button.addEventListener("click", () => {
-		api.enableAgentHooks().then(
+		api.enableAgentHooks(field.agent).then(
 			(result) => {
-				editor.hooksRegistered = result.claude;
-				toast("登録しました。次に開く Claude Code から反映されます");
+				editor.hooksRegistered = result;
+				toast(field.agent === "codex" ? "登録しました。次に開く Codex で /hooks を開き、verTerm のフックを信頼してください" : "登録しました。次に開く Claude Code から反映されます");
 				editor.draw();
 			},
 			(error) => toast(error instanceof Error ? error.message : String(error), "error"),
@@ -165,7 +165,7 @@ function inputControl(editor: SettingsEditor, field: ValueField, value: unknown,
 /** The controls at the right of a field's row (every kind except the theme cards). */
 export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement[] {
 	// Nothing to reset here, but the empty slot keeps this button's right edge in line with the other rows.
-	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(field.label, "hooks", false, () => {})];
+	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(field.label, `hooks:${field.agent}`, false, () => {})];
 	const value = read(editor.config, field.at);
 	const base = read(editor.defaults, field.at);
 	const set = (next: unknown) => {

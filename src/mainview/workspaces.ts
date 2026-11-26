@@ -60,6 +60,8 @@ export class WorkspaceManager {
 	private notifyQueued = false;
 	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
 	private closeWarned = new Set<Workspace>();
+	/** The last agent state each terminal reported (see noticeAgentState). */
+	private agentStates = new WeakMap<TerminalTab, AgentState["state"] | null>();
 
 	constructor(
 		private boot: ClientBootstrap,
@@ -408,6 +410,7 @@ export class WorkspaceManager {
 	/** Shell integration: tab titles and the workspace's folder follow `cd`. */
 	private onTerminalStatus(workspace: Workspace, terminal: TerminalTab, status: TerminalStatus) {
 		if (status.cwd) workspace.layout.setTitle(terminal, status.cwd);
+		this.noticeAgentState(workspace, terminal, status.agentState);
 		// The workspace's folder (file tree, search, git) is where the shell is:
 		// the repository it is in, or else the directory itself, so the tree
 		// matches the folder named in the workspace's row. One exception: a
@@ -420,6 +423,22 @@ export class WorkspaceManager {
 			if (!settled) this.setRoot(workspace, target);
 		}
 		this.notify();
+	}
+
+	/**
+	 * An agent that reports (through its hooks) that it finished its turn or
+	 * waits for the user goes through the same path as an OSC 9 notification:
+	 * a notice, and the dot and ring on that terminal's tab and pane only (none
+	 * while the user is looking at it). Once per turn: "waiting" right after
+	 * "done" (Claude Code says so after sitting idle) adds nothing.
+	 */
+	private noticeAgentState(workspace: Workspace, terminal: TerminalTab, state: AgentState | null) {
+		const before = this.agentStates.get(terminal) ?? null;
+		this.agentStates.set(terminal, state?.state ?? null);
+		if (!state || state.state === before || state.state === "running" || before === "done") return;
+		const name = state.agent.replace(/^./, (first) => first.toUpperCase());
+		const body = state.state === "waiting" ? `${name} が入力を待っています` : `${name} の応答が終わりました`;
+		if (this.notifications.add(workspace, terminal, "", body)) workspace.layout.markAttention(terminal, workspace === this.active);
 	}
 
 	private setRoot(workspace: Workspace, root: RootInfo) {
