@@ -2035,6 +2035,31 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			"the new tab does not show the start page with a clock and a search box",
 		);
 		expect(cards.length === shortcuts.length, `start page shows ${cards.length} cards for ${shortcuts.length} shortcuts`);
+		// Cards line up with the search box at both ends: three on one row, or one per row when
+		// the pane is too narrow (never two and one). All the same size;
+		// and the content sits a little above the middle (more room below than above).
+		const boxRect = blank.el.querySelector<HTMLElement>(".browser-start-box")!.getBoundingClientRect();
+		const cardRects = cards.map((card) => card.getBoundingClientRect());
+		const oneRow = cardRects.every((rect) => Math.abs(rect.top - cardRects[0]!.top) < 1);
+		const stacked = cardRects.every((rect) => Math.abs(rect.left - boxRect.left) < 1 && Math.abs(rect.right - boxRect.right) < 1);
+		expect(cardRects.length < 2 || oneRow || stacked, `cards are neither on one row nor one per row: ${cardRects.map((rect) => `${Math.round(rect.left)},${Math.round(rect.top)}`).join(" ")}`);
+		if (cardRects.length === 3 && oneRow) {
+			const [left, , right] = cardRects as [DOMRect, DOMRect, DOMRect];
+			expect(
+				Math.abs(left.left - boxRect.left) < 1 && Math.abs(right.right - boxRect.right) < 1,
+				`cards span ${Math.round(left.left)}-${Math.round(right.right)}, the search box ${Math.round(boxRect.left)}-${Math.round(boxRect.right)}`,
+			);
+			expect(
+				cardRects.every((rect) => Math.abs(rect.width - left.width) < 1 && Math.abs(rect.height - left.height) < 1),
+				`cards differ in size: ${cardRects.map((rect) => `${Math.round(rect.width)}x${Math.round(rect.height)}`).join(", ")}`,
+			);
+		}
+		const pageRect = start!.getBoundingClientRect();
+		const head = blank.el.querySelector<HTMLElement>(".browser-start-head")!.getBoundingClientRect();
+		const last = cardRects.at(-1) ?? boxRect;
+		const above = head.top - pageRect.top;
+		const below = pageRect.bottom - last.bottom;
+		expect(above < below, `the start page's content sits low: ${Math.round(above)}px above, ${Math.round(below)}px below`);
 		await shot("browser-start");
 		expect(!blank.el.querySelector("electrobun-webview, iframe"), "a native page was created for an empty tab");
 		closeFront();
