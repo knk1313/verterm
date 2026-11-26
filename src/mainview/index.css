@@ -289,6 +289,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 /* Unfocused terminals are slightly dimmed, as in cmux. Previews are not:
    dimming would turn a white PDF page grey. */
 .pane:not(.focused) .terminal-view { opacity: 0.7; }
+/* A terminal has no viewer bar above it to clear. */
+.terminal-view > .find-bar { top: 8px; }
 
 /* ── Viewers ──────────────────────────────────────── */
 .viewer { display: flex; flex-direction: column; container-type: inline-size; }

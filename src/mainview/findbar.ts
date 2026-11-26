@@ -1,23 +1,49 @@
-// Find-in-page for rendered content (Markdown preview, PDF text layer, diffs).
-// Matches are painted with the CSS Custom Highlight API, so the DOM is never
-// modified. (The code editor uses CodeMirror's own search instead.)
+// Find bar: the search box, match counter and previous / next / close buttons.
+//
+// createFindBar searches rendered content (Markdown preview, PDF text layer,
+// diffs); matches are painted with the CSS Custom Highlight API, so the DOM is
+// never modified. Terminals plug their own matcher into createFindUi (see
+// terminal-search.ts). (The code editor uses CodeMirror's own search instead.)
 
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
 
 const ALL = "verterm-find";
 const CURRENT = "verterm-find-current";
+/** At most this many matches are collected. */
+export const MAX_MATCHES = 5000;
 
 export interface FindBar {
 	open(): void;
 	close(): void;
 	/** Run a search programmatically; resolves to the number of matches. */
 	search(query: string): Promise<number>;
+	/** Move to the next (1) or previous (-1) match, as Enter and Shift+Enter do. */
+	step(delta: 1 | -1): void;
 }
 
 export interface FindOptions {
 	/** Runs before each search, e.g. to materialise text that is rendered lazily. */
 	prepare?(): Promise<void>;
+}
+
+/** What a find bar searches: collects matches and shows one of them. */
+export interface FindEngine {
+	/** Runs before each search (lazily rendered text). */
+	prepare?(): Promise<void>;
+	/** Collect the matches for `query` ("" = none); returns how many. */
+	collect(query: string): number;
+	/** Make match `index` the current one: mark it and bring it into view. */
+	reveal(index: number): void;
+	/** Remove every mark (the bar closed, or nothing matches). */
+	clear(): void;
+	/** The searched content changed since collect(): Enter collects again before moving. */
+	stale?(): boolean;
+}
+
+export interface FindUiOptions {
+	/** The bar was closed (Esc, the close button). */
+	onClose?(): void;
 }
 
 function collectRanges(scope: HTMLElement, query: string): Range[] {
@@ -31,7 +57,7 @@ function collectRanges(scope: HTMLElement, query: string): Range[] {
 			range.setStart(node, at);
 			range.setEnd(node, at + needle.length);
 			ranges.push(range);
-			if (ranges.length >= 5000) return ranges;
+			if (ranges.length >= MAX_MATCHES) return ranges;
 		}
 	}
 	return ranges;
@@ -39,59 +65,67 @@ function collectRanges(scope: HTMLElement, query: string): Range[] {
 
 /**
  * @param host   positioned element the bar is attached to (top-right corner)
- * @param scope  returns the element whose text is searched
+ * @param engine what is searched and how matches are shown
  */
-export function createFindBar(host: HTMLElement, scope: () => HTMLElement, options: FindOptions = {}): FindBar {
+export function createFindUi(host: HTMLElement, engine: FindEngine, options: FindUiOptions = {}): FindBar {
 	const input = h("input.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
 	const count = h("span.find-count", { role: "status", "aria-live": "polite" });
-	let ranges: Range[] = [];
+	let total = 0;
 	let current = -1;
 	let generation = 0;
-
-	const paint = () => {
-		if (!("highlights" in CSS)) return; // very old webview: counting still works
-		CSS.highlights.delete(ALL);
-		CSS.highlights.delete(CURRENT);
-		if (ranges.length === 0) return;
-		CSS.highlights.set(ALL, new Highlight(...ranges));
-		const active = ranges[current];
-		if (active) CSS.highlights.set(CURRENT, new Highlight(active));
-	};
+	let query = "";
+	let timer = 0;
 
 	const go = (delta: number) => {
-		if (ranges.length === 0) return;
-		current = (current + delta + ranges.length) % ranges.length;
-		count.textContent = `${current + 1} / ${ranges.length}`;
-		paint();
-		const target = ranges[current]!.startContainer.parentElement;
-		target?.scrollIntoView({ block: "center", inline: "nearest" });
+		if (query && engine.stale?.()) {
+			// Keep the position: earlier matches keep their index when content is appended.
+			total = engine.collect(query);
+			current = Math.min(current, total - 1);
+			if (total === 0) {
+				count.textContent = "0 件";
+				engine.clear();
+				return;
+			}
+		}
+		if (total === 0) return;
+		// No match was current (the last search found none): back steps to the last one.
+		if (current < 0 && delta < 0) current = 0;
+		current = (current + delta + total) % total;
+		count.textContent = `${current + 1} / ${total}`;
+		engine.reveal(current);
 	};
 
-	const search = async (query: string): Promise<number> => {
+	const search = async (text: string): Promise<number> => {
 		const mine = ++generation;
-		if (query) await options.prepare?.();
-		if (mine !== generation) return ranges.length;
-		ranges = query ? collectRanges(scope(), query) : [];
+		if (text) await engine.prepare?.();
+		if (mine !== generation) return total;
+		query = text;
+		total = text ? engine.collect(text) : 0;
 		current = -1;
-		count.textContent = query ? (ranges.length ? "" : "0 件") : "";
-		if (ranges.length > 0) go(1);
-		else paint();
-		return ranges.length;
+		count.textContent = text ? (total ? "" : "0 件") : "";
+		if (total > 0) go(1);
+		else engine.clear();
+		return total;
 	};
 
 	const close = () => {
+		clearTimeout(timer); // a search typed just before closing must not run afterwards
 		generation++;
-		ranges = [];
-		paint();
+		total = 0;
+		query = "";
+		engine.clear();
 		bar.hidden = true;
+		options.onClose?.();
 	};
 
-	let timer = 0;
 	input.addEventListener("input", () => {
 		clearTimeout(timer);
 		timer = window.setTimeout(() => void search(input.value), 120);
 	});
 	input.addEventListener("keydown", (event) => {
+		// Enter confirms the IME conversion, not a search step. WebKit may send that
+		// keydown after compositionend, with isComposing false but keyCode 229.
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === "Enter") {
 			event.preventDefault();
 			go(event.shiftKey ? -1 : 1);
@@ -120,10 +154,50 @@ export function createFindBar(host: HTMLElement, scope: () => HTMLElement, optio
 			if (input.value) void search(input.value);
 		},
 		close,
-		search(query) {
-			input.value = query;
+		search(text) {
+			input.value = text;
 			bar.hidden = false;
-			return search(query);
+			return search(text);
 		},
+		step: (delta) => go(delta),
 	};
+}
+
+/**
+ * @param host   positioned element the bar is attached to (top-right corner)
+ * @param scope  returns the element whose text is searched
+ */
+export function createFindBar(host: HTMLElement, scope: () => HTMLElement, options: FindOptions = {}): FindBar {
+	let ranges: Range[] = [];
+	let current = -1;
+
+	const paint = () => {
+		if (!("highlights" in CSS)) return; // very old webview: counting still works
+		CSS.highlights.delete(ALL);
+		CSS.highlights.delete(CURRENT);
+		if (ranges.length === 0) return;
+		CSS.highlights.set(ALL, new Highlight(...ranges));
+		const active = ranges[current];
+		if (active) CSS.highlights.set(CURRENT, new Highlight(active));
+	};
+
+	return createFindUi(host, {
+		prepare: options.prepare,
+		collect(query) {
+			ranges = collectRanges(scope(), query);
+			current = -1;
+			return ranges.length;
+		},
+		reveal(index) {
+			current = index;
+			paint();
+			const target = ranges[current]?.startContainer.parentElement;
+			target?.scrollIntoView({ block: "center", inline: "nearest" });
+		},
+		clear() {
+			ranges = [];
+			current = -1;
+			paint();
+		},
+	});
 }

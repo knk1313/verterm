@@ -18,6 +18,7 @@ import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
+import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
 import { onTextScale, textScale } from "./zoom";
 
@@ -52,6 +53,8 @@ export interface TerminalTab extends TabView {
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
+	/** Find in the screen and scrollback (⌘F). */
+	finder: TerminalFind;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
 	/** Random id the tab's text is kept under (session.restoreScrollback). */
@@ -106,6 +109,8 @@ export function createTerminalTab(
 	let exited = false;
 	let paneFocused = false;
 	let log = "";
+	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
+	let written = 0;
 	// The tab keeps the id it was saved under, so its text stays its own. A
 	// second copy of the same saved tab (a layout opened twice) shows the same
 	// text but keeps its own under a new id.
@@ -271,6 +276,7 @@ export function createTerminalTab(
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
 			term?.write(bytes);
+			written++;
 			renderer?.poke();
 			unsavedOutput = true;
 			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
@@ -286,7 +292,10 @@ export function createTerminalTab(
 		});
 
 		term.onData((data) => send({ type: "input", data }));
-		term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+		term.onResize(({ cols, rows }) => {
+			written++; // the lines may be reflowed: find results are stale
+			send({ type: "resize", cols, rows });
+		});
 		term.onTitleChange((title) => {
 			if (title) hooks.onTitle(view, title);
 		});
@@ -300,12 +309,22 @@ export function createTerminalTab(
 		if (paneFocused) input.focus();
 	};
 
+	const finder = createTerminalFind(
+		el,
+		() => term,
+		() => written,
+		() => renderer?.redraw(),
+		{ onClose: () => input?.focus() },
+	);
+
 	const view: TerminalTab = {
 		kind: "terminal",
 		title,
 		icon: icons.terminal,
 		el,
 		whenReady,
+		finder,
+		find: () => finder.open(),
 		status: null,
 		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory, id: scrollbackId }),
 		scrollbackId,
@@ -376,6 +395,7 @@ export function createTerminalTab(
 		// scrollback is dropped on our side.
 		clear() {
 			term?.clear();
+			written++;
 			renderer?.poke();
 			send({ type: "input", data: "\x0c" });
 		},

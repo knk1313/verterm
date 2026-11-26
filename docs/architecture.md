@@ -60,12 +60,13 @@ src/mainview/            画面（WebView）
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   usage.ts               使用量のパネル
-  findbar.ts             プレビュー用のファイル内検索
+  findbar.ts             検索欄（プレビュー用のファイル内検索と、ターミナル内の検索で共有）
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
   terminal-input.ts      ターミナルのキー入力と日本語入力
   terminal-render.ts     ターミナルを変化があったときだけ描く
   terminal-links.ts      ターミナルに出たパスのリンク
+  terminal-search.ts     ターミナルの画面とスクロールバックの検索
   terminal-scrollback.ts ターミナルの文字の読み出しと、前回の文字の書き戻し
   viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブ
   shortcuts.ts           ショートカットの解釈
