@@ -157,7 +157,7 @@ export function createTerminalTab(
 		});
 		created = colors() as Record<string, string>;
 		term.open(host);
-		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
+		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text }, boot.platform === "darwin");
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);

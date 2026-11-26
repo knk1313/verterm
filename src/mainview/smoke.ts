@@ -58,6 +58,7 @@ function expect(condition: unknown, message: string): asserts condition {
 export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
+	const isMac = boot.platform === "darwin";
 	const files = first.files;
 	const layout = first.layout;
 	let backend = boot.ptyBackend;
@@ -173,12 +174,58 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			copied.includes("ime=日本語") && copy.defaultPrevented,
 			`copy gave ${copied.length} chars (handled=${copy.defaultPrevented}): ${JSON.stringify(copied.slice(-120))}`,
 		);
+		const shortcut = new KeyboardEvent("keydown", {
+			key: "v",
+			code: "KeyV",
+			metaKey: isMac,
+			ctrlKey: isWindows,
+			shiftKey: !isMac && !isWindows,
+			bubbles: true,
+			cancelable: true,
+		});
+		input.dispatchEvent(shortcut);
+		expect(!shortcut.defaultPrevented, "the paste shortcut was intercepted before the WebView paste event");
 		const clipboard = new DataTransfer();
-		clipboard.setData("text/plain", isWindows ? 'echo "paste=$(40+2)"' : "echo paste=$((40+2))");
-		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
-		terminal.send("\r");
-		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+		if (isWindows) {
+			clipboard.setData("text/plain", 'echo "paste=$(40+2)"');
+			input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+			terminal.send("\r");
+			await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
+		} else {
+			const pasted = "verterm-paste";
+			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
+			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
+			terminal.send(
+				`printf '${ready}\\n'; stty raw -echo; printf '\\033[?2004h'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -tx1; stty sane; printf '\\033[?2004l'\r`,
+			);
+			await until("raw paste reader", () => terminal.output().includes(`\r\n${ready}\r\n`), 10_000);
+			await sleep(100);
+			clipboard.setData("text/plain", pasted);
+			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+			input.dispatchEvent(paste);
+			expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
+			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
+				.map((byte) => byte.toString(16).padStart(2, "0"))
+				.join(" ");
+			await until("bracketed paste reaches the PTY", () => terminal.output().includes(expected), 10_000);
+			if (isMac) {
+				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
+				terminal.send(`printf '${ctrlReady}\\n'; stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane\r`);
+				await until("raw Ctrl+V reader", () => terminal.output().includes(`\r\n${ctrlReady}\r\n`), 10_000);
+				await sleep(100);
+				const ctrlV = new KeyboardEvent("keydown", {
+					key: "v",
+					code: "KeyV",
+					ctrlKey: true,
+					bubbles: true,
+					cancelable: true,
+				});
+				input.dispatchEvent(ctrlV);
+				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
+				await until("Ctrl+V reaches the raw application", () => terminal.output().includes(" 16"), 10_000);
+			}
+		}
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), keyboard paste and bracketed paste work`;
 	});
 
 	await check("encoding", async () => {
