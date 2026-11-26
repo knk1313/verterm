@@ -14,6 +14,7 @@ import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
+import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
 import { onTextScale, textScale } from "./zoom";
@@ -77,6 +78,7 @@ export function createTerminalTab(
 	let started = false;
 	let disposed = false;
 	let stopZoom = () => {};
+	let stopMouseWheel = () => {};
 	let exited = false;
 	let paneFocused = false;
 	let log = "";
@@ -174,6 +176,7 @@ export function createTerminalTab(
 				return true;
 			});
 		}
+		stopMouseWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
@@ -316,6 +319,7 @@ export function createTerminalTab(
 			disposed = true;
 			observer.disconnect();
 			stopZoom();
+			stopMouseWheel();
 			socket?.close();
 			input?.dispose();
 			renderer?.dispose();
