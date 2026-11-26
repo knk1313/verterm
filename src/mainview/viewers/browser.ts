@@ -227,7 +227,8 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 			null,
 			iconButton(icons.back, "戻る", () => (webview ? webview.goBack() : history.back())),
 			iconButton(icons.forward, "進む", () => (webview ? webview.goForward() : history.forward())),
-			iconButton(icons.refresh, "再読み込み", () => (webview ? webview.reload() : frame && (frame.src = current))),
+			// On the start page this redraws it: reloading would bring back the hidden page.
+			iconButton(icons.refresh, "再読み込み", () => (onStart() ? drawStart() : webview ? webview.reload() : frame && (frame.src = current))),
 			address,
 			iconButton(icons.external, "既定のブラウザーで開く", () => void api.openExternal(current).catch(console.error)),
 		),
