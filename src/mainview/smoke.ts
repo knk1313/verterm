@@ -1379,7 +1379,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(layout.paneCount === before + 2, `expected ${before + 2} panes, got ${layout.paneCount}`);
 		const canvases = layout.el.querySelectorAll(".pane .terminal-host canvas").length;
 		expect(canvases >= 3, `expected 3 terminals, got ${canvases}`);
-		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs`;
+		const terminals = layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		await Promise.all(terminals.map((view) => withTimeout(view.whenReady, 30_000, "split terminal ready")));
+		const paneFor = (view: TerminalTab) => view.el.closest<HTMLElement>(".pane");
+		const focusedTerminal = terminals.find((view) => paneFor(view)?.classList.contains("focused"));
+		const other = terminals.find((view) => paneFor(view) && paneFor(view) !== paneFor(focusedTerminal!));
+		expect(focusedTerminal && other, "expected terminals in separate panes");
+		expect(focusedTerminal.hooked().cursorBlink, "focused terminal cursor is not blinking");
+		paneFor(other)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+		await sleep(50);
+		expect(other.hooked().cursorBlink, "focused pane cursor is not blinking after switching panes");
+		expect(terminals.every((view) => view === other || !view.hooked().cursorBlink), "an unfocused terminal cursor is blinking");
+		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs; only the focused terminal cursor blinks`;
 	});
 
 	await check("layout", async () => {
