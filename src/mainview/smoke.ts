@@ -819,17 +819,21 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const [copyLeft, copyRight] = terminalsOf(copy);
 			expect(copyLeft && copyRight, "the restored layout has no two terminals");
 			// A tab starts when it is first shown (a small window may have put both in one pane).
-			// Rows are joined: a marker line wider than a narrow pane is wrapped.
-			const history = (view: TerminalTab) => (view.historyText() ?? "").replaceAll("\n", "");
+			// Rows are joined without spaces: a marker line wider than a narrow pane
+			// is wrapped, and the space at a row's end is trimmed.
+			const history = (view: TerminalTab) => (view.historyText() ?? "").replace(/\s+/g, "");
 			await until("restored text", () => {
 				for (const view of [copyLeft, copyRight]) if (!history(view)) copy.layout.revealView(view);
 				return history(copyLeft).includes("LEFT_150") && history(copyRight).includes(`RIGHT_ONLY_${marker}`);
-			}, 20_000);
+			}, 20_000).catch((error: Error) => {
+				const rows = (view: TerminalTab) => JSON.stringify((view.historyText() ?? "(not started)").split("\n").slice(0, 4));
+				throw new Error(`${error.message}; left ${rows(copyLeft)}, right ${rows(copyRight)}`);
+			});
 			const leftHistory = history(copyLeft);
 			const rightHistory = history(copyRight);
 			expect(!leftHistory.includes("RIGHT_ONLY") && !rightHistory.includes("LEFT_150"), "restored text went to the wrong tab");
-			expect(/── 前回のセッション（.*に保存） ──/.test(leftHistory) && leftHistory.includes("── ここまで前回のセッション ──"), "the restored text has no marker lines");
-			expect(leftHistory.includes(wide), "wide characters were not restored as they were");
+			expect(/──前回のセッション（.*に保存）──/.test(leftHistory) && leftHistory.includes("──ここまで前回のセッション──"), `the restored text has no marker lines: ${JSON.stringify((copyLeft.historyText() ?? "").split("\n").slice(0, 3))} ... ${JSON.stringify((copyLeft.historyText() ?? "").split("\n").slice(-4))}`);
+			expect(copyLeft.historyText()?.includes(wide), "wide characters were not restored as they were");
 			// A second copy of the same tab keeps its own text under a new id.
 			expect(copyLeft.scrollbackId !== left.scrollbackId, "two open tabs share one saved text");
 			workspaces.switchTo(copy);
