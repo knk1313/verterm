@@ -22,6 +22,8 @@ interface WebviewElement extends HTMLElement {
 	goForward(): void;
 	toggleHidden(hidden?: boolean): void;
 	syncDimensions(force?: boolean): void;
+	/** True when the page runs without Electrobun's internal RPC bridge. */
+	readonly sandbox: boolean;
 	on(event: string, listener: (event: CustomEvent) => void): void;
 }
 
@@ -103,6 +105,10 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 	let frame: HTMLIFrameElement | null = null;
 	if (useWebview) {
 		webview = document.createElement("electrobun-webview") as WebviewElement;
+		// Web pages are untrusted: without the sandbox the page gets Electrobun's
+		// internal RPC bridge and could run script in the app's own view (and so
+		// read the API token). Read once at initialisation, so set before append.
+		webview.setAttribute("sandbox", "");
 		webview.setAttribute("src", current);
 		webview.on("did-navigate", (event) => {
 			const url = navigatedUrl(event.detail);
