@@ -7,6 +7,7 @@ import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { version } from "../../package.json";
 import { installApplicationMenu } from "./menu";
+import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
 import { extendPath } from "./path-env";
@@ -76,13 +77,15 @@ const server = startServer({
 	saveSession: (session) => {
 		if (!smoke && !process.env.GREEN_WORKSPACE) saveSession(session);
 	},
+	setUnsaved,
 	projectLayout: (path) => projectLayout(path, smoke),
 	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
 });
 
 installApplicationMenu();
-// Smoke runs leave the user's ~/.green alone.
+// Smoke runs leave the user's ~/.green alone, and must be able to exit whatever they left unsaved.
 if (!smoke) {
+	installQuitGuard();
 	void installClaudeHook();
 	void installAgentHook();
 }

@@ -52,6 +52,8 @@ export interface ServerOptions {
 	/** Previous session to offer to the view, or null (first run, smoke run, explicit workspace). */
 	loadSession: () => SessionState | null;
 	saveSession: (session: SessionState) => void;
+	/** Titles of the tabs with unsaved edits (checked before quitting). */
+	setUnsaved: (titles: string[]) => void;
 	/** The panes and tabs last used in a folder, and the hook that records them. */
 	projectLayout: (path: string) => LayoutState | null;
 	saveProjects: (workspaces: SessionState["workspaces"]) => void;
@@ -311,6 +313,14 @@ export function startServer(options: ServerOptions) {
 				}
 				const session: RestoredSession = { ...saved, workspaces, active };
 				return json({ session: workspaces.length > 0 ? session : null });
+			}
+
+			case "/api/unsaved": {
+				if (request.method !== "PUT") return fail(405, "method not allowed");
+				const body = (await request.json()) as { titles?: unknown };
+				if (!Array.isArray(body.titles)) return fail(400, "bad titles");
+				options.setUnsaved(body.titles.slice(0, 200).map((title) => String(title).slice(0, 200)));
+				return json({ ok: true });
 			}
 
 			case "/api/smoke": {

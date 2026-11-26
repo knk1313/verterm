@@ -1,4 +1,4 @@
-import { ApplicationMenu } from "electrobun/main";
+import { ApplicationMenu, Utils } from "electrobun/main";
 
 /** Without an Edit menu, Cmd+C / Cmd+V / Cmd+A do nothing inside a macOS webview. */
 export function installApplicationMenu() {
@@ -11,7 +11,9 @@ export function installApplicationMenu() {
 				{ role: "hideOthers" },
 				{ role: "showAll" },
 				{ type: "separator" },
-				{ role: "quit", accelerator: "q" },
+				// Our own item rather than the "quit" role, so that quitting goes
+				// through Utils.quit() and its before-quit check (src/bun/quit-guard.ts).
+				{ label: "Quit", action: "quit", accelerator: "q" },
 			],
 		},
 		{
@@ -31,4 +33,7 @@ export function installApplicationMenu() {
 			submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "toggleFullScreen" }],
 		},
 	]);
+	ApplicationMenu.on("application-menu-clicked", (event) => {
+		if ((event as { data?: { action?: string } }).data?.action === "quit") Utils.quit();
+	});
 }

@@ -58,7 +58,23 @@ async function main() {
 	if (boot.configError) toast(boot.configError, "error");
 
 	let sidebar: Sidebar | null = null;
-	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => sidebar?.render());
+	// The main process asks before quitting while anything is unsaved; keep it told.
+	let reportedUnsaved = "";
+	const reportUnsaved = () => {
+		const titles = workspaces.list.flatMap((workspace) =>
+			workspace.layout.views().flatMap((view) => (view.dirty ? [`${workspace.root.name} — ${view.path ?? view.title}`] : [])),
+		);
+		const serialized = JSON.stringify(titles);
+		if (serialized === reportedUnsaved) return;
+		reportedUnsaved = serialized;
+		api.reportUnsaved(titles).catch(() => {
+			reportedUnsaved = ""; // try again on the next change
+		});
+	};
+	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
+		sidebar?.render();
+		reportUnsaved();
+	});
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
 	});

@@ -104,6 +104,9 @@ export const api = {
 			body: JSON.stringify(session),
 			keepalive: true,
 		}),
+	/** Tell the main process which tabs hold unsaved edits (it asks before quitting). */
+	reportUnsaved: (titles: string[]) =>
+		request("/api/unsaved", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ titles }) }),
 	/** Show an OS notification. */
 	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
 	forRoot(root: string): RootApi {

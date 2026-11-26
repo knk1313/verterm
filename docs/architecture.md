@@ -42,6 +42,7 @@ src/bun/                 メインプロセス（Bun）
   process-info.ts        実行中のコマンド、フォルダー、ポートの取得
   pty.ts                 PTY の実装（OS ごとの切り替え）
   menu.ts                アプリケーションメニュー
+  quit-guard.ts          未保存の変更があるときの、終了とウィンドウを閉じる前の確認
 src/mainview/            画面（WebView）
   index.ts               起動。各部品をつなぐ
   index.html / index.css 画面の骨組みと見た目
