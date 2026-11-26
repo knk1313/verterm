@@ -1,16 +1,31 @@
 // Claude Code's own settings file (~/.claude/settings.json). Green edits it
 // only on the user's request, to register its status line and hook scripts.
+//
+// The file belongs to another tool, so Green never replaces it with a guess:
+// a file that exists but cannot be read is left alone, the user's original is
+// kept once as settings.json.green-backup, and the new content is written to a
+// temporary file first and renamed over the old one. When settings.json is a
+// symbolic link (dotfiles), the file it points to is updated and the link stays.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const CLAUDE_HOME = join(homedir(), ".claude");
 const CLAUDE_SETTINGS = join(CLAUDE_HOME, "settings.json");
 
-/** The settings as a plain object ({} if there is no file), or null if they cannot be understood. */
-export async function readClaudeSettings(): Promise<Record<string, unknown> | null> {
-	const text = await readFile(CLAUDE_SETTINGS, "utf8").catch(() => "{}");
+const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
+
+/** The settings as a plain object ({} if there is no file), or null if they cannot be read or understood. */
+export async function readClaudeSettings(path = CLAUDE_SETTINGS): Promise<Record<string, unknown> | null> {
+	let text: string;
+	try {
+		text = await readFile(path, "utf8");
+	} catch (error) {
+		if (errorCode(error) !== "ENOENT") return null; // there but unreadable: leave it to the user
+		text = "{}";
+	}
 	try {
 		const parsed = JSON.parse(text) as unknown;
 		return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
@@ -19,7 +34,32 @@ export async function readClaudeSettings(): Promise<Record<string, unknown> | nu
 	}
 }
 
-export async function writeClaudeSettings(settings: Record<string, unknown>) {
-	await mkdir(CLAUDE_HOME, { recursive: true });
-	await writeFile(CLAUDE_SETTINGS, `${JSON.stringify(settings, null, 2)}\n`);
+/** The file that holds the settings: the target of a symbolic link, else `path` itself. */
+async function settingsTarget(path: string): Promise<string> {
+	try {
+		return await realpath(path);
+	} catch {
+		// No file yet, or a link whose target does not exist yet.
+		const link = await readlink(path).catch(() => null);
+		return link === null ? path : resolve(dirname(path), link);
+	}
+}
+
+export async function writeClaudeSettings(settings: Record<string, unknown>, path = CLAUDE_SETTINGS) {
+	const target = await settingsTarget(path);
+	await mkdir(dirname(path), { recursive: true });
+	await mkdir(dirname(target), { recursive: true });
+	// The user's original, kept the first time Green changes it (never overwritten later).
+	await copyFile(target, `${path}.green-backup`, constants.COPYFILE_EXCL).catch((error: unknown) => {
+		if (errorCode(error) !== "EEXIST" && errorCode(error) !== "ENOENT") throw error;
+	});
+	const mode = await stat(target).then((info) => info.mode & 0o777, () => undefined);
+	const temp = `${target}.green-tmp`;
+	try {
+		await writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`, mode === undefined ? {} : { mode });
+		await rename(temp, target);
+	} catch (error) {
+		await rm(temp, { force: true });
+		throw error;
+	}
 }
