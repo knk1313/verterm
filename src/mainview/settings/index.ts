@@ -4,7 +4,7 @@
 import { type KeyAction, sameJson } from "../../shared/config";
 import { api } from "../api";
 import { h } from "../dom";
-import { overlayClosed, overlayOpened, toast } from "../overlay";
+import { focusOwner, keepFocusIn, overlayClosed, overlayOpened, toast } from "../overlay";
 import { fieldControls, keyRow, read, row, type SettingsEditor, type SettingsHost, themeCards, write } from "./controls";
 import { KEYS_PAGE, KEYS_TITLE, type Page, PAGES } from "./pages";
 
@@ -12,16 +12,17 @@ export type { SettingsHost };
 
 /** A page's title and its "reset everything" button. */
 const pageHead = (title: string, dirty: boolean, reset: () => void) =>
-	h("header.settings-head", null, h("h2", null, title), h("button.text-btn", { ...(dirty ? {} : { disabled: true }), onClick: reset }, "すべて既定に戻す"));
+	h("header.settings-head", null, h("h2", null, title), h("button.text-btn", { "data-focus-key": "page:reset", ...(dirty ? {} : { disabled: true }), onClick: reset }, "すべて既定に戻す"));
 
 function fieldsPage(editor: SettingsEditor, page: Page): HTMLElement[] {
 	const { config, defaults } = editor;
-	const dirty = page.fields.some((field) => !sameJson(read(config, field.at), read(defaults, field.at))) || (page.id === "appearance" && !sameJson(config.theme, defaults.theme));
+	const values = page.fields.filter((field) => field.kind !== "hooks");
+	const dirty = values.some((field) => !sameJson(read(config, field.at), read(defaults, field.at))) || (page.id === "appearance" && !sameJson(config.theme, defaults.theme));
 	return [
 		pageHead(page.title, dirty, () => {
 			// The theme goes back as a whole (its 16 terminal colours have no field of their own).
 			if (page.id === "appearance") Object.assign(config.theme, structuredClone(defaults.theme));
-			for (const field of page.fields) write(editor, field.at, structuredClone(read(defaults, field.at)));
+			for (const field of values) write(editor, field.at, structuredClone(read(defaults, field.at)));
 			editor.draw();
 		}),
 		...(page.note ? [h("p.settings-note", null, page.note)] : []),
@@ -65,23 +66,30 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 
 	const nav = h("nav.settings-nav");
 	const body = h("div.settings-body");
-	const panel = h("div.settings", { role: "dialog", "aria-label": "設定" }, nav, body);
+	// Where the keyboard was, to give it back on close.
+	const opener = focusOwner();
+	const panel = h("div.settings", { role: "dialog", "aria-modal": "true", "aria-label": "設定" }, nav, body);
 	const backdrop = h("div.settings-backdrop", null, panel);
 
 	const draw = () => {
 		nav.replaceChildren(
 			h("div.settings-title", null, "設定"),
 			...[...PAGES.map((item) => [item.id, item.title] as const), [KEYS_PAGE, KEYS_TITLE] as const].map(([id, title]) =>
-				h(`button.settings-tab${id === page ? ".active" : ""}`, { "data-page": id, onClick: () => show(id) }, title),
+				h(`button.settings-tab${id === page ? ".active" : ""}`, { "data-page": id, "aria-current": id === page ? "page" : undefined, onClick: () => show(id) }, title),
 			),
 		);
 		const current = PAGES.find((item) => item.id === page);
 		const top = body.scrollTop;
 		// Redrawing replaces the controls: remember which one had the keyboard.
-		const focused = body.contains(document.activeElement) ? document.activeElement?.getAttribute("aria-label") : null;
+		const focused = body.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focusKey : undefined;
 		body.replaceChildren(...(current ? fieldsPage(editor, current) : keysPage(editor)));
 		body.scrollTop = top;
-		if (focused) [...body.querySelectorAll<HTMLElement>("[aria-label]")].find((el) => el.getAttribute("aria-label") === focused)?.focus();
+		if (focused === undefined) return;
+		const again = [...body.querySelectorAll<HTMLElement>("[data-focus-key]")].find((el) => el.dataset.focusKey === focused);
+		// A reset button is disabled once it has done its job: fall back to its row, then to the page's tab.
+		const usable = (el: HTMLElement | null | undefined) => (el && !(el as HTMLButtonElement).disabled ? el : null);
+		const row = again?.closest(".settings-control")?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)");
+		(usable(again) ?? usable(row) ?? nav.querySelector<HTMLElement>(".settings-tab.active"))?.focus();
 	};
 	const show = (next: string) => {
 		editor.recording?.();
@@ -112,7 +120,9 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 	);
 
 	const onKey = (event: KeyboardEvent) => {
-		if (event.key !== "Escape" || editor.recording) return;
+		if (editor.recording) return; // the shortcut recorder takes every key
+		if (event.key === "Tab") return keepFocusIn(panel, event);
+		if (event.key !== "Escape") return;
 		event.stopPropagation();
 		close?.();
 	};
@@ -123,6 +133,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		backdrop.remove();
 		overlayClosed();
 		close = null;
+		if (opener?.isConnected) opener.focus();
 	};
 	backdrop.addEventListener("mousedown", (down) => {
 		if (down.target === backdrop) close?.();

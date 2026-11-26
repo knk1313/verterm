@@ -11,7 +11,7 @@
 	--surface-raised: #2a2a2a;
 	--border: #2e2e2e;
 	--text: #d4d4d4;
-	--text-muted: #8a8a8a;
+	--text-muted: #929292;
 	--mono: "SF Mono", Menlo, Consolas, monospace;
 	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
 	--on-accent: #000000;
@@ -49,6 +49,8 @@ body.resizing-row { cursor: row-resize; }
 
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* On an accent-coloured surface the accent ring would vanish: use the text colour that sits on it. */
+button.primary:focus-visible, .settings-tab.active:focus-visible, .workspace.active:focus-visible, .workspace.active :focus-visible { outline: 2px solid var(--on-accent); outline-offset: -3px; }
 
 /* ── Shared controls ──────────────────────────────── */
 .icon-btn { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
@@ -83,7 +85,7 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 .resizer.horizontal::after { inset: -4px 0; cursor: row-resize; }
 /* The line itself never changes thickness; it is tinted only while being dragged. */
 .resizer:hover { background: var(--border-strong); }
-.resizer.dragging { background: var(--accent); }
+.resizer.dragging, .resizer:focus-visible { background: var(--accent); outline: none; }
 
 /* ── Sidebar ──────────────────────────────────────── */
 .titlebar { flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding: 0 8px; min-width: 0; overflow: hidden; }
@@ -108,7 +110,7 @@ body.mac .titlebar { height: 38px; }
 .workspace-icon svg { width: 11px; height: 11px; }
 .workspace-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
 .workspace-close { position: absolute; top: 6px; right: 5px; display: none; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
-.workspace:hover .workspace-close { display: grid; }
+.workspace:hover .workspace-close, .workspace:focus-within .workspace-close { display: grid; }
 .workspace-close:hover { background: rgba(0, 0, 0, 0.18); }
 /* Selected workspace: the one solid block of accent colour. */
 .workspace.active { background: var(--accent); color: color-mix(in srgb, var(--on-accent) 80%, transparent); }
@@ -205,9 +207,11 @@ body.mac .titlebar { height: 38px; }
 .search-file-name, .git-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 70%; }
 .search-file-dir, .git-dir, .palette-dir { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 11.5px; }
 .badge { flex: none; padding: 0 6px; border-radius: 8px; background: var(--surface-raised); color: var(--text-muted); font-size: 10.5px; }
+/* Result and change rows are buttons (keyboard and screen readers) drawn as plain rows. */
+.search-match, .git-row { width: 100%; margin: 0; border: 0; background: transparent; text-align: left; }
 .search-match { display: flex; gap: 8px; padding: 1px 10px 1px 30px; cursor: pointer; font: 11.5px/1.7 var(--mono); white-space: nowrap; color: #a8a8a8; }
 .search-match:hover, .git-row:hover { background: var(--hover); color: var(--text); }
-.search-line { flex: none; min-width: 26px; text-align: right; color: #5f5f5f; }
+.search-line { flex: none; min-width: 26px; text-align: right; color: var(--text-muted); }
 .search-text { overflow: hidden; text-overflow: ellipsis; }
 .search-text mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: #fff; border-radius: 2px; }
 .git-row { cursor: pointer; }
@@ -249,6 +253,7 @@ body.mac .titlebar { height: 38px; }
 .tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
 .tab-close { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: 0; cursor: pointer; flex: none; }
 .tab:hover .tab-close, .tab.active .tab-close { opacity: 0.65; }
+.tab-close:focus-visible { opacity: 1; }
 .tab-close:hover { opacity: 1; background: var(--hover); }
 .tab-dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--text); opacity: 0.8; }
 
@@ -388,7 +393,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 /* ── Diff ─────────────────────────────────────────── */
 .diff { min-width: max-content; padding: 8px 0 40px; font: calc(12.5px * var(--zoom, 1))/1.6 var(--mono); }
 .diff-row { display: flex; white-space: pre; }
-.diff-num { flex: none; width: 46px; padding-right: 8px; text-align: right; color: #5a5a5a; user-select: none; -webkit-user-select: none; }
+.diff-num { flex: none; width: 46px; padding-right: 8px; text-align: right; color: var(--text-muted); user-select: none; -webkit-user-select: none; }
 .diff-text { flex: 1; padding: 0 16px 0 8px; }
 .diff-row.add { background: rgba(70, 150, 70, 0.18); }
 .diff-row.add .diff-text { color: #b5e0a8; }
@@ -499,3 +504,10 @@ select.settings-input { appearance: none; -webkit-appearance: none; padding-righ
 	.viewer-bar > .pdf-info { display: none; }
 }
 @container (max-width: 380px) { .pane-git { display: none; } }
+
+/* The OS asks for less motion: the endless pulses stop (their colour and frame
+   still say the same thing) and transitions jump to their end. */
+@media (prefers-reduced-motion: reduce) {
+	.workspace-meta.status.busy .workspace-icon, .pane.attention::after, .usage-head .icon-btn.busy svg { animation: none; }
+	*, *::before, *::after { transition-duration: 0s !important; }
+}

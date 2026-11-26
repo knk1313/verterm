@@ -6,9 +6,11 @@
 // starting with "smoke-" and removed at the end.
 
 import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
-import { hexChannels } from "../shared/color";
+import { contrast, hexChannels } from "../shared/color";
+import { THEMES } from "../shared/themes";
 import { api, ConflictError } from "./api";
-import { rankFiles } from "./palette";
+import { contextMenu } from "./overlay";
+import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
@@ -860,6 +862,140 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(/[+−]\d|\d\*/.test(heads[0]!.textContent ?? ""), `pane head shows no change size: "${heads[0]!.textContent}"`);
 		}
 		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files`;
+	});
+
+	await check("accessibility", async () => {
+		const active = () => document.activeElement as HTMLElement | null;
+		const key = (target: EventTarget, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+		const done: string[] = [];
+
+		// Search results are buttons: Tab reaches them, Enter opens one; Down from the box moves into them.
+		sidebar.show("search");
+		await sidebar.search.run(marker);
+		const match = sidebar.search.el.querySelector<HTMLElement>(".search-match");
+		expect(match?.tagName === "BUTTON", `search result is a ${match?.tagName}`);
+		const matchHeight = match.getBoundingClientRect().height;
+		expect(matchHeight >= 18 && matchHeight <= 24, `search result row is ${matchHeight}px tall`);
+		const box = sidebar.search.el.querySelector<HTMLInputElement>("input")!;
+		box.focus();
+		key(box, { key: "ArrowDown" });
+		expect(active() === match, "Down from the search box does not reach the first result");
+		match.click(); // what Enter on a focused button does
+		await until("result opens from the keyboard", () => layout.activeView?.path === "smoke-dir/smoke-renamed.md");
+		closeFront();
+		expect(sidebar.search.el.querySelector(".search-summary")?.getAttribute("role") === "status", "the search count is not a live region");
+		done.push("search result is a button reached by Down");
+
+		// Changes: buttons, Shift+Enter opens the file, and a redraw keeps the keyboard on the same file.
+		sidebar.show("git");
+		const gitRowNow = () => document.querySelector<HTMLElement>('#panel-host .git-row[data-path="smoke-dir/smoke-renamed.md"]');
+		// The refresh started by show() redraws the list: wait for a row that is laid out.
+		await until("changes panel", () => (gitRowNow()?.getBoundingClientRect().height ?? 0) > 0, 5000);
+		const gitRow = gitRowNow()!;
+		expect(gitRow.tagName === "BUTTON" && Math.round(gitRow.getBoundingClientRect().height) === 24, `change row is a ${gitRow.tagName}, ${gitRow.getBoundingClientRect().height}px tall`);
+		gitRow.focus();
+		sidebar.render();
+		await workspaces.refreshGit(first);
+		expect(active()?.dataset.path === "smoke-dir/smoke-renamed.md", `after a redraw the keyboard is on ${active()?.className}`);
+		key(active()!, { key: "Enter", shiftKey: true });
+		await until("Shift+Enter opens the file", () => layout.activeView?.kind !== "diff" && layout.activeView?.path === "smoke-dir/smoke-renamed.md");
+		closeFront();
+		sidebar.show("files");
+		expect(document.getElementById("tab-files")!.getAttribute("aria-pressed") === "true", "the panel switcher does not say which is on");
+		done.push("change row: Shift+Enter, focus kept over a redraw");
+
+		// Workspace rows take the keyboard and keep it over a redraw.
+		const row = document.querySelector<HTMLElement>("#workspaces .workspace.active")!;
+		expect(row.tabIndex === 0 && row.getAttribute("aria-current") === "true", "the workspace row is not focusable or not marked current");
+		row.focus();
+		sidebar.render();
+		expect(active()?.matches("#workspaces .workspace.active"), "a sidebar redraw dropped the keyboard");
+		done.push("workspace row focusable, kept over a redraw");
+
+		// Command palette: a combobox whose aria-activedescendant follows the arrows; Escape gives the keyboard back.
+		const opener = document.getElementById("btn-settings")!;
+		opener.focus();
+		commandPalette([1, 2, 3].map((n) => ({ title: `smoke command ${n}`, run: () => {} })));
+		const input = await until("palette", () => document.querySelector<HTMLInputElement>(".palette-input"));
+		await until("palette rows", () => document.querySelectorAll(".palette-row").length === 3);
+		const current = () => input.getAttribute("aria-activedescendant");
+		const selectedId = () => document.querySelector(".palette-row.selected")?.id;
+		expect(input.getAttribute("role") === "combobox" && current() === selectedId() && current() === "palette-option-0", `palette points at ${current()}`);
+		key(input, { key: "ArrowDown" });
+		expect(current() === "palette-option-1" && selectedId() === "palette-option-1", `after Down the palette points at ${current()}`);
+		expect(document.getElementById("palette-option-1")?.getAttribute("aria-selected") === "true", "the option does not say it is selected");
+		key(input, { key: "Escape" });
+		expect(!document.querySelector(".palette") && active() === opener, `after Escape the keyboard is on ${active()?.id || active()?.tagName}`);
+		done.push("palette activedescendant follows Down, focus returns");
+
+		// Context menu: the keyboard moves in, arrows walk it, Escape gives it back.
+		opener.focus();
+		contextMenu(new MouseEvent("contextmenu", { clientX: 200, clientY: 200 }), [
+			{ label: "smoke one", run: () => {} },
+			"-",
+			{ label: "smoke two", run: () => {} },
+		]);
+		expect(active()?.textContent === "smoke one", `the menu opened with the keyboard on ${active()?.textContent}`);
+		key(window, { key: "ArrowDown" });
+		expect(active()?.textContent === "smoke two", `Down moved to ${active()?.textContent}`);
+		key(window, { key: "Home" });
+		expect(active()?.textContent === "smoke one", `Home moved to ${active()?.textContent}`);
+		key(window, { key: "Escape" });
+		expect(!document.querySelector(".menu") && active() === opener, "Escape did not close the menu and give the keyboard back");
+		done.push("menu arrows/Home/Escape");
+
+		// The notification list is a modal dialog that takes the keyboard.
+		opener.focus();
+		workspaces.notifications.togglePanel();
+		const dialog = await until("notification list", () => document.querySelector<HTMLElement>('.panel[role="dialog"][aria-modal="true"]'));
+		expect(dialog.contains(active()), "the notification list did not take the keyboard");
+		key(window, { key: "Escape" });
+		expect(!document.querySelector(".panel-backdrop") && active() === opener, "closing the notification list did not give the keyboard back");
+		done.push("notification list modal");
+
+		// Settings: modal, Tab wraps, a clamped number is explained and keeps the keyboard.
+		opener.click();
+		const panel = await until("settings window", () => document.querySelector<HTMLElement>('.settings[aria-modal="true"]'));
+		panel.querySelector<HTMLElement>('[data-page="terminal"]')!.click();
+		const size = boot.config.terminal.fontSize;
+		const field = () => panel.querySelector<HTMLInputElement>('input[aria-label="文字の大きさ"]')!;
+		field().focus();
+		field().value = "99";
+		field().dispatchEvent(new Event("change", { bubbles: true }));
+		expect(field().value === "32" && active() === field(), `typed 99: box shows ${field().value}, keyboard on ${active()?.getAttribute("aria-label")}`);
+		const told = [...document.querySelectorAll(".toasts .toast")].some((el) => el.textContent?.includes("8〜32"));
+		expect(told, "clamping the font size said nothing");
+		const reset = panel.querySelector<HTMLElement>('[data-focus-key="terminal.fontSize:reset"]');
+		expect(reset?.getAttribute("aria-label") === "文字の大きさを既定に戻す", `reset button is named "${reset?.getAttribute("aria-label")}"`);
+		field().value = String(size);
+		field().dispatchEvent(new Event("change", { bubbles: true }));
+		const stops = [...panel.querySelectorAll<HTMLElement>("button, input")].filter((el) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
+		stops[stops.length - 1]!.focus();
+		key(window, { key: "Tab" });
+		expect(active() === stops[0], `Tab from the last control went to ${active()?.textContent}`);
+		key(window, { key: "Escape" });
+		await until("settings close", () => !document.querySelector(".settings"));
+		expect(active() === opener, "closing the settings did not give the keyboard back");
+		done.push("settings modal, Tab wraps, clamp explained");
+
+		// A column edge moves with the arrow keys.
+		const resizer = document.getElementById("sidebar-resizer")!;
+		const sidebarEl = document.getElementById("sidebar")!;
+		const width = sidebarEl.style.width;
+		const before = sidebarEl.getBoundingClientRect().width;
+		expect(resizer.tabIndex === 0 && resizer.getAttribute("role") === "separator", "the sidebar edge is not focusable");
+		key(resizer, { key: "ArrowRight" });
+		const after = sidebarEl.getBoundingClientRect().width;
+		sidebarEl.style.width = width;
+		expect(Math.round(after - before) === 16, `Right moved the sidebar edge by ${after - before}px`);
+		done.push("resizer +16px");
+
+		// Every built-in theme's dimmed text reads at 4.5:1 or more where it sits.
+		const low = THEMES.filter((theme) => contrast(theme.colors.textMuted, theme.colors.surfaceRaised) < 4.5).map((theme) => theme.id);
+		expect(low.length === 0, `dimmed text is below 4.5:1 in ${low.join(", ")}`);
+		expect(document.querySelector(".toasts")?.getAttribute("role") === "status", "toasts are not a live region");
+		done.push("muted text >= 4.5:1");
+		return done.join("; ");
 	});
 
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;

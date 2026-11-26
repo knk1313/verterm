@@ -4,7 +4,7 @@
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor } from "./icons";
-import { overlayClosed, overlayOpened, toast } from "./overlay";
+import { focusOwner, overlayClosed, overlayOpened, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
 const LIMIT = 60;
@@ -76,8 +76,21 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 		closeOpenPicker();
 		return;
 	}
-	const input = h("input.palette-input", { type: "text", placeholder, spellcheck: "false" });
-	const list = h("div.palette-list");
+	// Where the keyboard was, to give it back on close.
+	const opener = focusOwner();
+	// A combobox: the keyboard stays in the box, and aria-activedescendant tells
+	// screen readers which row of the listbox the arrows have reached.
+	const input = h("input.palette-input", {
+		type: "text",
+		placeholder,
+		spellcheck: "false",
+		role: "combobox",
+		"aria-expanded": "true",
+		"aria-controls": "palette-list",
+		"aria-autocomplete": "list",
+		"aria-label": placeholder,
+	});
+	const list = h("div.palette-list", { id: "palette-list", role: "listbox", "aria-label": placeholder });
 	const backdrop = h("div.palette-backdrop", null, h("div.palette", null, input, list));
 	let all: PickerItem[] | null = null;
 	let shown: PickerItem[] = [];
@@ -87,20 +100,38 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 		backdrop.remove();
 		closeOpenPicker = null;
 		overlayClosed();
+		// The chosen item runs after this and may move the keyboard elsewhere.
+		if (opener?.isConnected) opener.focus();
 	};
 	const pick = (item: PickerItem | undefined) => {
 		close();
 		item?.run();
 	};
+	/** Move the highlight without ranking again (the arrow keys). */
+	const select = (index: number) => {
+		const rows = list.querySelectorAll<HTMLElement>(".palette-row");
+		rows[selected]?.classList.remove("selected");
+		rows[selected]?.setAttribute("aria-selected", "false");
+		selected = index;
+		const row = rows[selected];
+		if (!row) {
+			input.removeAttribute("aria-activedescendant");
+			return;
+		}
+		row.classList.add("selected");
+		row.setAttribute("aria-selected", "true");
+		input.setAttribute("aria-activedescendant", row.id);
+		row.scrollIntoView({ block: "nearest" });
+	};
+	/** Rank the items for the query and rebuild the list (typing, loading). */
 	const render = () => {
 		shown = rank(all ?? [], (item) => item.search ?? item.label, input.value, LIMIT);
-		selected = Math.min(selected, Math.max(0, shown.length - 1));
 		list.replaceChildren(
 			...(shown.length
 				? shown.map((item, index) => {
 						const row = h(
-							`div.palette-row${index === selected ? ".selected" : ""}`,
-							null,
+							"div.palette-row",
+							{ role: "option", id: `palette-option-${index}`, "aria-selected": "false" },
 							item.icon ? h("span.tree-icon", { html: item.icon }) : null,
 							h("span.palette-name", null, item.label),
 							h("span.palette-dir", null, item.detail ?? ""),
@@ -111,7 +142,7 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 					})
 				: [h("div.palette-empty", null, all === null ? "読み込み中…" : emptyText)]),
 		);
-		list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+		select(Math.min(selected, Math.max(0, shown.length - 1)));
 	};
 
 	input.addEventListener("input", () => {
@@ -122,8 +153,7 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 		if (event.isComposing) return; // Enter that confirms an IME conversion is not "choose"
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
-			selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length);
-			render();
+			select((selected + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length));
 		} else if (event.key === "Enter") {
 			event.preventDefault();
 			pick(shown[selected]);
@@ -154,7 +184,7 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 }
 
 /** Quick open: fuzzy-find a file of the workspace by name. */
-export function quickOpen(files: RootApi, onPick: (path: string) => void) {
+export function quickOpen(files: RootApi, onPick: (path: string) => void, outsideRepo = false) {
 	openPicker(
 		"ファイル名で検索",
 		async () =>
@@ -165,7 +195,8 @@ export function quickOpen(files: RootApi, onPick: (path: string) => void) {
 				search: path,
 				run: () => onPick(path),
 			})),
-		"一致するファイルがありません（git リポジトリの外では、近くのファイルだけを探します）",
+		// Outside a repository the listing stops at nearby files (see files.ts), so "none" may be wrong.
+		outsideRepo ? "一致するファイルがありません（git リポジトリの外では、近くのファイルだけを探します）" : "一致するファイルがありません",
 	);
 }
 

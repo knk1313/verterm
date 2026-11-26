@@ -55,7 +55,7 @@ const isInside = (path: string, folder: string) =>
 
 export class WorkspaceManager {
 	readonly list: Workspace[] = [];
-	readonly notifications: NotificationCenter;
+	readonly notifications: NotificationCenter<Workspace>;
 	private active: Workspace | null = null;
 	private notifyQueued = false;
 	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
@@ -70,13 +70,13 @@ export class WorkspaceManager {
 		/** Called (batched) whenever something the sidebar shows may have changed. */
 		private onChange: () => void,
 	) {
-		this.notifications = new NotificationCenter({
-			isVisible: (owner, view) => owner === this.active && (owner as Workspace).layout.visibleViews().includes(view),
+		this.notifications = new NotificationCenter<Workspace>({
+			isVisible: (owner, view) => owner === this.active && owner.layout.visibleViews().includes(view),
 			reveal: (owner, view) => {
-				this.switchTo(owner as Workspace);
-				(owner as Workspace).layout.revealView(view);
+				this.switchTo(owner);
+				owner.layout.revealView(view);
 			},
-			ownerName: (owner) => (owner as Workspace).root.name,
+			ownerName: (owner) => owner.root.name,
 			onChange: () => this.notify(),
 		});
 		// Coming back to the window acknowledges what is in front.

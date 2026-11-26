@@ -6,12 +6,13 @@ import { api } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
-import { overlayClosed, overlayOpened } from "./overlay";
+import { focusOwner, keepFocusIn, overlayClosed, overlayOpened } from "./overlay";
 
-export interface Notice {
+/** `Owner` is the workspace; a type parameter so this file need not import workspaces.ts. */
+export interface Notice<Owner extends object> {
 	id: number;
-	/** Opaque owner (the workspace) used to group and jump. */
-	owner: object;
+	/** The owner (the workspace) used to group and jump. */
+	owner: Owner;
 	view: TabView;
 	title: string;
 	body: string;
@@ -19,35 +20,37 @@ export interface Notice {
 	read: boolean;
 }
 
-export interface NotificationHost {
+export interface NotificationHost<Owner extends object> {
 	/** True if the user is currently looking at this view. */
-	isVisible(owner: object, view: TabView): boolean;
+	isVisible(owner: Owner, view: TabView): boolean;
 	/** Bring the view to the front. */
-	reveal(owner: object, view: TabView): void;
-	ownerName(owner: object): string;
+	reveal(owner: Owner, view: TabView): void;
+	ownerName(owner: Owner): string;
 	onChange(): void;
 }
 
 const MAX_NOTICES = 200;
 
-export class NotificationCenter {
-	readonly notices: Notice[] = [];
+export class NotificationCenter<Owner extends object> {
+	readonly notices: Notice<Owner>[] = [];
 	private nextId = 1;
 	private panel: HTMLElement | null = null;
+	/** Where the keyboard was before the panel opened. */
+	private opener: HTMLElement | null = null;
 
-	constructor(private host: NotificationHost) {}
+	constructor(private host: NotificationHost<Owner>) {}
 
 	get unreadCount(): number {
 		return this.notices.filter((notice) => !notice.read).length;
 	}
 
 	/** Newest unread notice of an owner (for the sidebar row). */
-	latestUnread(owner: object): Notice | null {
+	latestUnread(owner: Owner): Notice<Owner> | null {
 		return this.notices.findLast((notice) => notice.owner === owner && !notice.read) ?? null;
 	}
 
 	/** Record a notification. Returns false if the user is already looking at the source. */
-	add(owner: object, view: TabView, title: string, body: string): boolean {
+	add(owner: Owner, view: TabView, title: string, body: string): boolean {
 		const seen = this.host.isVisible(owner, view) && document.hasFocus();
 		this.notices.push({ id: this.nextId++, owner, view, title, body, at: Date.now(), read: seen });
 		if (this.notices.length > MAX_NOTICES) this.notices.shift();
@@ -73,7 +76,7 @@ export class NotificationCenter {
 	}
 
 	/** Drop notices whose tab or workspace is gone. */
-	forget(match: (notice: Notice) => boolean) {
+	forget(match: (notice: Notice<Owner>) => boolean) {
 		for (let index = this.notices.length - 1; index >= 0; index--) {
 			if (match(this.notices[index]!)) this.notices.splice(index, 1);
 		}
@@ -93,7 +96,7 @@ export class NotificationCenter {
 		else this.openPanel();
 	}
 
-	private open(notice: Notice) {
+	private open(notice: Notice<Owner>) {
 		this.closePanel();
 		this.host.reveal(notice.owner, notice.view);
 		this.markRead(notice.view);
@@ -105,6 +108,7 @@ export class NotificationCenter {
 	}
 
 	private openPanel() {
+		this.opener = focusOwner();
 		const backdrop = h("div.panel-backdrop");
 		backdrop.addEventListener("mousedown", (event) => {
 			if (event.target === backdrop) this.closePanel();
@@ -114,6 +118,8 @@ export class NotificationCenter {
 		overlayOpened();
 		window.addEventListener("keydown", this.onKey, true);
 		this.renderPanel();
+		// Take the keyboard, or typing would still go to the terminal behind.
+		this.panel.querySelector<HTMLElement>(".notice, .panel-head button")?.focus();
 	}
 
 	private closePanel() {
@@ -122,23 +128,39 @@ export class NotificationCenter {
 		this.panel = null;
 		overlayClosed();
 		window.removeEventListener("keydown", this.onKey, true);
+		// Opening a notice reveals its tab afterwards, which takes the keyboard from here.
+		if (this.opener?.isConnected) this.opener.focus();
+		this.opener = null;
 	}
 
 	private onKey = (event: KeyboardEvent) => {
 		if (event.key === "Escape") {
 			event.stopPropagation();
 			this.closePanel();
+		} else if (this.panel) {
+			keepFocusIn(this.panel, event);
+			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+				const rows = [...this.panel.querySelectorAll<HTMLElement>(".notice")];
+				const at = rows.indexOf(document.activeElement as HTMLElement);
+				if (at < 0) return;
+				event.preventDefault();
+				rows[Math.max(0, Math.min(rows.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))]!.focus();
+			}
 		}
 	};
 
 	private renderPanel() {
 		if (!this.panel) return;
+		// Redrawn whenever a notice comes or goes: keep the keyboard on the same one.
+		const active = document.activeElement as HTMLElement | null;
+		const focusedId = active && this.panel.contains(active) ? (active.dataset.notice ?? "clear") : null;
 		const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 		const rows = [...this.notices].reverse().map((notice) => {
 			const row = h(
 				`button.notice${notice.read ? "" : ".unread"}`,
-				null,
-				h("span.notice-dot"),
+				{ "data-notice": notice.id },
+				// Unread is otherwise only the dot's colour.
+				h("span.notice-dot", notice.read ? null : { role: "img", title: "未読", "aria-label": "未読" }),
 				h(
 					"span.notice-text",
 					null,
@@ -163,10 +185,13 @@ export class NotificationCenter {
 		this.panel.replaceChildren(
 			h(
 				"div.panel",
-				null,
+				{ role: "dialog", "aria-modal": "true", "aria-label": "通知" },
 				h("header.panel-head", null, h("span.panel-icon", { html: icons.bell }), "通知", h("span.spacer"), clear),
 				rows.length > 0 ? h("div.panel-list", null, ...rows) : h("div.panel-empty", null, "通知はありません"),
 			),
 		);
+		if (focusedId === null) return;
+		const again = focusedId === "clear" ? null : this.panel.querySelector<HTMLElement>(`[data-notice="${focusedId}"]`);
+		(again ?? this.panel.querySelector<HTMLElement>(".notice, .panel-head button"))?.focus();
 	}
 }

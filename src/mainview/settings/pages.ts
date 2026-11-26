@@ -4,17 +4,29 @@ import type { GreenConfig } from "../../shared/config";
 
 type Section = Exclude<keyof GreenConfig, "workspace" | "keys">;
 
-export interface Field {
+/** Where a value lives: config[section][key], or config.workspace. Checked against GreenConfig. */
+export type FieldPath = { [S in Section]: [S, keyof GreenConfig[S] & string] }[Section] | ["workspace"];
+
+/** A row that edits one value of the configuration. */
+export interface ValueField {
 	label: string;
 	hint?: string;
-	/** Where the value lives: config[section][key]. */
-	at: [Section, string] | ["workspace"];
-	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "hooks";
+	at: FieldPath;
+	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme";
 	/** Text for an empty optional value. */
 	placeholder?: string;
 	min?: number;
 	max?: number;
 }
+
+/** Not a setting of Green's: the button that registers the agent hooks. */
+export interface HooksField {
+	label: string;
+	hint?: string;
+	kind: "hooks";
+}
+
+export type Field = ValueField | HooksField;
 
 export interface Page {
 	id: string;
@@ -45,10 +57,10 @@ export const PAGES: Page[] = [
 		title: "ターミナル",
 		fields: [
 			{ label: "フォント", hint: "エディターとコードにも使います", at: ["terminal", "fontFamily"], kind: "text" },
-			{ label: "文字の大きさ", at: ["terminal", "fontSize"], kind: "number", min: 8, max: 32 },
+			{ label: "文字の大きさ", hint: "8〜32", at: ["terminal", "fontSize"], kind: "number", min: 8, max: 32 },
 			{ label: "カーソルを点滅させる", at: ["terminal", "cursorBlink"], kind: "toggle" },
 			{ label: "シェル", hint: "新しいターミナルから。空欄なら既定のシェル", at: ["terminal", "shell"], kind: "text", placeholder: "既定のシェル" },
-			{ label: "さかのぼれる行数", hint: "新しいターミナルから", at: ["terminal", "scrollback"], kind: "number", min: 100, max: 1000000 },
+			{ label: "さかのぼれる行数", hint: "100〜1000000。新しいターミナルから", at: ["terminal", "scrollback"], kind: "number", min: 100, max: 1000000 },
 		],
 	},
 	{
@@ -57,7 +69,7 @@ export const PAGES: Page[] = [
 		fields: [
 			{ label: "ターミナルの隣に開く", hint: "ファイルを開いてもターミナルを隠しません", at: ["preview", "openBeside"], kind: "toggle" },
 			{ label: "外部の変更を自動で読み込む", hint: "エージェントが書き換えたファイルを追います", at: ["preview", "autoReload"], kind: "toggle" },
-			{ label: "自動保存", hint: "入力が止まってから保存するまでのミリ秒。0 でオフ", at: ["editor", "autoSaveDelay"], kind: "delay", min: 0, max: 60000 },
+			{ label: "自動保存", hint: "入力が止まってから保存するまでのミリ秒（0〜60000）。0 でオフ", at: ["editor", "autoSaveDelay"], kind: "delay", min: 0, max: 60000 },
 			{ label: "隠しファイルを表示する", at: ["explorer", "showHidden"], kind: "toggle" },
 			{ label: "ツリーに出さない名前", hint: "カンマ区切り", at: ["explorer", "exclude"], kind: "list" },
 		],
@@ -67,9 +79,9 @@ export const PAGES: Page[] = [
 		title: "全般",
 		fields: [
 			{ label: "前回の状態を復元する", hint: "ワークスペース、分割、タブ", at: ["session", "restore"], kind: "toggle" },
-			{ label: "起動時に開くフォルダー", hint: "空欄なら前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
+			{ label: "起動時に開くフォルダー", hint: "空欄か、存在しないフォルダーなら、前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
 			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
-			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", at: ["usage", "show"], kind: "hooks" },
+			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},

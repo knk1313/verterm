@@ -107,7 +107,7 @@ async function main() {
 			}
 		},
 		openFolder: () => void workspaces.openFolder(),
-		quickOpen: () => quickOpen(current().files, (path) => void workspaces.openFile(current(), path)),
+		quickOpen: () => quickOpen(current().files, (path) => void workspaces.openFile(current(), path), current().root.branch === null),
 		searchFiles: () => sidebar?.show("search"),
 		find: () => layout().activeView?.find?.(),
 		jumpToUnread: () => {

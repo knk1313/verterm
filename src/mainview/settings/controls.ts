@@ -10,7 +10,7 @@ import { h } from "../dom";
 import { icons } from "../icons";
 import { toast } from "../overlay";
 import { chordFromEvent, formatChord, suspendShortcuts } from "../shortcuts";
-import type { Field } from "./pages";
+import type { Field, FieldPath, HooksField, ValueField } from "./pages";
 
 export interface SettingsHost {
 	boot: ClientBootstrap;
@@ -38,10 +38,10 @@ export interface SettingsEditor {
 	recording: (() => void) | null;
 }
 
-export const read = (from: GreenConfig, at: Field["at"]): unknown =>
+export const read = (from: GreenConfig, at: FieldPath): unknown =>
 	at.length === 1 ? from.workspace : (from[at[0]] as Record<string, unknown>)[at[1]];
 
-export function write(editor: SettingsEditor, at: Field["at"], value: unknown) {
+export function write(editor: SettingsEditor, at: FieldPath, value: unknown) {
 	const { config } = editor;
 	if (at.length === 1) config.workspace = value as string | null;
 	else (config[at[0]] as Record<string, unknown>)[at[1]] = value;
@@ -50,8 +50,18 @@ export function write(editor: SettingsEditor, at: Field["at"], value: unknown) {
 	editor.changed();
 }
 
-const resetButton = (visible: boolean, run: () => void) =>
-	h("button.icon-btn.settings-reset", { title: "既定に戻す", html: icons.refresh, onClick: run, ...(visible ? {} : { disabled: true }) });
+/** The key that finds a control again after the window is redrawn (see index.ts). */
+export const pathKey = (at: FieldPath) => at.join(".");
+
+const resetButton = (label: string, focusKey: string, visible: boolean, run: () => void) =>
+	h("button.icon-btn.settings-reset", {
+		title: "既定に戻す",
+		"aria-label": `${label}を既定に戻す`,
+		"data-focus-key": `${focusKey}:reset`,
+		html: icons.refresh,
+		onClick: run,
+		...(visible ? {} : { disabled: true }),
+	});
 
 export const row = (label: string, hint: string | undefined, controls: HTMLElement[]) =>
 	h(
@@ -61,17 +71,17 @@ export const row = (label: string, hint: string | undefined, controls: HTMLEleme
 		h("div.settings-control", null, ...controls),
 	);
 
-function toggleControl(field: Field, value: unknown, set: (next: unknown) => void): HTMLElement {
-	const box = h("input.settings-switch", { type: "checkbox", role: "switch", "aria-label": field.label });
+function toggleControl(field: ValueField, value: unknown, set: (next: unknown) => void): HTMLElement {
+	const box = h("input.settings-switch", { type: "checkbox", role: "switch", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
 	box.checked = value === true;
 	box.addEventListener("change", () => set(box.checked));
 	return box;
 }
 
 /** Not a setting of Green's: a one-time registration in the agent's own settings. */
-function hooksButton(editor: SettingsEditor, field: Field): HTMLElement {
+function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 	const registered = editor.hooksRegistered;
-	const button = h("button.settings-action", { "aria-label": field.label, ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
+	const button = h("button.settings-action", { "aria-label": field.label, "data-focus-key": "hooks", ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
 	button.addEventListener("click", () => {
 		api.enableAgentHooks().then(
 			(result) => {
@@ -86,10 +96,10 @@ function hooksButton(editor: SettingsEditor, field: Field): HTMLElement {
 }
 
 /** A colour picker and the same colour as text. */
-function colorControls(editor: SettingsEditor, field: Field, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement[] {
-	const text = h("input.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label });
+function colorControls(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement[] {
+	const text = h("input.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
 	text.value = typeof value === "string" ? value : "";
-	const swatch = h("input.settings-swatch", { type: "color", "aria-label": `${field.label}の色を選ぶ` });
+	const swatch = h("input.settings-swatch", { type: "color", "aria-label": `${field.label}の色を選ぶ`, "data-focus-key": `${pathKey(field.at)}:swatch` });
 	// An empty optional colour shows the text colour it falls back to.
 	const fallback = String(editor.config.theme.text);
 	swatch.value = isHexColor(text.value) ? text.value.toLowerCase() : isHexColor(fallback) ? fallback.toLowerCase() : "#808080";
@@ -103,13 +113,17 @@ function colorControls(editor: SettingsEditor, field: Field, value: unknown, bas
 		const next = text.value.trim();
 		if (isHexColor(next)) set(next);
 		else if (!next && base === null) set(null);
-		else editor.draw(); // not a colour: back to the current value
+		else {
+			// Not a colour: back to the current value, and say why.
+			toast(`「${field.label}」は #rrggbb の形で指定します`, "error");
+			editor.draw();
+		}
 	});
 	return [swatch, text];
 }
 
 /** A text box for text, numbers, a delay (0 = off) and comma-separated lists. */
-function inputControl(editor: SettingsEditor, field: Field, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
+function inputControl(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
 	const input = h("input.settings-input", {
 		type: field.kind === "number" || field.kind === "delay" ? "number" : "text",
 		spellcheck: "false",
@@ -117,6 +131,7 @@ function inputControl(editor: SettingsEditor, field: Field, value: unknown, base
 		min: field.min,
 		max: field.max,
 		"aria-label": field.label,
+		"data-focus-key": pathKey(field.at),
 	});
 	if (field.kind === "list") input.value = (value as string[]).join(", ");
 	else if (field.kind === "delay") input.value = String(value === false ? 0 : value);
@@ -127,11 +142,21 @@ function inputControl(editor: SettingsEditor, field: Field, value: unknown, base
 		if (field.kind === "list") return set(raw.split(",").map((item) => item.trim()).filter(Boolean));
 		if (field.kind === "number" || field.kind === "delay") {
 			const number = Math.round(Number(raw));
-			if (!Number.isFinite(number) || raw === "") return editor.draw();
+			const range = field.min !== undefined && field.max !== undefined ? `${field.min}〜${field.max} の数` : "数";
+			if (!Number.isFinite(number) || raw === "") {
+				toast(`「${field.label}」は ${range}で指定します`, "error");
+				return editor.draw();
+			}
 			const clamped = Math.min(field.max ?? number, Math.max(field.min ?? number, number));
+			// Out of range: use the nearest end, and say so (the box shows it after the redraw).
+			if (clamped !== number) toast(`「${field.label}」は ${range}で指定します。${clamped} にしました`);
 			return set(field.kind === "delay" && clamped === 0 ? false : clamped);
 		}
-		if (!raw) return base === null ? set(null) : editor.draw();
+		if (!raw && base !== null) {
+			toast(`「${field.label}」は空にできません`, "error");
+			return editor.draw();
+		}
+		if (!raw) return set(null);
 		set(raw);
 	});
 	return input;
@@ -140,14 +165,14 @@ function inputControl(editor: SettingsEditor, field: Field, value: unknown, base
 /** The controls at the right of a field's row (every kind except the theme cards). */
 export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement[] {
 	// Nothing to reset here, but the empty slot keeps this button's right edge in line with the other rows.
-	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(false, () => {})];
+	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(field.label, "hooks", false, () => {})];
 	const value = read(editor.config, field.at);
 	const base = read(editor.defaults, field.at);
 	const set = (next: unknown) => {
 		write(editor, field.at, next);
 		editor.draw();
 	};
-	const reset = resetButton(!sameJson(value, base), () => set(structuredClone(base)));
+	const reset = resetButton(field.label, pathKey(field.at), !sameJson(value, base), () => set(structuredClone(base)));
 	if (field.kind === "toggle") return [toggleControl(field, value, set), reset];
 	if (field.kind === "color") return [...colorControls(editor, field, value, base, set), reset];
 	return [inputControl(editor, field, value, base, set), reset];
@@ -170,7 +195,7 @@ export function themeCards(editor: SettingsEditor): HTMLElement {
 		...THEMES.map(({ id, name, colors }) =>
 			h(
 				`button.theme-card${config.theme.preset === id ? ".active" : ""}`,
-				{ role: "radio", "aria-checked": String(config.theme.preset === id), "aria-label": name, "data-theme": id, onClick: () => choose(id) },
+				{ role: "radio", "aria-checked": String(config.theme.preset === id), "aria-label": name, "data-theme": id, "data-focus-key": `theme:${id}`, onClick: () => choose(id) },
 				h(
 					"span.theme-preview",
 					{ style: `background: ${colors.background}; border-color: ${colors.border}` },
@@ -198,7 +223,12 @@ export function keyRow(editor: SettingsEditor, action: KeyAction): HTMLElement {
 		editor.changed();
 		editor.draw();
 	};
-	const button = h("button.settings-key", { title: "クリックして、新しいキーを押す" }, chords[0] ? formatChord(chords[0], host.isMac) : "なし");
+	const shown = chords[0] ? formatChord(chords[0], host.isMac) : "なし";
+	const button = h(
+		"button.settings-key",
+		{ title: "クリックして、新しいキーを押す", "aria-label": `${host.actionTitles[action]}のショートカット: ${shown}`, "data-focus-key": `key:${action}` },
+		shown,
+	);
 	button.addEventListener("click", () => {
 		// Another key is being recorded: this click only ends that (ending it redraws the list).
 		if (editor.recording) return editor.recording();
@@ -234,6 +264,6 @@ export function keyRow(editor: SettingsEditor, action: KeyAction): HTMLElement {
 	});
 	return row(host.actionTitles[action], undefined, [
 		button,
-		resetButton(!sameJson(chords, defaults.keys[action]), () => set([...defaults.keys[action]])),
+		resetButton(host.actionTitles[action], `key:${action}`, !sameJson(chords, defaults.keys[action]), () => set([...defaults.keys[action]])),
 	]);
 }

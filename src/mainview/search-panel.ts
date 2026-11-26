@@ -14,7 +14,7 @@ export interface SearchHost {
 export class SearchPanel {
 	readonly el = h("section.side-panel");
 	private input = h("input.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
-	private summary = h("div.search-summary");
+	private summary = h("div.search-summary", { role: "status", "aria-live": "polite" });
 	private results = h("div.search-results");
 	private caseSensitive = false;
 	private regex = false;
@@ -23,10 +23,11 @@ export class SearchPanel {
 
 	constructor(private host: SearchHost) {
 		const toggle = (label: string, title: string, get: () => boolean, set: (value: boolean) => void) => {
-			const button = h("button.toggle", { title }, label);
+			const button = h("button.toggle", { title, "aria-pressed": "false" }, label);
 			button.addEventListener("click", () => {
 				set(!get());
 				button.classList.toggle("on", get());
+				button.setAttribute("aria-pressed", String(get()));
 				void this.run();
 			});
 			return button;
@@ -50,7 +51,21 @@ export class SearchPanel {
 			if (event.key === "Enter") {
 				clearTimeout(this.timer);
 				void this.run();
+			} else if (event.key === "ArrowDown") {
+				event.preventDefault();
+				this.results.querySelector<HTMLElement>(".search-match")?.focus();
 			}
+		});
+		// Up and down walk the results; up from the first goes back to the box.
+		this.results.addEventListener("keydown", (event) => {
+			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+			const rows = [...this.results.querySelectorAll<HTMLElement>(".search-match")];
+			const at = rows.indexOf(document.activeElement as HTMLElement);
+			if (at < 0) return;
+			event.preventDefault();
+			const next = at + (event.key === "ArrowDown" ? 1 : -1);
+			if (next < 0) this.input.focus();
+			else rows[Math.min(next, rows.length - 1)]!.focus();
 		});
 	}
 
@@ -106,9 +121,10 @@ export class SearchPanel {
 					const before = match.text.slice(0, match.textColumn);
 					const hit = match.text.slice(match.textColumn, match.textColumn + match.length);
 					const after = match.text.slice(match.textColumn + match.length);
+					// A button, so Tab reaches it and Enter or Space opens it.
 					const row = h(
-						"div.search-match",
-						{ title: `${file.path}:${match.line}` },
+						"button.search-match",
+						{ type: "button", title: `${file.path}:${match.line}` },
 						h("span.search-line", null, String(match.line)),
 						h("span.search-text", null, before.trimStart(), h("mark", null, hit), after),
 					);

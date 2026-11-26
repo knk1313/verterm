@@ -70,9 +70,10 @@ function workspaceRow(
 			: null,
 	);
 
+	// Not a button: it holds buttons of its own (ports, PR, close). Focusable instead.
 	const row = h(
 		`div.workspace${active ? ".active" : ""}`,
-		{ title: `${workspace.root.path}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}` },
+		{ title: `${workspace.root.path}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}`, tabindex: "0", "aria-current": active ? "true" : undefined },
 		h(
 			"div.workspace-title",
 			null,
@@ -87,6 +88,11 @@ function workspaceRow(
 		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.requestClose(workspace)) }),
 	);
 	row.addEventListener("click", () => manager.switchTo(workspace));
+	row.addEventListener("keydown", (event) => {
+		if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
+		event.preventDefault();
+		manager.switchTo(workspace);
+	});
 	return row;
 }
 
@@ -130,7 +136,10 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	];
 	const show = (next: SidePanel) => {
 		panel = next;
-		for (const [name, id] of tabs) $(id).classList.toggle("active", name === next);
+		for (const [name, id] of tabs) {
+			$(id).classList.toggle("active", name === next);
+			$(id).setAttribute("aria-pressed", String(name === next));
+		}
 		treeHost.hidden = next !== "files";
 		search.el.hidden = next !== "search";
 		git.el.hidden = next !== "git";
@@ -169,15 +178,26 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		search,
 		show,
 		render() {
+			// The rows are rebuilt on every change: put the keyboard back where it was
+			// (the same row, and the same button in it).
+			const focused = document.activeElement as HTMLElement | null;
+			const oldRow = focused && list.contains(focused) ? focused.closest<HTMLElement>(".workspace") : null;
+			const focusables = (row: Element) => [row, ...row.querySelectorAll("button")] as HTMLElement[];
+			const rowAt = oldRow ? [...list.children].indexOf(oldRow) : -1;
+			const inRow = oldRow ? focusables(oldRow).indexOf(focused!) : -1;
 			list.replaceChildren(
 				...manager.list.map((workspace, index) => workspaceRow(workspace, index, manager, jumpHint, hooks)),
 			);
+			const newRow = rowAt >= 0 ? list.children[Math.min(rowAt, list.children.length - 1)] : undefined;
+			if (newRow) (focusables(newRow)[inRow] ?? (newRow as HTMLElement)).focus();
 			const current = manager.current;
 			const unread = manager.notifications.unreadCount;
 			bell.classList.toggle("has-unread", unread > 0);
 			bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";
 			const changes = current.git?.files.length ?? 0;
 			$("tab-git").dataset.count = changes > 0 ? String(Math.min(changes, 99)) : "";
+			// The badge is drawn by CSS only: say the count in the name too.
+			$("tab-git").title = changes > 0 ? `変更（${changes} 件）` : "変更";
 			if (panel === "git") git.render(current.git, current.gitFailed);
 		},
 	};

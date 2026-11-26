@@ -24,13 +24,37 @@ export function overlayClosed() {
 	if (openOverlays === 0) for (const listener of overlayListeners) listener(false);
 }
 
-let toastHost: HTMLElement | null = null;
+// A live region is only announced if it is in the page before its content
+// changes, so the host is added once, up front (the script runs after <body>).
+const toastHost = document.body.appendChild(h("div.toasts", { role: "status", "aria-live": "polite" }));
 
 export function toast(message: string, kind: "info" | "error" = "info") {
-	toastHost ??= document.body.appendChild(h("div.toasts"));
-	const el = h(`div.toast.${kind}`, null, message);
+	// Errors interrupt: a screen reader reads them at once.
+	const el = h(`div.toast.${kind}`, kind === "error" ? { role: "alert" } : null, message);
 	toastHost.append(el);
 	setTimeout(() => el.remove(), kind === "error" ? 6000 : 4000);
+}
+
+/** Keep Tab and Shift+Tab inside `container` (a modal dialog): wrap at its ends. */
+export function keepFocusIn(container: HTMLElement, event: KeyboardEvent) {
+	if (event.key !== "Tab") return;
+	const stops = [...container.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]:not([tabindex='-1'])")].filter(
+		(el) => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0,
+	);
+	if (stops.length === 0) return;
+	const first = stops[0]!;
+	const last = stops[stops.length - 1]!;
+	const at = document.activeElement as HTMLElement | null;
+	if (!at || !container.contains(at) || (event.shiftKey ? at === first : at === last)) {
+		event.preventDefault();
+		(event.shiftKey ? last : first).focus();
+	}
+}
+
+/** The element that has the keyboard (null when nothing does), to give it back later. */
+export function focusOwner(): HTMLElement | null {
+	const at = document.activeElement;
+	return at instanceof HTMLElement && at !== document.body ? at : null;
 }
 
 export interface MenuItem {
@@ -39,21 +63,41 @@ export interface MenuItem {
 	danger?: boolean;
 }
 
-/** Show a context menu at the pointer. "-" inserts a separator. */
+/**
+ * Show a context menu at the pointer. "-" inserts a separator. The keyboard
+ * moves into the menu (arrows, Home, End, Enter) and goes back on close.
+ */
 export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 	event.preventDefault();
+	const opener = focusOwner();
 	const backdrop = h("div.menu-backdrop");
 	const menu = h("div.menu", { role: "menu" });
 	const close = () => {
 		backdrop.remove();
 		window.removeEventListener("keydown", onKey, true);
 		overlayClosed();
+		// The item runs after this and may move the keyboard elsewhere.
+		if (opener?.isConnected) opener.focus();
 	};
 	const onKey = (key: KeyboardEvent) => {
-		if (key.key === "Escape") {
+		if (key.key === "Escape" || key.key === "Tab") {
+			key.preventDefault();
 			key.stopPropagation();
 			close();
+			return;
 		}
+		const buttons = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+		const at = buttons.indexOf(document.activeElement as HTMLElement);
+		const next =
+			key.key === "ArrowDown" ? (at + 1) % buttons.length
+			: key.key === "ArrowUp" ? (at <= 0 ? buttons.length - 1 : at - 1)
+			: key.key === "Home" ? 0
+			: key.key === "End" ? buttons.length - 1
+			: null;
+		if (next === null) return;
+		key.preventDefault();
+		key.stopPropagation();
+		buttons[next]?.focus();
 	};
 	for (const item of items) {
 		if (item === "-") {
@@ -89,6 +133,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 	const rect = menu.getBoundingClientRect();
 	menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - rect.width - 4))}px`;
 	menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - rect.height - 4))}px`;
+	menu.querySelector<HTMLElement>(".menu-item")?.focus();
 }
 
 export async function copyText(text: string) {
