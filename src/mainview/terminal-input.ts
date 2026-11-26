@@ -17,8 +17,10 @@ export interface TerminalInput {
 }
 
 // Wide terminal characters: Hangul, CJK, full-width forms, and emoji.
+// U+FE0F (emoji presentation) is left out on purpose: it would make the copy
+// correction drop a real space typed after "❤️", and count "©️" as two cells.
 const WIDE_CHARACTER =
-	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE0F\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+	/[\u1100-\u115F\u231A-\u231B\u2329-\u232A\u23E9-\u23EC\u23F0\u23F3\u25FD-\u25FE\u2614-\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA-\u26AB\u26BD-\u26BE\u26C4-\u26C5\u26CE\u26D4\u26EA\u26F2-\u26F3\u26F5\u26FA\u26FD\u2705\u270A-\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B-\u2B1C\u2B50\u2B55\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\uA4C6\uA960-\uA97C\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6\u{16FE0}-\u{16FE4}\u{16FF0}-\u{16FF1}\u{17000}-\u{18D08}\u{1B000}-\u{1B2FB}\u{1F000}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
 const WIDE_THEN_SPACE = new RegExp(`(${WIDE_CHARACTER.source}) `, "gu");
 const segmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
 	? new Intl.Segmenter(undefined, { granularity: "grapheme" })

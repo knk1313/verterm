@@ -149,14 +149,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
 		const inputStyle = getComputedStyle(input);
 		const compositionStyle = composition && getComputedStyle(composition);
+		// Computed styles quote family names and add spaces after commas; compare the names alone.
+		const family = (value: string) => value.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")).join(",");
 		expect(
 			compositionStyle?.display === "flex" &&
-				compositionStyle.fontFamily === inputStyle.fontFamily &&
-				inputStyle.fontFamily === metrics.fontFamily &&
+				family(compositionStyle.fontFamily) === family(inputStyle.fontFamily) &&
+				family(inputStyle.fontFamily) === family(metrics.fontFamily) &&
 				inputStyle.fontSize === `${metrics.fontSize}px` &&
 				compositionStyle.fontSize === `${metrics.fontSize}px` &&
 				compositionStyle.lineHeight === inputStyle.lineHeight,
-			"composition text does not match the terminal input font metrics",
+			`composition text does not match the terminal input font metrics (${compositionStyle?.fontFamily} / ${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize})`,
 		);
 		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
 		const widths = spans.map((span) => span.getBoundingClientRect().width);
