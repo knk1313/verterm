@@ -8,7 +8,7 @@
 - 画面は、メインプロセスが `127.0.0.1` の空きポートで立てるサーバーから配信します。ファイルの中身と PTY の入出力も、同じサーバーの HTTP と WebSocket で運びます。2つの OS で同じ経路を通すためです。
 - サーバーは起動ごとの乱数トークンを要求し、Host ヘッダーと Origin ヘッダーも確かめます。トークンは読み込み直後にページの URL から消し、ページには Referrer を送らない指定と、スクリプトをアプリ自身のものに限る CSP を付けています。
 - Markdown の中の HTML は、許可したタグと属性だけを残します（`id`、`name`、`style`、イベントハンドラー、`javascript:` などのリンクは残しません）。プレビューはアプリの API と同じオリジンで動くためです。
-- 読み書きできるのは、起動時のフォルダー、フォルダー選択ダイアログで選んだフォルダー、ターミナルで `cd` した先の中だけです。
+- 読み書きできるのは、起動時のフォルダー、フォルダー選択ダイアログで選んだフォルダー、前回のセッションから復元したワークスペースのフォルダー、ターミナルで `cd` した先（git リポジトリの中なら、そのリポジトリの最上位）の中だけです。
 - ターミナルの描画は、cmux が使うネイティブの libghostty ではありません。ネイティブ版は macOS 専用で、WebView の中に置けないためです。エスケープシーケンスの解釈は Ghostty と同じコードで、描画は Canvas です。
 - 内蔵ブラウザーは、ページの上に重ねて描かれる別の WebView です。メニューやクイックオープンを開いている間は、隠れないように一時的に非表示にします。
 
@@ -16,12 +16,15 @@
 
 ```text
 green.config.ts          既定の設定（色、フォント、シェル、ショートカット）
-electrobun.config.ts     ビルド設定（同梱するファイルの一覧）
+electrobun.config.ts     ビルド設定（同梱するファイルの一覧）。版は package.json から読む
+hutch.config.ts          ツールチェーン（Hutch・Electrobun）の版の固定
 src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
 src/shared/color.ts      #rrggbb の色の読み取り
+src/shared/themes.ts     テーマの定義
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定と前回のフォルダーの読み書き
+  log.ts                 ログのファイル（~/.green/logs/green.log）と、落ちたときの記録
   green-home.ts          ~/.green の場所と、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
@@ -41,6 +44,8 @@ src/bun/                 メインプロセス（Bun）
   menu.ts                アプリケーションメニュー
 src/mainview/            画面（WebView）
   index.ts               起動。各部品をつなぐ
+  index.html / index.css 画面の骨組みと見た目
+  api.ts                 サーバーの API の呼び出し（トークンの受け取り）
   workspaces.ts          ワークスペースの追加・切り替え、タブを開く処理
   layout.ts              ペインの分割ツリーとタブ
   tab-drag.ts            タブのドラッグ（ポインターの追跡と、落とす先の表示）
@@ -56,10 +61,18 @@ src/mainview/            画面（WebView）
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
   terminal-input.ts      ターミナルのキー入力と日本語入力
+  terminal-render.ts     ターミナルを変化があったときだけ描く
+  terminal-links.ts      ターミナルに出たパスのリンク
   viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブ
   shortcuts.ts           ショートカットの解釈
+  theme.ts               配色の適用
+  zoom.ts                文字サイズの拡大と縮小
+  paths.ts               パスの正規化
+  drag.ts                境界のドラッグ
+  dom.ts / icons.ts      DOM の組み立てとアイコン
   watcher.ts             開いているファイル、ブランチ、変更の監視
   smoke.ts               アプリ内の自動テスト
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
+scripts/make-samples.mjs samples/sample.pdf の生成
 samples/                 確認用のファイル
 ```

@@ -54,7 +54,7 @@ export interface GreenConfig {
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
-	 * Keys: a-z, 0-9, [, ], \\, `, =, -, tab, enter, left, right, up, down.
+	 * Keys: a-z, 0-9, [, ], \\, `, =, -, ,, ., /, tab, enter, left, right, up, down.
 	 * Windows/Linux have no Cmd key: there "cmd" means Ctrl+Shift and a chord's
 	 * own "shift" becomes Alt (so cmd+shift+d is Ctrl+Shift+Alt+D), which keeps
 	 * plain Ctrl+letter free for the shell.
@@ -137,6 +137,8 @@ export function assignConfig(target: Record<string, unknown>, from: Record<strin
  * The part of `config` that differs from `defaults`, limited to keys the
  * defaults know and to values of a plausible type. This is what gets written
  * to ~/.green/config.json, so a later change of a default still reaches users.
+ * It also filters what is read back from that file (a hand-edited
+ * `"terminal": null` must not replace the whole section).
  */
 export function configOverrides(defaults: unknown, config: unknown): unknown {
 	if (defaults !== null && typeof defaults === "object" && !Array.isArray(defaults)) {
@@ -149,6 +151,8 @@ export function configOverrides(defaults: unknown, config: unknown): unknown {
 		return Object.keys(out).length > 0 ? out : undefined;
 	}
 	if (config === undefined || sameJson(config, defaults)) return undefined;
+	// A list in the defaults (shortcut chords, excluded names) takes a list only.
+	if (Array.isArray(defaults) && !Array.isArray(config)) return undefined;
 	if (Array.isArray(config)) return config.every((item) => typeof item === "string") ? config : undefined;
 	return config === null || ["string", "number", "boolean"].includes(typeof config) ? config : undefined;
 }
@@ -195,6 +199,8 @@ export interface ClientBootstrap {
 	config: GreenConfig;
 	/** The built-in configuration, for "reset" in the settings. */
 	defaults: GreenConfig;
+	/** Why ~/.green/config.json was not (fully) used at launch (shown once as a toast), or null. */
+	configError: string | null;
 	root: RootInfo;
 	platform: string;
 	ptyBackend: string;

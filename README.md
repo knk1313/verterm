@@ -11,7 +11,7 @@ cmux の操作感（縦のワークスペースタブ、ペイン分割、通知
 
 ## 起動
 
-Node.js 18 以上が必要です。Bun と Electrobun 本体は初回のコマンド実行時に自動で取得されます。
+Node.js 22 以上が必要です（`.nvmrc` と同じ版）。Bun と Electrobun 本体は初回のコマンド実行時に自動で取得されます。
 
 ```bash
 npm install
@@ -25,6 +25,17 @@ GREEN_WORKSPACE=~/dev/myproject npm run dev
 ```
 
 配布用のビルドは `npm run build` です。
+
+メインプロセスのログは `~/.green/logs/green.log` に残ります（落ちたときのエラーも記録します）。1 MB を超えると `green.log.1` に移し、新しく書き始めます。
+
+## リリース
+
+版の番号は `package.json` の `version` だけに書きます（`electrobun.config.ts` はそこから読みます）。git の操作（コミット、タグ、push）は人間が行います。
+
+1. `package.json` の `version` を上げ、`npm install --package-lock-only` でロックファイルの版もそろえる。
+2. その変更を main に入れ、CI が通ったら、そのコミットに `vX.Y.Z` のタグを打つ。
+3. タグのコミットで `npm run build` を実行し、`artifacts/` にできたものを配る。
+4. 前の版の成果物は消さずに残す。新しい版に不具合が見つかったら、前の版を配り直す。どのコミットから作ったかは、タグとログの1行目の版で分かる。
 
 ## できること
 

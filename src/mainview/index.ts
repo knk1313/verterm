@@ -55,6 +55,7 @@ async function main() {
 	const isMac = boot.platform === "darwin";
 	applyTheme(boot.config);
 	document.body.classList.toggle("mac", isMac);
+	if (boot.configError) toast(boot.configError, "error");
 
 	let sidebar: Sidebar | null = null;
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => sidebar?.render());

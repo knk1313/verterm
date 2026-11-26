@@ -1,9 +1,15 @@
 // Where Green's configuration and remembered state come from.
 //
-//   config : green.config.ts (compiled in)  <-  ~/.green/config.json (optional, runtime)
-//   state  : ~/.green/state.json (last opened folder)
+//   config   : green.config.ts (compiled in)  <-  ~/.green/config.json (optional, runtime)
+//   state    : ~/.green/state.json (last opened folder)
+//   session  : ~/.green/session.json (workspaces, splits, tabs)
+//   projects : ~/.green/projects.json (each folder's own layout)
+//
+// Smoke runs must not touch any of them: the functions that read or write a
+// file take `pristine`, except loadSession / saveSession, whose callers
+// (src/bun/index.ts) decide, since GREEN_WORKSPACE also turns them off.
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../green.config";
@@ -26,6 +32,21 @@ function readJson(path: string): unknown {
 	}
 }
 
+/**
+ * Replace `path` with `text` without ever leaving it half-written: a crash or
+ * a full disk mid-write leaves the previous file in place. Throws on failure.
+ */
+function writeFileAtomic(path: string, text: string) {
+	const temp = `${path}.${process.pid}.tmp`;
+	try {
+		writeFileSync(temp, text);
+		renameSync(temp, path);
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
+	}
+}
+
 export function isDirectory(path: string | null | undefined): path is string {
 	if (!path) return false;
 	try {
@@ -35,9 +56,34 @@ export function isDirectory(path: string | null | undefined): path is string {
 	}
 }
 
+/** Why ~/.green/config.json was not (fully) used at launch, for the view to show; null if it was. */
+let userConfigProblem: string | null = null;
+/** Set while config.json holds something the app could not use: the next save keeps a copy first. */
+let backupBeforeSave = false;
+
 /** `pristine` (smoke runs) ignores the user's files so results are reproducible. */
 export function loadConfig(pristine: boolean): GreenConfig {
-	return mergeConfig(defaultConfig(), pristine ? undefined : readJson(USER_CONFIG));
+	return mergeConfig(defaultConfig(), pristine ? undefined : readUserConfig(USER_CONFIG));
+}
+
+export const configProblem = () => userConfigProblem;
+
+/** The usable part of the user's config.json: only keys the defaults know, with values of their type. */
+export function readUserConfig(path: string): unknown {
+	if (!existsSync(path)) return undefined;
+	const raw = readJson(path);
+	if (raw === undefined) {
+		userConfigProblem = `${path} を読めないため、既定の設定で起動しました（設定を保存するときは、元のファイルを別の名前で残します）`;
+		backupBeforeSave = true;
+		return undefined;
+	}
+	const usable = configOverrides(defaults, raw);
+	if (!sameJson(mergeConfig(defaultConfig(), usable), mergeConfig(defaultConfig(), raw))) {
+		console.error(`[green] ignoring unknown keys or values of the wrong type in ${path}`);
+		userConfigProblem = `${path} に使えない値があるため、その項目は既定値にしました（設定を保存するときは、元のファイルを別の名前で残します）`;
+		backupBeforeSave = true;
+	}
+	return usable;
 }
 
 /** The compiled-in configuration (a fresh copy: the live one is edited in place). */
@@ -52,7 +98,16 @@ export function updateConfig(config: GreenConfig, edited: unknown, pristine: boo
 	assignConfig(config as unknown as Record<string, unknown>, mergeConfig(defaultConfig(), overrides) as unknown as Record<string, unknown>);
 	if (pristine) return;
 	mkdirSync(GREEN_HOME, { recursive: true });
-	writeFileSync(USER_CONFIG, `${JSON.stringify(overrides, null, "\t")}\n`);
+	saveUserConfig(USER_CONFIG, overrides);
+}
+
+/** Write the overrides, first keeping a copy of a file the app could not fully use (the save drops what it did not understand). */
+export function saveUserConfig(path: string, overrides: unknown) {
+	if (backupBeforeSave && existsSync(path)) {
+		copyFileSync(path, `${path}.broken-${Date.now()}`);
+	}
+	backupBeforeSave = false;
+	writeFileAtomic(path, `${JSON.stringify(overrides, null, "\t")}\n`);
 }
 
 /** First existing of: $GREEN_WORKSPACE, config.workspace, last opened folder, home. */
@@ -66,10 +121,11 @@ export function initialWorkspace(config: GreenConfig, pristine: boolean): string
 	);
 }
 
-export function rememberWorkspace(path: string) {
+export function rememberWorkspace(path: string, pristine: boolean) {
+	if (pristine) return;
 	try {
 		mkdirSync(GREEN_HOME, { recursive: true });
-		writeFileSync(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
+		writeFileAtomic(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
 	} catch (error) {
 		console.error("[green] could not save state:", error);
 	}
@@ -84,7 +140,7 @@ export function loadSession(): SessionState | null {
 export function saveSession(session: SessionState) {
 	try {
 		mkdirSync(GREEN_HOME, { recursive: true });
-		writeFileSync(SESSION_FILE, JSON.stringify(session));
+		writeFileAtomic(SESSION_FILE, JSON.stringify(session));
 	} catch (error) {
 		console.error("[green] could not save the session:", error);
 	}
@@ -121,7 +177,7 @@ export function saveProjectLayouts(workspaces: SessionState["workspaces"], prist
 	if (pristine) return;
 	try {
 		mkdirSync(GREEN_HOME, { recursive: true });
-		writeFileSync(PROJECTS_FILE, JSON.stringify(projects));
+		writeFileAtomic(PROJECTS_FILE, JSON.stringify(projects));
 	} catch (error) {
 		console.error("[green] could not save the project layouts:", error);
 	}

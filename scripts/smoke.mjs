@@ -4,7 +4,8 @@
 //   1. build the dev bundle            (npx electrobun build --env=dev)
 //   2. launch the real app with GREEN_SMOKE=1 and samples/ as the workspace
 //   3. the view tests itself inside the real webview (src/mainview/smoke.ts):
-//        app-launch / terminal / markdown / pdf
+//        app-launch / terminal / markdown / pdf / ...
+//        (the full list is in docs/testing.md)
 //   4. the Bun process writes smoke-result.json; this script prints it and
 //      exits non-zero if any check failed.
 //

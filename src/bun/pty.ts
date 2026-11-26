@@ -9,7 +9,8 @@
 //
 // CROSS-PLATFORM NOTE: the "pipe" fallback is NOT a real terminal — no cursor
 // addressing, no resize, and full-screen programs (vim, claude, htop) will not
-// work in it. The status bar shows which backend is active.
+// work in it. The smoke report records which backend is active, and the pipe
+// fallback prints a warning on the terminal's first line.
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";

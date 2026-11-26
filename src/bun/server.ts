@@ -33,6 +33,8 @@ import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } fr
 export interface ServerOptions {
 	config: GreenConfig;
 	defaults: GreenConfig;
+	/** Why the user's config file was not (fully) used at launch, or null. */
+	configError: string | null;
 	/** Take over settings edited in the app (updates `config` in place). */
 	updateConfig: (edited: unknown) => void;
 	root: string;
@@ -117,6 +119,7 @@ export function startServer(options: ServerOptions) {
 	const bootstrap = (): ClientBootstrap => ({
 		config,
 		defaults: options.defaults,
+		configError: options.configError,
 		root: roots.info(firstRoot)!,
 		platform: process.platform,
 		ptyBackend: expectedBackend(),

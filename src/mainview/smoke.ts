@@ -5,7 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import type { ClientBootstrap, SmokeReport } from "../shared/config";
+import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { api, ConflictError } from "./api";
 import { rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
@@ -708,6 +708,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const [r, g, b] = [1, 3, 5].map((at) => color.slice(at, at + 2).toLowerCase());
 			expect(r === g && g === b, `default theme.${name} (${color}) is not a neutral grey`);
 		}
+		// A hand-edited ~/.green/config.json passes the same filter as a save:
+		// a section replaced by null or a chord list written as one string is dropped.
+		const read = configOverrides(boot.defaults, { terminal: null, keys: { newTab: "cmd+t", closeTab: ["cmd+e"] }, unknown: 1 });
+		expect(JSON.stringify(read) === '{"keys":{"closeTab":["cmd+e"]}}', `config file filter kept ${JSON.stringify(read)}`);
+		expect(boot.configError === null, `smoke run reports a config problem: ${boot.configError}`);
+		// Smoke runs show sample data: they never report (or touch) the user's Claude Code settings.
+		expect((await api.agentHooks()).claude === false, "agent hooks report the user's Claude Code settings in a smoke run");
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
 		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;

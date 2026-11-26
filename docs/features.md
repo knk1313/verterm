@@ -37,7 +37,7 @@ Green の機能を、画面の場所ごとに説明します。キーの一覧�
 | OpenAI Codex | 5時間と週の使用率、リセットまでの時間 | Codex CLI のログ（`~/.codex/sessions`） |
 | GitHub Copilot | プレミアムリクエストの使用数と上限、リセット日 | `gh api /copilot_internal/user` |
 
-- Claude の使用率を出すには、Claude Code のステータスラインに Green のスクリプトを登録します。未登録のときに出る「使用率を表示する」ボタンを押すと、Green が登録します（今のステータスラインの表示は残ります）。手で登録する場合は次のとおりです。Claude Code は、ステータスラインのコマンドにプランの使用率を渡します（公式の仕組み）。スクリプトはそれを `~/.green/claude-status.json` に書き、Green が読みます。ログイン情報には触れません。`~/.claude/settings.json` に次を足してください。
+- Claude の使用率を出すには、Claude Code のステータスラインに Green のスクリプトを登録します。未登録のときに出る「使用率を表示する」ボタンを押すと、Green が登録します（今のステータスラインの表示は残ります）。`~/.claude/settings.json` の退避と戻し方は、下のエージェントの状態の登録と同じです。手で登録する場合は次のとおりです。Claude Code は、ステータスラインのコマンドにプランの使用率を渡します（公式の仕組み）。スクリプトはそれを `~/.green/claude-status.json` に書き、Green が読みます。ログイン情報には触れません。`~/.claude/settings.json` に次を足してください。
 
   ```json
   "statusLine": { "type": "command", "command": "~/.green/claude-statusline.sh" }
@@ -78,7 +78,7 @@ Green の機能を、画面の場所ごとに説明します。キーの一覧�
 
 Claude Code が「実行中」「入力待ち」「完了」のどれなのかを、ワークスペースの行に出します（例: `Claude · 入力待ち`）。入力待ちは目立つ色になります。
 
-- 設定の「全般」にある「Claude Code の状態を表示する」の「登録する」を押すと、Claude Code のフック（`~/.claude/settings.json` の `hooks`）に Green のスクリプトを足します。既存のフックは残します。次に開く Claude Code から反映されます。
+- 設定の「全般」にある「Claude Code の状態を表示する」の「登録する」を押すと、Claude Code のフック（`~/.claude/settings.json` の `hooks`）に Green のスクリプトを足します。既存のフックは残します。次に開く Claude Code から反映されます。Green が初めて `settings.json` を書き換えるときに、元のファイルを `~/.claude/settings.json.green-backup` に残します（あとで上書きしません）。戻すときは、このファイルを `settings.json` に戻します。読み取れないファイルは書き換えません。`settings.json` がシンボリックリンクのときは、リンクを残したまま、リンク先のファイルを書き換えます。
 - フックは `~/.green/agent-hook.sh claude <状態>` を呼びます。スクリプトは、エージェントが動いているターミナルにエスケープシーケンス（OSC 7777）を1つ書くだけで、通信もファイルの書き込みもしません。Green の外のターミナルでは無視されます。
 - ほかのエージェントも、同じスクリプトを `agent-hook.sh <名前> <running|waiting|done|exit>` の形で呼べば表示されます。
 - 登録していないときは、これまでどおりプロセスと出力の有無から推測した状態（`claude · Running` など）を出します。

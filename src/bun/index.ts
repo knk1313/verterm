@@ -5,12 +5,15 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
+import { version } from "../../package.json";
 import { installApplicationMenu } from "./menu";
 import { installAgentHook } from "./agent-hooks";
+import { initLog } from "./log";
 import { extendPath } from "./path-env";
+import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
-import { defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
+import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
 
 // GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.GREEN_SMOKE === "1";
@@ -37,6 +40,8 @@ async function pickFolder(): Promise<string | null> {
 	return isDirectory(choice) ? choice : null;
 }
 
+// Smoke runs leave the user's ~/.green alone, the log included.
+if (!smoke) initLog(`Green ${version} on ${process.platform} ${process.arch}, terminal backend ${expectedBackend()}`);
 extendPath();
 const config = loadConfig(smoke);
 const workspace = initialWorkspace(config, smoke);
@@ -44,6 +49,7 @@ const workspace = initialWorkspace(config, smoke);
 const server = startServer({
 	config,
 	defaults: defaultConfig(),
+	configError: configProblem(),
 	updateConfig: (edited) => updateConfig(config, edited, smoke),
 	root: workspace,
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
@@ -62,7 +68,7 @@ const server = startServer({
 		moveToTrash: (path) => void (smoke ? rmSync(path, { recursive: true, force: true }) : Utils.moveToTrash(path)),
 		revealInFolder: (path) => void Utils.showItemInFolder(path),
 	},
-	onFolderOpened: rememberWorkspace,
+	onFolderOpened: (path) => rememberWorkspace(path, smoke),
 	onSmokeReport: finishSmoke,
 	// An explicit GREEN_WORKSPACE means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
