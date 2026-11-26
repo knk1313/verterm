@@ -8,12 +8,14 @@
 import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
+import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
 import { contextMenu } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
+import { attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
@@ -130,6 +132,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			host.scrollLeft === 0 && host.scrollTop === 0 && drift < 1,
 			`terminal scrolled as an element (left=${host.scrollLeft}, top=${host.scrollTop}, canvas drift=${drift}px)`,
 		);
+		host.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+		await sleep(200);
 
 		// IME: the composition box must sit on the cursor, not at the corner,
 		// and the committed text must reach the shell.
@@ -179,6 +183,69 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.send("\r");
 		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
 		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+	});
+
+	await check("terminal-mouse", async () => {
+		await init();
+		const host = document.createElement("div");
+		host.className = "terminal-host";
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ scrollback: 100 });
+		let received = "";
+		let stopMouseWheel = () => {};
+		const wheel = (deltaY: number) => {
+			const canvas = host.querySelector("canvas")!;
+			const bounds = canvas.getBoundingClientRect();
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY,
+				clientX: bounds.left + (testTerm.renderer?.charWidth ?? 8) * 2,
+				clientY: bounds.top + (testTerm.renderer?.charHeight ?? 16) * 2,
+				bubbles: true,
+				cancelable: true,
+			}));
+		};
+		try {
+			testTerm.open(host);
+			testTerm.onData((data) => (received += data));
+			stopMouseWheel = attachMouseWheelReporting(testTerm, host, (data) => (received += data));
+			testTerm.write("\x1b[?1049h");
+			wheel(-33);
+			expect(received === "\x1b[A", `alternate-screen wheel without tracking sent ${JSON.stringify(received)}`);
+			received = "";
+
+			testTerm.write("\x1b[?1006h");
+			wheel(-33);
+			expect(received === "\x1b[A", `SGR mode without mouse tracking sent ${JSON.stringify(received)}`);
+			received = "";
+			testTerm.write("\x1b[?1006l\x1b[?1000h");
+			wheel(-33);
+			expect(received === "\x1b[A", `mouse tracking without SGR sent ${JSON.stringify(received)}`);
+			received = "";
+			testTerm.write("\x1b[?1000l");
+
+			for (const mode of [1000, 1002, 1003]) {
+				testTerm.write(`\x1b[?${mode};1006h`);
+				expect(testTerm.hasMouseTracking() && testTerm.getMode(1006), `mouse mode ${mode} with SGR was not enabled`);
+				wheel(-33);
+				expect(/^\x1b\[<64;\d+;\d+M$/.test(received), `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-up report`);
+				received = "";
+				wheel(33);
+				expect(/^\x1b\[<65;\d+;\d+M$/.test(received), `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-down report`);
+				received = "";
+				testTerm.write(`\x1b[?${mode}l`);
+			}
+			testTerm.write("\x1b[?1006l\x1b[?1049l");
+			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
+			wheel(-33);
+			await sleep(250);
+			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback");
+			return "alternate-screen wheel falls back to arrows unless tracking and SGR are both enabled; modes 1000, 1002, and 1003 report buttons 64/65; normal-screen scrollback still scrolls";
+		} finally {
+			stopMouseWheel();
+			testTerm.dispose();
+			host.remove();
+		}
 	});
 
 	await check("encoding", async () => {
