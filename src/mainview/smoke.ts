@@ -572,6 +572,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		press({ code: "KeyJ", key: "j", ctrlKey: true, altKey: true });
 		boot.config.keys.toggleSidebar = original;
 		await api.saveConfig(boot.config);
+		// Every row's control ends at the same x, whatever kind it is.
+		panel.querySelector<HTMLElement>('[data-page="general"]')!.click();
+		const edges = [...panel.querySelectorAll<HTMLElement>(".settings-control")].map((control) => Math.round(control.firstElementChild!.getBoundingClientRect().right));
+		expect(edges.length >= 4 && new Set(edges).size === 1, `controls end at different positions: ${edges.join(", ")}`);
 		press({ key: "Escape", code: "Escape" });
 		await until("settings close", () => !document.querySelector(".settings"));
 		return "greys are neutral; theme switch and accent applied live and saved; terminal font follows; shortcut rebound";
@@ -790,6 +794,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				}
 			};
 			for (const id of ["sidebar", "stage", "filepanel"]) inside(document.getElementById(id)!, bounds, `#${id}`);
+			// Workspace rows are all the same height, however much each has to show.
+			const rowHeights = new Set([...document.querySelectorAll("#sidebar .workspace")].map((el) => Math.round(el.getBoundingClientRect().height)));
+			if (rowHeights.size > 1) note(`workspace rows differ in height: ${[...rowHeights].join(", ")}px`);
 			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#sidebar .titlebar, #sidebar .workspace, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
 			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
