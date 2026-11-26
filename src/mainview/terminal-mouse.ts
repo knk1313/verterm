@@ -18,10 +18,11 @@ export function attachMouseWheelReporting(term: Terminal, host: HTMLElement, sen
 		const row = Math.max(1, Math.min(term.rows, Math.floor((event.clientY - bounds.top) / charHeight) + 1));
 		accumulatedDeltaY += event.deltaY;
 		const direction = Math.sign(accumulatedDeltaY);
-		const count = Math.min(5, Math.floor(Math.abs(accumulatedDeltaY) / 33));
+		const pending = Math.floor(Math.abs(accumulatedDeltaY) / 33);
+		const count = Math.min(5, pending);
 		const button = direction < 0 ? 64 : 65;
 		for (let i = 0; i < count; i++) send(`\x1b[<${button};${column};${row}M`);
-		accumulatedDeltaY -= direction * count * 33;
+		accumulatedDeltaY = pending > count ? 0 : accumulatedDeltaY - direction * count * 33;
 		return true;
 	};
 

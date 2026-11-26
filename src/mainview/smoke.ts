@@ -123,6 +123,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// A long listing, then try to scroll the element every way a user could.
 		terminal.send(`${isWindows ? "1..150 | % { \"line-$_\" }" : "seq -f 'line-%g' 1 150"}\r`);
 		await until("long output", () => terminal.output().includes("line-150"), 15_000);
+		host.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, deltaX: 80, bubbles: true }));
 		host.scrollLeft = 60;
 		host.scrollTop = 40;
 		await sleep(200);
@@ -131,6 +132,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			host.scrollLeft === 0 && host.scrollTop === 0 && drift < 1,
 			`terminal scrolled as an element (left=${host.scrollLeft}, top=${host.scrollTop}, canvas drift=${drift}px)`,
 		);
+		host.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+		await sleep(200);
 
 		// IME: the composition box must sit on the cursor, not at the corner,
 		// and the committed text must reach the shell.
@@ -239,6 +242,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 					expect(received.length === 0, `small wheel deltas reported too early: ${JSON.stringify(received)}`);
 					wheel(1);
 					expect(received === "\x1b[<65;3;3M", `small wheel deltas sent ${JSON.stringify(received)} instead of an SGR wheel-down report at column 3, row 3`);
+					received = "";
+					wheel(-400);
+					expect(received === "\x1b[<64;3;3M".repeat(5), `large wheel delta sent ${JSON.stringify(received)} instead of 5 reports`);
+					received = "";
+					wheel(-1);
+					expect(received.length === 0, `wheel remainder after the report limit was not discarded: ${JSON.stringify(received)}`);
+					wheel(1);
+					expect(received.length === 0, `wheel remainder after reversing direction was reported: ${JSON.stringify(received)}`);
 				} else {
 					wheel(-33);
 					expect(received === "\x1b[<64;3;3M", `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-up report at column 3, row 3`);
@@ -261,12 +272,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			}));
 			expect(received === `\x1b[<64;${testTerm.cols};${testTerm.rows}M`, `out-of-bounds wheel sent ${JSON.stringify(received)} instead of a clamped report`);
 			received = "";
-			testTerm.write("\x1b[?1006l\x1b[?1049l");
+			testTerm.write("\x1b[?1049l");
 			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
 			wheel(-33);
 			await sleep(250);
-			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback");
-			return "alternate-screen wheel falls back to arrows unless tracking and SGR are both enabled; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, and coordinates clamp to the grid; normal-screen scrollback still scrolls";
+			expect(received === "\x1b[<64;3;3M", `normal-screen mouse tracking sent ${JSON.stringify(received)} instead of an SGR report`);
+			expect(testTerm.getViewportY() === 0, "normal-screen wheel unexpectedly scrolled the scrollback while mouse reporting was enabled");
+			received = "";
+			testTerm.write("\x1b[?1000l\x1b[?1006l");
+			wheel(-33);
+			await sleep(250);
+			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback when mouse reporting was disabled");
+			return "mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid";
 		} finally {
 			stopMouseWheel();
 			testTerm.dispose();
