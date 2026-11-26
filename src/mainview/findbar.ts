@@ -43,7 +43,7 @@ function collectRanges(scope: HTMLElement, query: string): Range[] {
  */
 export function createFindBar(host: HTMLElement, scope: () => HTMLElement, options: FindOptions = {}): FindBar {
 	const input = h("input.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
-	const count = h("span.find-count");
+	const count = h("span.find-count", { role: "status", "aria-live": "polite" });
 	let ranges: Range[] = [];
 	let current = -1;
 	let generation = 0;

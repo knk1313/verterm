@@ -6,7 +6,7 @@
 // starting with "smoke-" and removed at the end.
 
 import type { ClientBootstrap, SmokeReport } from "../shared/config";
-import { api } from "./api";
+import { api, ConflictError } from "./api";
 import { rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
@@ -280,7 +280,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		view.zoom?.(0);
 		await until("zoom reset", () => Math.abs(widthOf() - fitted) < 2, 5000);
 		await until("page redrawn after zoom", () => view.el.querySelector('.pdf-page[data-page="1"] canvas'), 10_000);
-		return `pages=${firstPage.pages}, painted (${stats}), selectable text spans=${spans}, jumped to page 2`;
+		// A page far out of view gives its canvas back, and gets it again on return.
+		while (widthOf() < fitted * 4) {
+			const before = widthOf();
+			view.zoom?.(1);
+			await until("zoom in further", () => widthOf() > before, 5000);
+		}
+		const scroller = view.el.querySelector<HTMLElement>(".pdf-page")!.parentElement!;
+		const pageOne = () => view.el.querySelector('.pdf-page[data-page="1"]');
+		scroller.scrollTop = 0;
+		await until("page 1 text layer", () => pageOne()?.querySelector("canvas") && pageOne()?.querySelector(".textLayer"), 10_000);
+		scroller.scrollTop = scroller.scrollHeight;
+		await until("page 1 released its canvas", () => !pageOne()?.querySelector("canvas"), 10_000);
+		expect(pageOne()?.querySelector(".textLayer"), "page 1 lost its text layer with the canvas");
+		scroller.scrollTop = 0;
+		await until("page 1 drawn again", () => pageOne()?.querySelector("canvas"), 10_000);
+		view.zoom?.(0);
+		await until("zoom reset again", () => Math.abs(widthOf() - fitted) < 2, 5000);
+		return `pages=${firstPage.pages}, painted (${stats}), selectable text spans=${spans}, jumped to page 2, canvas released out of view`;
 	});
 
 	await check("find-in-file", async () => {
@@ -457,14 +474,72 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await files.writeText("smoke-edit.md", text);
 		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 8000);
 
-		// ...and if the file disappears, the tab says so and keeps the text.
-		await files.fs({ op: "move", path: "smoke-edit.md", to: "smoke-moved.md" });
+		// Conflicts. A save based on an old version of the file is refused...
+		const readBack = async () => new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
+		const editorText = () => view.el.querySelector(".cm-content")?.textContent ?? "";
+		const notice = (words: string) => {
+			const el = view.el.querySelector<HTMLElement>(".editor-banner");
+			return el && !el.hidden && el.textContent?.includes(words) ? el : null;
+		};
+		const stale = await files.writeText("smoke-edit.md", "x", 1).then(() => null, (error: unknown) => error);
+		expect(stale instanceof ConflictError, `a save with a stale mtime was not refused (${String(stale)})`);
+		expect((await readBack()) === text, "a refused save still wrote the file");
+		// ...an outside change keeps the unsaved edits, and saving afterwards asks instead of overwriting it.
 		view.setMode("source");
+		view.setText(`${text}local\n`);
+		await sleep(50);
+		await files.writeText("smoke-edit.md", `${text}outside\n`);
+		await until("outside-change notice", () => notice("未保存の編集があります"), 8000);
+		expect(editorText().includes("local"), "the unsaved edit was replaced by the file on disk");
+		await view.save?.();
+		expect(notice("保存できません"), "saving over an outside change did not ask first");
+		expect((await readBack()) === `${text}outside\n`, "saving wrote over the outside change");
+		expect(view.dirty === true, "the refused save cleared the unsaved state");
+		const reloadButton = () =>
+			[...view.el.querySelectorAll<HTMLButtonElement>(".editor-banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
+		reloadButton()?.click();
+		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 5000);
+		// Auto save: one queued before an outside change must not write over it.
+		const autoSaveDelay = boot.config.editor.autoSaveDelay;
+		boot.config.editor.autoSaveDelay = 400;
+		try {
+			view.setText(`${text}auto\n`);
+			for (let tries = 0; tries < 30 && (await readBack()) !== `${text}auto\n`; tries++) await sleep(150);
+			expect((await readBack()) === `${text}auto\n`, "auto save did not save");
+			view.setText(`${text}auto local\n`);
+			await files.writeText("smoke-edit.md", `${text}outside again\n`);
+			await view.reload?.(); // what the watcher does when it sees the change
+			await sleep(900);
+			expect((await readBack()) === `${text}outside again\n`, "a queued auto save wrote over an outside change");
+			expect(notice("未保存の編集があります"), "the outside change was not reported");
+		} finally {
+			boot.config.editor.autoSaveDelay = autoSaveDelay;
+		}
+		reloadButton()?.click();
+		await until("reloaded from disk again", () => view.dirty === false, 5000);
+		await files.writeText("smoke-edit.md", text);
+		await until("editor follows the restored file", () => !editorText().includes("outside"), 8000);
+
+		// An image path that is not valid percent-encoding must not stop the preview.
+		view.setText(`# Percent\n\n<img src="50%.png" alt="half">\n`);
+		view.setMode("preview");
+		const percent = view.el.querySelector(".markdown-body h1")?.textContent;
+		expect(percent === "Percent", `the preview was not drawn for "50%.png" (h1: ${percent})`);
+		view.setMode("source");
+		view.setText(text);
+		expect(!view.dirty, "restoring the text left the tab unsaved");
+		view.setMode("preview");
+
+		// ...and if the file disappears, the tab says so and keeps the text,
+		// also while the preview (which hides the editor) is showing.
+		await files.fs({ op: "move", path: "smoke-edit.md", to: "smoke-moved.md" });
 		const banner = await until("missing-file notice", () => {
 			const el = view.el.querySelector<HTMLElement>(".editor-banner");
 			return el && !el.hidden ? el : null;
 		}, 8000);
 		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);
+		expect(banner.getClientRects().length > 0, "the notice is hidden behind the preview");
+		view.setMode("source");
 		await files.fs({ op: "move", path: "smoke-moved.md", to: "smoke-edit.md" });
 		closeFront();
 		return `typed ${text.length} chars, saved, read back identical; preview followed outside changes; missing file reported`;
@@ -758,8 +833,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			`page area is ${size} inside a ${surface.clientWidth}x${surface.clientHeight} pane`,
 		);
 		const engine = view.engine;
+		// Web pages must not get Electrobun's internal RPC bridge (it can run script in the app's view).
+		if (engine === "webview") {
+			const sandboxed = (surface.querySelector("electrobun-webview") as (HTMLElement & { sandbox?: boolean }) | null)?.sandbox;
+			expect(sandboxed === true, `the page is not sandboxed (sandbox=${sandboxed})`);
+		}
 		closeFront();
-		return `${engine} loaded ${url} at ${size}`;
+		return `${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed" : ""}`;
 	});
 
 	await check("panes", async () => {

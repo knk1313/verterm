@@ -120,9 +120,20 @@ export const api = {
 			async writeText(path, text, mtimeMs) {
 				const params: Record<string, string | number> = { root, path };
 				if (mtimeMs !== undefined) params.mtime = mtimeMs;
-				const response = await fetch(apiUrl("/api/file", params), { method: "PUT", body: text });
+				const response = await fetch(apiUrl("/api/file", params), { method: "PUT", body: text }).catch((error: unknown) => {
+					throw new Error(`保存できません: ${error instanceof Error ? error.message : String(error)}`);
+				});
 				if (response.status === 409) throw new ConflictError("ディスク上のファイルが変更されています");
-				if (!response.ok) throw new Error(`保存できません: ${response.status} ${response.statusText}`);
+				if (!response.ok) {
+					// The server says why (permission denied, a vanished folder, ...).
+					let reason = `${response.status} ${response.statusText}`;
+					try {
+						reason = ((await response.json()) as { error?: string }).error ?? reason;
+					} catch {
+						// not JSON
+					}
+					throw new Error(`保存できません: ${reason}`);
+				}
 				return (await response.json()) as { mtimeMs: number };
 			},
 			files: () => request<string[]>("/api/files", { root }),

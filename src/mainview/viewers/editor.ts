@@ -11,12 +11,17 @@ import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { ConflictError } from "../api";
 import { h } from "../dom";
-import { toast } from "../overlay";
 import { baseName } from "../paths";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
 
 export interface FileEditor {
 	el: HTMLElement;
+	/**
+	 * Notices about the file on disk (changed, missing, not saved). It starts
+	 * inside `el`; a host that hides `el` at times (Markdown's preview) moves it
+	 * where it stays visible.
+	 */
+	banner: HTMLElement;
 	readonly dirty: boolean;
 	/** False when the file could not be shown as text (binary, too large, unreadable). */
 	readonly editable: boolean;
@@ -56,15 +61,20 @@ const chrome = EditorView.theme(
 
 export function createFileEditor(path: string, ctx: ViewerContext, onChange: () => void): FileEditor {
 	const host = h("div.editor-host");
-	const banner = h("div.editor-banner", { hidden: true });
+	const banner = h("div.editor-banner", { hidden: true, role: "alert" });
 	const el = h("div.editor", null, banner, host);
 	const language = new Compartment();
 	let view: EditorView | null = null;
 	let savedText = "";
+	// The version on disk that `savedText` came from. Saving sends it and the
+	// server refuses (409) if the file has changed since, so it may only move
+	// forward together with the text it belongs to; never on a mere reload.
 	let mtimeMs: number | undefined;
 	let dirty = false;
 	let autoSave = 0;
 	let encoding = "utf-8";
+	let missing = false;
+	let saves = 0;
 
 	const setDirty = (next: boolean) => {
 		if (dirty === next) return;
@@ -73,6 +83,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	};
 
 	const showBanner = (message: string, actions: [string, () => void][]) => {
+		// The banner asks the user something: an auto save queued before it must not answer for them.
+		clearTimeout(autoSave);
 		banner.replaceChildren(
 			h("span", null, message),
 			...actions.map(([label, run]) => h("button.link", { onClick: run }, label)),
@@ -80,7 +92,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		banner.hidden = false;
 	};
 
-	const readDisk = async (): Promise<string | HTMLElement> => {
+	/** Read the file; an element instead when it cannot be shown as text. Changes no state. */
+	const readDisk = async (): Promise<{ text: string; mtimeMs: number; encoding: string } | HTMLElement> => {
 		const info = await ctx.files.stat(path);
 		if (info.size > ctx.boot.config.preview.maxTextBytes) {
 			return h(
@@ -91,9 +104,16 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		}
 		const decoded = decodeText(await ctx.files.fileBytes(path));
 		if (decoded === null) return h("div.viewer-error", null, "バイナリファイルのため表示できません。");
-		mtimeMs = info.mtimeMs;
-		encoding = decoded.encoding;
-		return decoded.text;
+		return { text: decoded.text, mtimeMs: info.mtimeMs, encoding: decoded.encoding };
+	};
+
+	// Saving always writes UTF-8; say so before the user is surprised by it.
+	// Auto save stays off for such a file until it is saved by hand once.
+	const showEncodingNotice = () => {
+		if (encoding === "utf-8") return;
+		const name = encoding === "shift_jis" ? "Shift_JIS" : "EUC-JP";
+		const paused = ctx.boot.config.editor.autoSaveDelay === false ? "" : "（自動保存は、一度手で保存するまで止めています）";
+		showBanner(`${name} のファイルとして読み込みました。保存すると UTF-8 に変換されます${paused}。`, [["閉じる", () => (banner.hidden = true)]]);
 	};
 
 	const save = async (force = false) => {
@@ -103,6 +123,9 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			const written = await ctx.files.writeText(path, text, force ? undefined : mtimeMs);
 			mtimeMs = written.mtimeMs;
 			savedText = text;
+			encoding = "utf-8"; // what was written
+			missing = false;
+			saves++;
 			banner.hidden = true;
 			setDirty(view.state.doc.toString() !== savedText);
 		} catch (error) {
@@ -112,7 +135,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 					["ディスクの内容を読み込む", () => void load(true)],
 				]);
 			} else {
-				toast(error instanceof Error ? error.message : String(error), "error");
+				// Stays until resolved (a toast would vanish, and auto save would keep failing behind it).
+				showBanner(error instanceof Error ? error.message : String(error), [["もう一度保存", () => void save(force)]]);
 			}
 		}
 	};
@@ -139,12 +163,13 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				...(/\.(md|markdown|mdx|txt)$/i.test(path) ? [EditorView.lineWrapping] : []),
 				EditorView.updateListener.of((update) => {
 					if (!update.docChanged) return;
-					setDirty(update.state.doc.toString() !== savedText);
-					onChange();
-					// Auto save, unless the user is being asked to resolve a conflict.
+					// Comparing lengths first spares serialising the whole document on most keystrokes.
+					setDirty(update.state.doc.length !== savedText.length || update.state.doc.toString() !== savedText);
+					// Auto save, unless a banner is asking the user something (a conflict,
+					// a failed save, a missing file) or the file would be converted to UTF-8.
 					const delay = ctx.boot.config.editor.autoSaveDelay;
 					clearTimeout(autoSave);
-					if (delay !== false && dirty && banner.hidden) autoSave = window.setTimeout(() => void save(), delay);
+					if (delay !== false && dirty && banner.hidden && encoding === "utf-8") autoSave = window.setTimeout(() => void save(), delay);
 				}),
 			],
 		});
@@ -156,58 +181,84 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			.catch(console.error);
 	};
 
-	const load = async (discard = false) => {
+	const load = async (discard = false): Promise<void> => {
+		const savesBefore = saves;
 		try {
 			const disk = await readDisk();
-			if (typeof disk !== "string") {
+			// A save finished while reading: what was read may predate it. Read again.
+			if (saves !== savesBefore) return load(discard);
+			if (disk instanceof HTMLElement) {
+				if (view && dirty && !discard) {
+					// Keep the edits and the old version (saving is refused and asks first).
+					showBanner("ディスク上のファイルが変更され、テキストとして表示できなくなりました（大きすぎるか、バイナリ）。未保存の編集があります。", [
+						["ディスクの内容を読み込む", () => void load(true)],
+					]);
+					return;
+				}
+				clearTimeout(autoSave);
 				view?.destroy();
 				view = null;
+				banner.hidden = true;
 				host.replaceChildren(disk);
+				setDirty(false);
 				return;
 			}
+			const adopt = () => {
+				savedText = disk.text;
+				mtimeMs = disk.mtimeMs;
+				encoding = disk.encoding;
+			};
 			if (!view) {
 				host.replaceChildren();
-				savedText = disk;
-				mount(disk);
+				adopt();
+				mount(disk.text);
 			} else if (dirty && !discard) {
-				if (disk !== savedText) {
+				if (disk.text === savedText) {
+					// Only touched, or back with the same content after going missing:
+					// the edits still apply to what is on disk.
+					adopt();
+					if (missing) banner.hidden = true;
+					missing = false;
+				} else {
+					// The old version is kept, so saving is refused and asks first.
 					showBanner("ディスク上のファイルが変更されました。未保存の編集があります。", [
 						["ディスクの内容を読み込む", () => void load(true)],
 					]);
 				}
 				return;
-			} else if (disk !== view.state.doc.toString()) {
-				savedText = disk;
-				const head = Math.min(view.state.selection.main.head, disk.length);
+			} else if (disk.text !== view.state.doc.toString()) {
+				adopt();
+				const head = Math.min(view.state.selection.main.head, disk.text.length);
 				view.dispatch({
-					changes: { from: 0, to: view.state.doc.length, insert: disk },
+					changes: { from: 0, to: view.state.doc.length, insert: disk.text },
 					selection: EditorSelection.cursor(head),
 				});
 			} else {
-				savedText = disk;
+				adopt();
 			}
+			missing = false;
 			banner.hidden = true;
 			setDirty(false);
-			if (encoding !== "utf-8") {
-				// Saving always writes UTF-8; say so before the user is surprised by it.
-				showBanner(`${encoding === "shift_jis" ? "Shift_JIS" : "EUC-JP"} のファイルとして読み込みました。保存すると UTF-8 に変換されます。`, []);
-			}
+			showEncodingNotice();
 		} catch (error) {
 			if (!view) {
 				host.replaceChildren(errorBox(error));
 				return;
 			}
 			// The file was there and now is not (deleted, moved, or renamed).
-			// Keep the text: saving writes it back.
-			mtimeMs = undefined;
+			// Keep the text and the version it was based on: saving writes it
+			// back, but a different file that has appeared here meanwhile is not
+			// overwritten without asking (409).
+			missing = true;
 			showBanner("ディスク上にファイルがありません（削除または移動されました）。保存すると、この内容で作り直します。", [
-				["保存する", () => void save(true)],
+				["保存する", () => void save()],
 			]);
 		}
 	};
 
 	return {
 		el,
+		banner,
 		get dirty() {
 			return dirty;
 		},

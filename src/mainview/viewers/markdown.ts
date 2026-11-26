@@ -17,6 +17,15 @@ export interface MarkdownTab extends TabView {
 	setText(text: string): void;
 }
 
+/** decodeURIComponent, or the text unchanged when it is not valid percent-encoding ("50%.png"). */
+function decodePath(text: string): string {
+	try {
+		return decodeURIComponent(text);
+	} catch {
+		return text;
+	}
+}
+
 export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab {
 	const preview = h("div.viewer-scroll");
 	const outline = h("nav.outline", { hidden: true });
@@ -27,9 +36,12 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 	});
 	const outlineButton = iconButton(icons.outline, "目次", () => {
 		outline.hidden = !outline.hidden;
+		outlineButton.setAttribute("aria-expanded", String(!outline.hidden));
 	});
+	outlineButton.setAttribute("aria-expanded", "false");
 	const body = h("div.markdown-layout", null, preview, outline, editor.el);
-	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, path), outlineButton, toggle), body);
+	// The editor's banner sits above both modes: the preview hides the editor itself.
+	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, path), outlineButton, toggle), editor.banner, body);
 	const find = createFindBar(el, () => preview);
 	let mode: "preview" | "source" = "preview";
 	let settled: Promise<void> = Promise.resolve();
@@ -60,9 +72,9 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		if (/^https?:/i.test(href)) {
 			window.open(href); // the built-in browser (see index.ts)
 		} else if (href.startsWith("#")) {
-			preview.querySelector(`[data-anchor="${CSS.escape(decodeURIComponent(href.slice(1)).toLowerCase())}"]`)?.scrollIntoView();
+			preview.querySelector(`[data-anchor="${CSS.escape(decodePath(href.slice(1)).toLowerCase())}"]`)?.scrollIntoView();
 		} else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
-			const target = joinPath(dirName(path), decodeURIComponent(href.split(/[?#]/)[0]!));
+			const target = joinPath(dirName(path), decodePath(href.split(/[?#]/)[0]!));
 			if (target) ctx.openFile(target);
 		}
 	};
@@ -71,7 +83,6 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 	const drawPreview = () => {
 		const source = editor.text();
 		if (source === rendered) return;
-		rendered = source;
 		const scroll = preview.scrollTop;
 		const result = renderMarkdown(source);
 		// Relative images are loaded from the workspace through the file API.
@@ -80,7 +91,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 			image.addEventListener("error", () => image.replaceWith(h("span.image-missing", null, image.alt || "画像")), { once: true });
 			const src = image.getAttribute("src") ?? "";
 			if (/^(https?:|data:)/i.test(src)) continue;
-			const target = joinPath(dirName(path), decodeURIComponent(src.split(/[?#]/)[0]!));
+			const target = joinPath(dirName(path), decodePath(src.split(/[?#]/)[0]!));
 			if (target === null) image.removeAttribute("src");
 			else image.src = ctx.files.fileUrl(target);
 		}
@@ -96,6 +107,8 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		}
 		result.article.addEventListener("click", onLinkClick);
 		preview.replaceChildren(result.article);
+		// Only now: a render that threw part-way is tried again next time.
+		rendered = source;
 		preview.scrollTop = scroll;
 		drawOutline(result.headings);
 		settled = result.settled;
@@ -105,7 +118,11 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		mode = next;
 		toggle.replaceChildren(
 			...(["preview", "source"] as const).map((each) =>
-				h(`button${each === mode ? ".active" : ""}`, { onClick: () => setMode(each) }, each === "preview" ? "プレビュー" : "編集"),
+				h(
+					`button${each === mode ? ".active" : ""}`,
+					{ "aria-pressed": String(each === mode), onClick: () => setMode(each) },
+					each === "preview" ? "プレビュー" : "編集",
+				),
 			),
 		);
 		el.dataset.mode = mode;

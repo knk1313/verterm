@@ -199,8 +199,12 @@ export class WorkspaceManager {
 		const files = workspace.files;
 		const view = createFileTab(path, this.viewerContext(workspace));
 		const loaded = (async () => {
-			await view.reload?.();
-			view.mtimeMs = (await files.stat(path).catch(() => null))?.mtimeMs;
+			try {
+				await view.reload?.();
+			} finally {
+				// Even when the first read failed: the watcher only follows tabs with an mtime.
+				view.mtimeMs = (await files.stat(path).catch(() => null))?.mtimeMs;
+			}
 		})();
 		loaded.catch(console.error);
 		return { view, loaded };
