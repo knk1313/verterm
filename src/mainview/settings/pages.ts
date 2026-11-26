@@ -17,6 +17,8 @@ export interface ValueField {
 	placeholder?: string;
 	min?: number;
 	max?: number;
+	/** A list keeps at most this many entries; more are cut off on input, with a toast. */
+	maxItems?: number;
 }
 
 /** Not a setting of verTerm's: the button that registers an agent's hooks. */
@@ -80,7 +82,7 @@ export const PAGES: Page[] = [
 		title: "ブラウザー",
 		note: "新しいブラウザーのタブには、時計と検索窓と、ここで決めたサイトのカードが出ます。検索には Google を使います。",
 		fields: [
-			{ label: "ショートカット", hint: "新しいタブにカードで出すサイト。カンマ区切りで3つまで（例: github.com, localhost:3000）", at: ["browser", "shortcuts"], kind: "list" },
+			{ label: "ショートカット", hint: "新しいタブにカードで出すサイト。カンマ区切りで3つまで（例: github.com, localhost:3000）", at: ["browser", "shortcuts"], kind: "list", maxItems: 3 },
 		],
 	},
 	{
