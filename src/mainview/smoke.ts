@@ -1381,16 +1381,50 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(canvases >= 3, `expected 3 terminals, got ${canvases}`);
 		const terminals = layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
 		await Promise.all(terminals.map((view) => withTimeout(view.whenReady, 30_000, "split terminal ready")));
+		const previousCursorBlink = boot.config.terminal.cursorBlink;
+		boot.config.terminal.cursorBlink = true;
+		const updateCursorBlink = () => {
+			for (const workspace of workspaces.list) {
+				for (const view of workspace.layout.views()) view.configChanged?.();
+			}
+		};
+		updateCursorBlink();
 		const paneFor = (view: TerminalTab) => view.el.closest<HTMLElement>(".pane");
-		const focusedTerminal = terminals.find((view) => paneFor(view)?.classList.contains("focused"));
-		const other = terminals.find((view) => paneFor(view) && paneFor(view) !== paneFor(focusedTerminal!));
-		expect(focusedTerminal && other, "expected terminals in separate panes");
-		expect(focusedTerminal.hooked().cursorBlink, "focused terminal cursor is not blinking");
-		paneFor(other)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-		await sleep(50);
-		expect(other.hooked().cursorBlink, "focused pane cursor is not blinking after switching panes");
-		expect(terminals.every((view) => view === other || !view.hooked().cursorBlink), "an unfocused terminal cursor is blinking");
-		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs; only the focused terminal cursor blinks`;
+		let extra: { workspace: Workspace; terminal: TerminalTab } | null = null;
+		try {
+			const focusedTerminal = terminals.find((view) => paneFor(view)?.classList.contains("focused"));
+			const other = terminals.find((view) => paneFor(view) && paneFor(view) !== paneFor(focusedTerminal!));
+			expect(focusedTerminal && other, "expected terminals in separate panes");
+			expect(focusedTerminal.hooked().cursorBlink, "focused terminal cursor is not blinking");
+			paneFor(other)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			await sleep(50);
+			expect(other.hooked().cursorBlink, "focused pane cursor is not blinking after switching panes");
+			expect(terminals.every((view) => view === other || !view.hooked().cursorBlink), "an unfocused terminal cursor is blinking");
+
+			paneFor(other)!.querySelector<HTMLElement>('.pane-actions [title="新しいブラウザーのタブ"]')!.click();
+			expect(layout.activeView?.kind === "browser", "the browser tab did not become active");
+			expect(!other.hooked().cursorBlink, "the terminal cursor is blinking while another tab is active");
+			layout.closeActive();
+			expect(layout.activeView === other && other.hooked().cursorBlink, "activating the terminal tab did not restore its cursor blink");
+
+			extra = workspaces.create(boot.root);
+			workspaces.switchTo(first);
+			await withTimeout(extra.terminal.whenReady, 30_000, "background terminal ready");
+			expect(!extra.terminal.hooked().cursorBlink, "an inactive workspace terminal cursor is blinking after startup");
+			expect(document.activeElement !== extra.terminal.inputElement(), "an inactive workspace terminal stole input focus after startup");
+			workspaces.switchTo(extra.workspace);
+			expect(extra.terminal.hooked().cursorBlink, "showing a workspace did not start its terminal cursor blink");
+			workspaces.switchTo(first);
+			expect(!extra.terminal.hooked().cursorBlink, "hiding a workspace did not stop its terminal cursor blink");
+			return `split right + down -> ${layout.paneCount} panes; pane, tab, and workspace focus changes blink only the active terminal`;
+		} finally {
+			if (extra && workspaces.list.includes(extra.workspace)) {
+				workspaces.switchTo(first);
+				workspaces.close(extra.workspace);
+			}
+			boot.config.terminal.cursorBlink = previousCursorBlink;
+			updateCursorBlink();
+		}
 	});
 
 	await check("layout", async () => {

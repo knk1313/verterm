@@ -32,7 +32,24 @@ export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$
 
 export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
 	const input = term.textarea;
-	if (!input) return { focus: () => term.focus(), setFocused: () => {}, setCursorBlink: () => {}, dispose: () => {}, copyHooked: false };
+	if (!input) {
+		let paneFocused = false;
+		let cursorBlink = term.options.cursorBlink;
+		const syncCursorBlink = () => term.renderer?.setCursorBlink(paneFocused && cursorBlink);
+		return {
+			focus: () => term.focus(),
+			setFocused(focused) {
+				paneFocused = focused;
+				syncCursorBlink();
+			},
+			setCursorBlink(enabled) {
+				cursorBlink = enabled;
+				syncCursorBlink();
+			},
+			dispose: () => {},
+			copyHooked: false,
+		};
+	}
 
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
