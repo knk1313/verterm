@@ -1733,9 +1733,22 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const startPage = view.el.querySelector<HTMLElement>(".browser-start")!;
 			expect(!startPage.hidden && native.hidden === true, "returning to the start page did not hide the page");
 			// Reload there redraws the start page; reloading the hidden page would bring it back.
-			view.el.querySelector<HTMLElement>('.viewer-bar button[title="再読み込み"]')!.click();
-			await sleep(1500);
-			expect(!startPage.hidden && native.hidden === true && urlIn(view) === "about:blank", `reload on the start page brought the page back (at ${urlIn(view)})`);
+			// The native reload is counted (wrapped on the element, put back after), not waited for.
+			const reloading = native as unknown as { reload(): void };
+			const own = Object.getOwnPropertyDescriptor(reloading, "reload");
+			let reloads = 0;
+			const reload = reloading.reload.bind(native);
+			reloading.reload = () => {
+				reloads++;
+				reload();
+			};
+			try {
+				view.el.querySelector<HTMLElement>('.viewer-bar button[title="再読み込み"]')!.click();
+			} finally {
+				if (own) Object.defineProperty(reloading, "reload", own);
+				else delete (reloading as { reload?: unknown }).reload;
+			}
+			expect(reloads === 0 && !startPage.hidden && native.hidden === true && urlIn(view) === "about:blank", `reload on the start page reloaded the hidden page ${reloads} time(s) (at ${urlIn(view)})`);
 			(native as unknown as { loadURL(url: string): void }).loadURL(`${location.origin}/index.css?again`);
 			await until("page shown again after it navigated", () => startPage.hidden && native.hidden === false, 15_000);
 		}
