@@ -1130,6 +1130,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect((await api.agentHooks()).claude === false, "agent hooks report the user's Claude Code settings in a smoke run");
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
+		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
+		const type = (label: string, value: string) => {
+			field(label).value = value;
+			field(label).dispatchEvent(new Event("change", { bubbles: true }));
+		};
 		const browserTab = panel.querySelector<HTMLElement>('.settings-tab[data-page="browser"]');
 		expect(browserTab, "settings have no ブラウザー page");
 		browserTab.click();
@@ -1138,12 +1143,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			"the ブラウザー page does not show the shortcuts",
 		);
 		await shot("settings-browser");
+		// What is typed there reaches the live configuration the start page reads
+		// (the "browser" check shows the cards follow it).
+		const shortcutsBefore = boot.config.browser.shortcuts.join(", ");
+		type("ショートカット", "example.com/docs, localhost:5173");
+		expect(
+			JSON.stringify(boot.config.browser.shortcuts) === '["example.com/docs","localhost:5173"]',
+			`shortcuts typed in the settings did not reach the configuration: ${JSON.stringify(boot.config.browser.shortcuts)}`,
+		);
+		type("ショートカット", shortcutsBefore);
 		panel.querySelector<HTMLElement>(".settings-tab")?.click();
-		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
-		const type = (label: string, value: string) => {
-			field(label).value = value;
-			field(label).dispatchEvent(new Event("change", { bubbles: true }));
-		};
 		// Switching the theme changes the app and the terminal's 16 colours together.
 		const cards = () => [...panel.querySelectorAll<HTMLElement>(".theme-card")];
 		const chosen = () => panel.querySelector<HTMLElement>(".theme-card.active")?.dataset.theme ?? "none";
@@ -1606,7 +1615,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// The page is opened with an overlay already up: it must stay hidden once
 		// Electrobun has created the native view, and come back when it closes.
 		overlayOpened();
-		let view: ReturnType<typeof workspaces.openBrowser>;
+		let view: ReturnType<typeof workspaces.openBrowser> | undefined;
 		let url: string;
 		try {
 			view = workspaces.openBrowser(first, `${location.origin}/index.css`);
@@ -1638,7 +1647,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			closeFront();
 			first.layout.revealView(behind);
 			closeFront();
-			first.layout.revealView(view!);
+			if (view) first.layout.revealView(view);
 		}
 		expect(/^https?:\/\//.test(url), `navigation reported "${url}" instead of a URL`);
 		const address = view.el.querySelector<HTMLInputElement>(".address")?.value ?? "";
