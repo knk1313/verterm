@@ -11,6 +11,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { ConflictError } from "../api";
 import { h } from "../dom";
+import { toast } from "../overlay";
 import { baseName } from "../paths";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
 
@@ -129,15 +130,21 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			banner.hidden = true;
 			setDirty(view.state.doc.toString() !== savedText);
 		} catch (error) {
-			if (error instanceof ConflictError) {
+			const conflict = error instanceof ConflictError;
+			const reason = conflict ? "ディスク上のファイルが変更されています" : error instanceof Error ? error.message : String(error);
+			if (conflict) {
 				showBanner("保存できません。ディスク上のファイルが変更されています。", [
 					["上書き保存", () => void save(true)],
 					["ディスクの内容を読み込む", () => void load(true)],
 				]);
 			} else {
 				// Stays until resolved (a toast would vanish, and auto save would keep failing behind it).
-				showBanner(error instanceof Error ? error.message : String(error), [["もう一度保存", () => void save(force)]]);
+				showBanner(reason, [["もう一度保存", () => void save(force)]]);
 			}
+			// The banner only shows on the tab itself. When that tab is not in
+			// front (an auto save behind another tab), say so where it is seen.
+			// The banner also stops auto save, so this is said once, not on every keystroke.
+			if (banner.offsetWidth === 0 || document.hidden) toast(`「${baseName(path)}」を保存できませんでした: ${reason}`, "error");
 		}
 	};
 

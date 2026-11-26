@@ -536,6 +536,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			[...view.el.querySelectorAll<HTMLButtonElement>(".editor-banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
 		reloadButton()?.click();
 		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 5000);
+		// A save that fails on a tab out of sight (its banner cannot be seen) also says so in a toast.
+		const toastsAbout = () => [...document.querySelectorAll(".toast")].filter((el) => el.textContent?.includes("smoke-edit.md")).length;
+		const toastsBefore = toastsAbout();
+		await view.save?.(); // a clean save in front: no toast
+		view.setText(`${text}behind\n`);
+		await files.writeText("smoke-edit.md", `${text}outside behind\n`);
+		await until("outside-change notice behind", () => notice("未保存の編集があります"), 8000);
+		view.el.style.display = "none"; // as when another tab is in front of it
+		try {
+			await view.save?.();
+		} finally {
+			view.el.style.display = "";
+		}
+		expect(toastsAbout() === toastsBefore + 1, "a save that failed out of sight was not told in a toast");
+		expect((await readBack()) === `${text}outside behind\n`, "saving out of sight wrote over the outside change");
+		reloadButton()?.click();
+		await until("reloaded from disk behind", () => view.dirty === false && editorText().includes("outside behind"), 5000);
 		// Auto save: one queued before an outside change must not write over it.
 		const autoSaveDelay = boot.config.editor.autoSaveDelay;
 		boot.config.editor.autoSaveDelay = 400;
