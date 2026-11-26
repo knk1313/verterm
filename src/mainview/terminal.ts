@@ -228,6 +228,10 @@ export function createTerminalTab(
 			if (disposed) return;
 			if (saved?.text) {
 				term.write(restoredScrollback(saved.text, saved.savedAt));
+				// Windows: ConPTY repaints the whole screen as the shell starts, which
+				// wiped the restored lines still on it (seen on CI). Scroll them all
+				// into the scrollback first; the prompt then starts on an empty screen.
+				if (boot.platform === "win32") term.write("\r\n".repeat(term.rows));
 				renderer?.poke();
 			}
 		}
