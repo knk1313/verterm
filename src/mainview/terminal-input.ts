@@ -11,6 +11,8 @@ import type { Terminal } from "ghostty-web";
 
 export interface TerminalInput {
 	focus(): void;
+	setFocused(focused: boolean): void;
+	setCursorBlink(enabled: boolean): void;
 	dispose(): void;
 	/** ghostty-web's own copy-on-select goes through fixWideSpacing (private API; for tests). */
 	copyHooked: boolean;
@@ -30,11 +32,31 @@ export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$
 
 export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
 	const input = term.textarea;
-	if (!input) return { focus: () => term.focus(), dispose: () => {}, copyHooked: false };
+	if (!input) {
+		let paneFocused = false;
+		let cursorBlink = term.options.cursorBlink;
+		const syncCursorBlink = () => term.renderer?.setCursorBlink(paneFocused && cursorBlink);
+		return {
+			focus: () => term.focus(),
+			setFocused(focused) {
+				paneFocused = focused;
+				syncCursorBlink();
+			},
+			setCursorBlink(enabled) {
+				cursorBlink = enabled;
+				syncCursorBlink();
+			},
+			dispose: () => {},
+			copyHooked: false,
+		};
+	}
 
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
 	let composing = false;
+	let paneFocused = false;
+	let inputFocused = document.activeElement === input;
+	let cursorBlink = term.options.cursorBlink;
 
 	const cell = () => ({
 		width: term.renderer?.charWidth ?? 8,
@@ -113,14 +135,22 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	const copyToClipboard = selection?.copyToClipboard?.bind(selection);
 	if (selection && copyToClipboard) selection.copyToClipboard = (text) => copyToClipboard(fixWideSpacing(text));
 	// A blinking cursor in a terminal you are not typing into is just noise.
-	const onFocusChange = () => term.renderer?.setCursorBlink(document.activeElement === input && term.options.cursorBlink);
+	const onFocusChange = () => term.renderer?.setCursorBlink(paneFocused && inputFocused && cursorBlink);
+	const onFocus = () => {
+		inputFocused = true;
+		onFocusChange();
+	};
+	const onBlur = () => {
+		inputFocused = false;
+		onFocusChange();
+	};
 
 	input.addEventListener("compositionstart", onStart);
 	input.addEventListener("compositionupdate", onUpdate);
 	input.addEventListener("compositionend", onEnd);
 	input.addEventListener("input", onInput);
-	input.addEventListener("focus", onFocusChange);
-	input.addEventListener("blur", onFocusChange);
+	input.addEventListener("focus", onFocus);
+	input.addEventListener("blur", onBlur);
 	host.addEventListener("focus", onHostFocus);
 	host.addEventListener("scroll", onScroll);
 	host.addEventListener("copy", onCopy);
@@ -132,7 +162,19 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	onFocusChange();
 
 	return {
-		focus: () => input.focus({ preventScroll: true }),
+		focus() {
+			input.focus({ preventScroll: true });
+			inputFocused = document.activeElement === input;
+			onFocusChange();
+		},
+		setFocused(focused) {
+			paneFocused = focused;
+			onFocusChange();
+		},
+		setCursorBlink(enabled) {
+			cursorBlink = enabled;
+			onFocusChange();
+		},
 		copyHooked: Boolean(selection && copyToClipboard),
 		dispose() {
 			cursorMoved.dispose();
@@ -140,8 +182,8 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			input.removeEventListener("compositionupdate", onUpdate);
 			input.removeEventListener("compositionend", onEnd);
 			input.removeEventListener("input", onInput);
-			input.removeEventListener("focus", onFocusChange);
-			input.removeEventListener("blur", onFocusChange);
+			input.removeEventListener("focus", onFocus);
+			input.removeEventListener("blur", onBlur);
 			host.removeEventListener("focus", onHostFocus);
 			host.removeEventListener("scroll", onScroll);
 			host.removeEventListener("copy", onCopy);

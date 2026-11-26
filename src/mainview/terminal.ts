@@ -33,7 +33,7 @@ export interface TerminalTab extends TabView {
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
 	 * correction. Each silently falls back to the library's behaviour otherwise.
 	 */
-	hooked(): { render: boolean; recolor: boolean; copy: boolean };
+	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean };
 	whenReady: Promise<string>;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
@@ -78,6 +78,7 @@ export function createTerminalTab(
 	let disposed = false;
 	let stopZoom = () => {};
 	let exited = false;
+	let paneFocused = false;
 	let log = "";
 	const decoder = new TextDecoder();
 	let resolveReady!: (backend: string) => void;
@@ -152,12 +153,27 @@ export function createTerminalTab(
 			fontFamily: options.fontFamily,
 			fontSize: Math.round(options.fontSize * textScale()),
 			scrollback: options.scrollback,
-			cursorBlink: options.cursorBlink,
+			cursorBlink: false,
 			theme: colors(),
 		});
 		created = colors() as Record<string, string>;
 		term.open(host);
 		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
+		input.setCursorBlink(options.cursorBlink);
+		input.setFocused(paneFocused);
+		// Shift+Enter starts a new line instead of submitting (Claude Code and
+		// other agent prompts). ghostty-web sends it as a plain CR; send ESC CR,
+		// the bytes Claude Code's /terminal-setup configures in other terminals.
+		// zsh inserts a newline for it as well.
+		// Not on Windows: PSReadLine reads ESC as "revert line" and would throw
+		// away what was typed at the prompt.
+		if (boot.platform !== "win32") {
+			term.attachCustomKeyEventHandler((event) => {
+				if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
+				send({ type: "input", data: "\x1b\r" });
+				return true;
+			});
+		}
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
@@ -222,7 +238,7 @@ export function createTerminalTab(
 			refit();
 			renderer?.poke();
 		});
-		input.focus();
+		if (paneFocused) input.focus();
 	};
 
 	const view: TerminalTab = {
@@ -242,6 +258,7 @@ export function createTerminalTab(
 		inputElement: () => term?.textarea ?? null,
 		hooked: () => ({
 			render: renderer !== null,
+			cursorBlink: (term?.renderer as unknown as { cursorBlink?: boolean } | undefined)?.cursorBlink ?? false,
 			recolor: typeof (term?.renderer as unknown as { rgbToCSS?: unknown } | undefined)?.rgbToCSS === "function",
 			copy: input?.copyHooked ?? false,
 		}),
@@ -260,14 +277,16 @@ export function createTerminalTab(
 			if (!term) return;
 			term.options.fontFamily = options.fontFamily;
 			term.options.fontSize = Math.round(options.fontSize * textScale());
-			term.options.cursorBlink = options.cursorBlink;
+			input?.setCursorBlink(options.cursorBlink);
 			term.renderer?.setTheme(colors());
 			recolor();
 			el.style.background = theme.background;
-			// Setting the option starts the blink everywhere; only the focused terminal may blink.
-			term.renderer?.setCursorBlink(document.activeElement === term.textarea && options.cursorBlink);
 			refit();
 			renderer?.redraw();
+		},
+		setFocused(focused) {
+			paneFocused = focused;
+			input?.setFocused(focused);
 		},
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
