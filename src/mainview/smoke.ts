@@ -123,7 +123,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// A long listing, then try to scroll the element every way a user could.
 		terminal.send(`${isWindows ? "1..150 | % { \"line-$_\" }" : "seq -f 'line-%g' 1 150"}\r`);
 		await until("long output", () => terminal.output().includes("line-150"), 15_000);
-		host.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, deltaX: 80, bubbles: true }));
 		host.scrollLeft = 60;
 		host.scrollTop = 40;
 		await sleep(200);
@@ -132,8 +131,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			host.scrollLeft === 0 && host.scrollTop === 0 && drift < 1,
 			`terminal scrolled as an element (left=${host.scrollLeft}, top=${host.scrollTop}, canvas drift=${drift}px)`,
 		);
-		host.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
-		await sleep(200);
 
 		// IME: the composition box must sit on the cursor, not at the corner,
 		// and the committed text must reach the shell.
@@ -194,19 +191,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const testTerm = new Terminal({ scrollback: 100 });
 		let received = "";
 		let stopMouseWheel = () => {};
+		let charWidth = 0;
+		let charHeight = 0;
 		const wheel = (deltaY: number) => {
 			const canvas = host.querySelector("canvas")!;
 			const bounds = canvas.getBoundingClientRect();
 			host.dispatchEvent(new WheelEvent("wheel", {
 				deltaY,
-				clientX: bounds.left + (testTerm.renderer?.charWidth ?? 8) * 2,
-				clientY: bounds.top + (testTerm.renderer?.charHeight ?? 16) * 2,
+				clientX: bounds.left + charWidth * 2,
+				clientY: bounds.top + charHeight * 2,
 				bubbles: true,
 				cancelable: true,
 			}));
 		};
 		try {
 			testTerm.open(host);
+			charWidth = testTerm.renderer?.charWidth ?? 0;
+			charHeight = testTerm.renderer?.charHeight ?? 0;
+			expect(charWidth > 0 && charHeight > 0, "terminal cell metrics are unavailable");
 			testTerm.onData((data) => (received += data));
 			stopMouseWheel = attachMouseWheelReporting(testTerm, host, (data) => (received += data));
 			testTerm.write("\x1b[?1049h");
@@ -227,20 +229,44 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			for (const mode of [1000, 1002, 1003]) {
 				testTerm.write(`\x1b[?${mode};1006h`);
 				expect(testTerm.hasMouseTracking() && testTerm.getMode(1006), `mouse mode ${mode} with SGR was not enabled`);
-				wheel(-33);
-				expect(/^\x1b\[<64;\d+;\d+M$/.test(received), `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-up report`);
-				received = "";
-				wheel(33);
-				expect(/^\x1b\[<65;\d+;\d+M$/.test(received), `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-down report`);
+				if (mode === 1000) {
+					for (let i = 0; i < 4; i++) wheel(-8);
+					expect(received.length === 0, `small wheel deltas reported too early: ${JSON.stringify(received)}`);
+					wheel(-1);
+					expect(received === "\x1b[<64;3;3M", `small wheel deltas sent ${JSON.stringify(received)} instead of an SGR wheel-up report at column 3, row 3`);
+					received = "";
+					for (let i = 0; i < 4; i++) wheel(8);
+					expect(received.length === 0, `small wheel deltas reported too early: ${JSON.stringify(received)}`);
+					wheel(1);
+					expect(received === "\x1b[<65;3;3M", `small wheel deltas sent ${JSON.stringify(received)} instead of an SGR wheel-down report at column 3, row 3`);
+				} else {
+					wheel(-33);
+					expect(received === "\x1b[<64;3;3M", `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-up report at column 3, row 3`);
+					received = "";
+					wheel(33);
+					expect(received === "\x1b[<65;3;3M", `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-down report at column 3, row 3`);
+				}
 				received = "";
 				testTerm.write(`\x1b[?${mode}l`);
 			}
+			testTerm.write("\x1b[?1000;1006h");
+			const canvas = host.querySelector("canvas")!;
+			const bounds = canvas.getBoundingClientRect();
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY: -33,
+				clientX: bounds.right + 1000,
+				clientY: bounds.bottom + 1000,
+				bubbles: true,
+				cancelable: true,
+			}));
+			expect(received === `\x1b[<64;${testTerm.cols};${testTerm.rows}M`, `out-of-bounds wheel sent ${JSON.stringify(received)} instead of a clamped report`);
+			received = "";
 			testTerm.write("\x1b[?1006l\x1b[?1049l");
 			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
 			wheel(-33);
 			await sleep(250);
 			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback");
-			return "alternate-screen wheel falls back to arrows unless tracking and SGR are both enabled; modes 1000, 1002, and 1003 report buttons 64/65; normal-screen scrollback still scrolls";
+			return "alternate-screen wheel falls back to arrows unless tracking and SGR are both enabled; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, and coordinates clamp to the grid; normal-screen scrollback still scrolls";
 		} finally {
 			stopMouseWheel();
 			testTerm.dispose();
