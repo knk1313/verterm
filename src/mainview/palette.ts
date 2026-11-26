@@ -165,7 +165,7 @@ export function quickOpen(files: RootApi, onPick: (path: string) => void) {
 				search: path,
 				run: () => onPick(path),
 			})),
-		"一致するファイルがありません",
+		"一致するファイルがありません（git リポジトリの外では、近くのファイルだけを探します）",
 	);
 }
 

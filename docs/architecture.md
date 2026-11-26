@@ -24,9 +24,11 @@ src/bun/                 メインプロセス（Bun）
   settings.ts            設定と前回のフォルダーの読み書き
   green-home.ts          ~/.green の場所と、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
-  roots.ts               読めるフォルダーの管理、ツリーの一覧、git のブランチ
+  roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
   files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除
-  git.ts                 git の状態、差分、プルリクエスト
+  git.ts                 git の状態、差分、プルリクエスト（リポジトリの設定に書かれたコマンドは動かさない）
+  git-repo.ts            リポジトリの場所とブランチ名（.git を直接読む）
+  run.ts                 外部コマンド（git、gh、ps、lsof）の実行と時間切れ
   usage/                 AI の使用量（Claude、Codex、Copilot ごとに、ログと gh から集める）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録

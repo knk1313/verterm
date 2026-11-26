@@ -3,10 +3,9 @@
 // session logs (~/.claude/projects), with no percentage.
 
 import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
-import { readClaudeSettings, writeClaudeSettings } from "../claude-code";
+import { CLAUDE_HOME, readClaudeSettings, writeClaudeSettings } from "../claude-code";
 import { GREEN_HOME, installScript } from "../green-home";
 import { DAY, eachJsonLine, HOUR, recentFiles } from "./logs";
 
@@ -130,12 +129,13 @@ export async function claude(now: number): Promise<UsageProvider> {
 	const base: UsageProvider = { id: "claude", name: "Claude", plan: null, meters: [], note: null };
 	const limits = await claudeLimits(now);
 	if (limits) return { ...base, meters: limits };
-	const files = await recentFiles(join(homedir(), ".claude", "projects"), now - 7 * DAY, (name) => name.endsWith(".jsonl"));
+	const files = await recentFiles(join(CLAUDE_HOME, "projects"), now - 7 * DAY, (name) => name.endsWith(".jsonl"));
 	if (files.length === 0) return { ...base, note: "直近7日の記録がありません" };
 	const seen = new Set<string>();
 	let fiveHours = 0;
 	let week = 0;
-	for (const path of logCache.keys()) if (!files.some((file) => file.path === path)) logCache.delete(path);
+	const live = new Set(files.map((file) => file.path));
+	for (const path of logCache.keys()) if (!live.has(path)) logCache.delete(path);
 	for (const file of files) {
 		// Logs can be large and this runs every minute: a file is parsed again only after it changed.
 		let known = logCache.get(file.path);

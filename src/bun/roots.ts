@@ -3,11 +3,20 @@
 // dialog, by a terminal's working directory (the workspace follows `cd`) and
 // by restoring a session. Every file request is resolved against one of them.
 
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, join, resolve, sep } from "node:path";
 import type { GreenConfig, RootInfo, TreeEntry } from "../shared/config";
+import { findGitRepo, gitBranch } from "./git-repo";
+
+/**
+ * Whether `path` is `root` itself or somewhere below it. Both must be
+ * absolute and already resolved (realpath, when symbolic links matter).
+ */
+export function isInside(root: string, path: string): boolean {
+	return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 
 export class RootRegistry {
 	private roots = new Map<string, string>();
@@ -35,8 +44,28 @@ export class RootRegistry {
 		} catch {
 			return null;
 		}
-		const inside = real === root || real.startsWith(root.endsWith(sep) ? root : root + sep);
-		return inside ? real : null;
+		return isInside(root, real) ? real : null;
+	}
+
+	/**
+	 * Resolve an existing entry without following a symbolic link in its last
+	 * segment: trashing or renaming a link acts on the link, not on what it
+	 * points to (which may even be outside the root). The parent is resolved
+	 * (and checked) as usual.
+	 */
+	resolveEntry(id: string | null, relative: string): string | null {
+		const parts = relative.split("/").filter(Boolean);
+		const name = parts.pop();
+		if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) return null;
+		const parent = this.resolve(id, parts.join("/"));
+		if (!parent) return null;
+		const target = join(parent, name);
+		try {
+			lstatSync(target);
+		} catch {
+			return null;
+		}
+		return target;
 	}
 
 	/**
@@ -106,36 +135,6 @@ export class RootRegistry {
 		return entries.sort((a, b) =>
 			a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1,
 		);
-	}
-}
-
-/** Nearest enclosing repository of `dir`: its top folder and its git directory. */
-export function findGitRepo(dir: string): { top: string; gitDir: string } | null {
-	try {
-		for (let current = dir; ; current = dirname(current)) {
-			const git = join(current, ".git");
-			if (existsSync(git)) {
-				if (!statSync(git).isFile()) return { top: current, gitDir: git };
-				// Worktree / submodule: ".git" is a file containing "gitdir: <path>".
-				const pointer = readFileSync(git, "utf8").match(/^gitdir:\s*(.+)$/m)?.[1];
-				return pointer ? { top: current, gitDir: resolve(current, pointer.trim()) } : null;
-			}
-			if (dirname(current) === current) return null;
-		}
-	} catch {
-		return null;
-	}
-}
-
-/** Branch name read from HEAD (no git process needed); short hash when detached. */
-export function gitBranch(dir: string): string | null {
-	const repo = findGitRepo(dir);
-	if (!repo) return null;
-	try {
-		const head = readFileSync(join(repo.gitDir, "HEAD"), "utf8").trim();
-		return head.match(/^ref:\s*refs\/heads\/(.+)$/)?.[1] ?? head.slice(0, 7);
-	} catch {
-		return null;
 	}
 }
 

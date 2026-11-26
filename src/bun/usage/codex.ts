@@ -12,17 +12,36 @@ interface CodexWindow {
 	resets_at?: number;
 }
 
+interface CodexLimits {
+	primary?: CodexWindow;
+	secondary?: CodexWindow;
+	plan_type?: string;
+}
+
+// This runs every minute and the logs can be large: a file is read again only after it changed.
+const limitsCache = new Map<string, { mtimeMs: number; limits: CodexLimits | null }>();
+
+async function latestLimits(file: { path: string; mtimeMs: number }): Promise<CodexLimits | null> {
+	const known = limitsCache.get(file.path);
+	if (known && known.mtimeMs === file.mtimeMs) return known.limits;
+	let latest: CodexLimits | null = null;
+	await eachJsonLine(file.path, '"rate_limits"', (entry) => {
+		const limits = (entry.payload as { rate_limits?: CodexLimits } | undefined)?.rate_limits;
+		if (limits?.primary || limits?.secondary) latest = limits;
+	}).catch(() => {});
+	limitsCache.set(file.path, { mtimeMs: file.mtimeMs, limits: latest });
+	return latest;
+}
+
 export async function codex(now: number): Promise<UsageProvider> {
 	const base: UsageProvider = { id: "openai", name: "OpenAI Codex", plan: null, meters: [], note: null };
 	const files = await recentFiles(join(homedir(), ".codex", "sessions"), now - 30 * DAY, (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"));
+	const recent = files.slice(0, 8);
+	const live = new Set(recent.map((file) => file.path));
+	for (const path of limitsCache.keys()) if (!live.has(path)) limitsCache.delete(path);
 	// The newest session that recorded limits holds the latest known state.
-	for (const file of files.slice(0, 8)) {
-		let latest: { primary?: CodexWindow; secondary?: CodexWindow; plan_type?: string } | null = null;
-		await eachJsonLine(file.path, '"rate_limits"', (entry) => {
-			const limits = (entry.payload as { rate_limits?: typeof latest } | undefined)?.rate_limits;
-			if (limits?.primary || limits?.secondary) latest = limits;
-		}).catch(() => {});
-		const limits = latest as { primary?: CodexWindow; secondary?: CodexWindow; plan_type?: string } | null;
+	for (const file of recent) {
+		const limits = await latestLimits(file);
 		if (!limits) continue;
 		const meter = (window: CodexWindow | undefined): UsageMeter[] => {
 			if (!window || typeof window.used_percent !== "number") return [];

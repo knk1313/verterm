@@ -7,6 +7,7 @@
 // directory is only known if the shell reports it (OSC 7 or OSC 9;9).
 
 import { basename } from "node:path";
+import { runCommand } from "./run";
 
 export interface ProcessInfo {
 	cwd: string | null;
@@ -21,16 +22,9 @@ const AGENTS = /^(claude|codex|aider|gemini|opencode|amp|cursor-agent|goose|copi
 
 export const processInfoSupported = process.platform !== "win32";
 
-async function run(command: string[]): Promise<string> {
-	try {
-		const proc = Bun.spawn(command, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
-		const text = await new Response(proc.stdout).text();
-		await proc.exited;
-		return text;
-	} catch {
-		return ""; // tool missing: degrade to "unknown"
-	}
-}
+// A missing tool or a hung `lsof` (e.g. an unresponsive network mount)
+// degrades to "unknown" instead of stalling the terminals' status updates.
+const run = async (command: string[]) => (await runCommand(command, { timeoutMs: 5000 })).stdout;
 
 /** Parse `lsof -F pn` output into pid -> names. */
 function parseLsof(output: string): Map<number, string[]> {

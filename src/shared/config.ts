@@ -273,8 +273,14 @@ export interface SearchMatch {
 export interface SearchResult {
 	files: { path: string; matches: SearchMatch[] }[];
 	matchCount: number;
-	/** True when the result limit was hit. */
+	/** True when the result limit was hit, or not every file could be listed (outside a git repository). */
 	truncated: boolean;
+}
+
+/** Answer of /api/stat. */
+export interface FileStat {
+	size: number;
+	mtimeMs: number;
 }
 
 export type FsOperation =

@@ -13,6 +13,7 @@ import { stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
+	FileStat,
 	FsOperation,
 	GreenConfig,
 	RestoredSession,
@@ -150,13 +151,13 @@ export function startServer(options: ServerOptions) {
 				const target = roots.resolve(rootId, relative);
 				if (!target) return fail(404, "not found");
 				const info = await stat(target);
-				return json({ size: info.size, mtimeMs: info.mtimeMs });
+				return json({ size: info.size, mtimeMs: info.mtimeMs } satisfies FileStat);
 			}
 
 			case "/api/file": {
 				if (request.method === "PUT") {
 					const target = roots.resolveNew(rootId, relative);
-					if (!target) return fail(404, "not found");
+					if (!target) return fail(404, "この場所には保存できません");
 					const expected = query.get("mtime");
 					const written = await writeFile(target, await request.arrayBuffer(), expected ? Number(expected) : null);
 					return written.ok ? json(written) : fail(409, "ディスク上のファイルが変更されています");
@@ -293,15 +294,19 @@ export function startServer(options: ServerOptions) {
 				const saved = options.loadSession();
 				if (!saved) return json({ session: null });
 				const workspaces: RestoredSession["workspaces"] = [];
-				for (const workspace of saved.workspaces) {
+				// `active` counts the saved list: it moves down with the ones dropped before it.
+				let active = 0;
+				for (const [index, workspace] of saved.workspaces.entries()) {
 					try {
 						const info = roots.info(roots.add(workspace.root));
-						if (info) workspaces.push({ root: info, layout: workspace.layout });
+						if (!info) continue;
+						if (index === saved.active) active = workspaces.length;
+						workspaces.push({ root: info, layout: workspace.layout });
 					} catch {
 						// the folder no longer exists
 					}
 				}
-				const session: RestoredSession = { ...saved, workspaces };
+				const session: RestoredSession = { ...saved, workspaces, active };
 				return json({ session: workspaces.length > 0 ? session : null });
 			}
 

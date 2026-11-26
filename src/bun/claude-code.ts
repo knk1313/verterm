@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const CLAUDE_HOME = join(homedir(), ".claude");
+export const CLAUDE_HOME = join(homedir(), ".claude");
 const CLAUDE_SETTINGS = join(CLAUDE_HOME, "settings.json");
 
 /** The settings as a plain object ({} if there is no file), or null if they cannot be understood. */

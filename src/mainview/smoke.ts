@@ -581,6 +581,58 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			() => false,
 		);
 		expect(!escaped, "creating a file outside the workspace was allowed");
+		const refused = (attempt: Promise<unknown>) => attempt.then(() => false, () => true);
+		// ...and so must every other way out: reading, listing, writing, moving.
+		expect(await refused(files.fileBytes("../package.json")), "a file outside the workspace was read");
+		expect(await refused(files.tree("..")), "a folder outside the workspace was listed");
+		expect(await refused(files.writeText("../smoke-escape.txt", "x")), "a file outside the workspace was written");
+		expect(await refused(files.fs({ op: "move", path: "smoke-dir/smoke-renamed.md", to: "../smoke-escape.md" })), "a file was moved out of the workspace");
+		expect((await files.tree("smoke-dir")).some((entry) => entry.name === "smoke-renamed.md"), "the refused move lost the file");
+		// Nothing is overwritten, and nothing moves into itself or touches the root.
+		const before = new TextDecoder().decode(await files.fileBytes("smoke-dir/smoke-renamed.md"));
+		expect(await refused(files.fs({ op: "create-file", path: "smoke-dir/smoke-renamed.md" })), "creating over an existing file was allowed");
+		expect(new TextDecoder().decode(await files.fileBytes("smoke-dir/smoke-renamed.md")) === before, "creating over an existing file emptied it");
+		await files.fs({ op: "create-file", path: "smoke-other.md" });
+		expect(await refused(files.fs({ op: "move", path: "smoke-other.md", to: "smoke-dir/smoke-renamed.md" })), "moving onto an existing file was allowed");
+		expect(new TextDecoder().decode(await files.fileBytes("smoke-dir/smoke-renamed.md")) === before, "moving onto an existing file replaced it");
+		await files.fs({ op: "trash", path: "smoke-other.md" });
+		expect(await refused(files.fs({ op: "move", path: "smoke-dir", to: "smoke-dir/inner" })), "a folder was moved into itself");
+		expect(await refused(files.fs({ op: "trash", path: "" })), "the workspace itself could be trashed");
+		// A rename that only changes letter case (the same file on macOS and Windows).
+		await files.fs({ op: "create-file", path: "smoke-case.md" });
+		await files.fs({ op: "move", path: "smoke-case.md", to: "smoke-Case.md" });
+		const cased = (await files.tree("")).map((entry) => entry.name);
+		expect(cased.includes("smoke-Case.md") && !cased.includes("smoke-case.md"), `case-only rename left ${cased.filter((name) => /^smoke-case/i.test(name)).join(", ")}`);
+		await files.fs({ op: "trash", path: "smoke-Case.md" });
+		// Symbolic links (POSIX only: creating one on Windows needs developer
+		// mode or admin rights, see docs/platforms.md). A link out of the
+		// workspace is neither read nor written through; trashing or renaming a
+		// link acts on the link, never on what it points to.
+		let links = "symbolic links skipped on Windows";
+		if (!isWindows) {
+			const quoted = `'${boot.root.path.replace(/'/g, "'\\''")}'`;
+			terminal.send(`(cd ${quoted} && ln -s ../package.json smoke-out.json && ln -s smoke-dir smoke-dirlink && ln -s smoke-dir/smoke-renamed.md smoke-filelink.md)\r`);
+			const names = async () => (await files.tree("")).map((entry) => entry.name);
+			for (const deadline = Date.now() + 10_000; ; ) {
+				const now = await names();
+				if (["smoke-out.json", "smoke-dirlink", "smoke-filelink.md"].every((name) => now.includes(name))) break;
+				expect(Date.now() < deadline, `links were not created: ${now.filter((name) => name.startsWith("smoke-")).join(", ")}`);
+				await sleep(200);
+			}
+			expect(await refused(files.fileBytes("smoke-out.json")), "read through a link out of the workspace");
+			expect(await refused(files.writeText("smoke-out.json", "x")), "wrote through a link out of the workspace");
+			await files.fs({ op: "trash", path: "smoke-dirlink" });
+			await files.fs({ op: "move", path: "smoke-filelink.md", to: "smoke-filelink2.md" });
+			await files.fs({ op: "trash", path: "smoke-out.json" });
+			const after = await names();
+			const inside = (await files.tree("smoke-dir")).map((entry) => entry.name);
+			expect(after.includes("smoke-dir") && inside.includes("smoke-renamed.md"), "trashing or renaming a link changed what it points to");
+			expect(!after.includes("smoke-dirlink") && !after.includes("smoke-out.json"), `links were not trashed: ${after.join(", ")}`);
+			expect(after.includes("smoke-filelink2.md") && !after.includes("smoke-filelink.md"), "the link was not renamed");
+			expect(new TextDecoder().decode(await files.fileBytes("smoke-filelink2.md")) === before, "the renamed link does not point to the file any more");
+			await files.fs({ op: "trash", path: "smoke-filelink2.md" });
+			links = "links out are not followed, links are trashed and renamed themselves";
+		}
 		// The panel header has one button per kind, and no root label.
 		for (const [id, placeholder] of [["btn-new-file", "create-file"], ["btn-new-folder", "create-dir"]] as const) {
 			document.getElementById(id)!.click();
@@ -599,7 +651,37 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(made.startsWith("smoke-made.md"), `the new file is not selected in the tree (selected: "${made}")`);
 		closeFront();
 		await files.fs({ op: "trash", path: "smoke-made.md" });
-		return "created a folder, moved + renamed a file into it, path escape refused; a file named in the tree opened";
+		return `created a folder, moved + renamed a file into it, case-only rename; escapes (read, list, write, move) and overwrites refused; ${links}; a file named in the tree opened`;
+	});
+
+	await check("access-control", async () => {
+		const withToken = new URL(files.fileUrl("hello.py"), location.href);
+		const noToken = new URL(withToken);
+		noToken.searchParams.delete("t");
+		const wrongToken = new URL(withToken);
+		wrongToken.searchParams.set("t", "wrong");
+		for (const url of [noToken, wrongToken, new URL("/api/config", location.href)]) {
+			const { status } = await fetch(url);
+			expect(status === 401, `${url.pathname}${url.search.replace(/t=[^&]*/, "t=…")} answered ${status} without the right token`);
+		}
+		// Workspace files are served so that they can never run as a page of the app.
+		const file = await fetch(withToken);
+		const fileCsp = file.headers.get("content-security-policy") ?? "";
+		expect(file.ok && fileCsp.includes("sandbox"), `file CSP is "${fileCsp}"`);
+		expect(file.headers.get("x-content-type-options") === "nosniff", "file is served without nosniff");
+		const pageCsp = (await fetch("/")).headers.get("content-security-policy") ?? "";
+		expect(pageCsp.includes("script-src 'self'"), `page CSP is "${pageCsp}"`);
+		// The terminal socket without the token must not open.
+		const socket = new WebSocket(`ws://${location.host}/ws/pty?root=${encodeURIComponent(files.id)}`);
+		const outcome = await new Promise<string>((resolve) => {
+			socket.onopen = () => resolve("open");
+			socket.onerror = () => resolve("refused");
+			socket.onclose = () => resolve("refused");
+			setTimeout(() => resolve("no answer"), 5000);
+		});
+		socket.close();
+		expect(outcome === "refused", `terminal socket without the token: ${outcome}`);
+		return "no token or a wrong one: 401 for files, config and the terminal socket; files are sandboxed + nosniff; page CSP allows only its own scripts";
 	});
 
 	await check("keyboard", async () => {
@@ -718,6 +800,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(result, "search returned nothing");
 		expect(result.matchCount === 1, `expected 1 match for the marker, got ${result.matchCount}`);
 		expect(result.files[0]?.path === "smoke-dir/smoke-renamed.md", `match is in ${result.files[0]?.path}`);
+		expect(result.files[0]!.matches[0]!.line === 6, `match is on line ${result.files[0]!.matches[0]!.line}, not 6`);
+		// Options: plain text takes symbols literally, case and regular expressions are honoured.
+		const count = async (query: string, caseSensitive: boolean, regex: boolean) => (await files.search(query, { caseSensitive, regex })).matchCount;
+		await files.search("(", { caseSensitive: false, regex: false });
+		const badRegex = await files.search("(", { caseSensitive: false, regex: true }).then(() => "", (error: Error) => error.message);
+		expect(badRegex.includes("正規表現"), `a broken regular expression answered "${badRegex}"`);
+		const upper = [await count(marker.toUpperCase(), true, false), await count(marker.toUpperCase(), false, false)];
+		expect(upper[0] === 0 && upper[1] === 1, `upper-case marker: ${upper[0]} with case, ${upper[1]} without`);
+		const pattern = [await count(`${marker}\\s+was`, false, true), await count(`${marker}\\s+was`, false, false)];
+		expect(pattern[0] === 1 && pattern[1] === 0, `"${marker}\\s+was": ${pattern[0]} as a regex, ${pattern[1]} as text`);
 		const row = sidebar.search.el.querySelector<HTMLElement>(".search-match");
 		expect(row, "result row was not rendered");
 		row.click();
@@ -727,6 +819,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		});
 		await sleep(400);
 		const selected = getSelection()?.toString() ?? "";
+		expect(selected === marker, `the match is not selected (selection="${selected}")`);
 		closeFront();
 		sidebar.show("files");
 		void view;
@@ -744,6 +837,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const added = opened.view.el.querySelectorAll(".diff-row.add").length;
 		expect(added >= 3, `diff shows ${added} added lines`);
 		closeFront();
+		// A diff is only of a file in the workspace.
+		const outside = await files.gitDiff(isWindows ? "C:\\Windows\\win.ini" : "/etc/hosts");
+		expect(outside === "", `diff of a file outside the workspace returned ${outside.length} chars`);
 		sidebar.show("git");
 		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
 		sidebar.show("files");

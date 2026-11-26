@@ -1,5 +1,6 @@
 import type {
 	ClientBootstrap,
+	FileStat,
 	FsOperation,
 	GreenConfig,
 	LayoutState,
@@ -61,7 +62,7 @@ export interface RootApi {
 	/** Id of the root these calls are scoped to. */
 	readonly id: string;
 	tree(path: string): Promise<TreeEntry[]>;
-	stat(path: string): Promise<{ size: number; mtimeMs: number }>;
+	stat(path: string): Promise<FileStat>;
 	fileUrl(path: string): string;
 	fileBytes(path: string): Promise<Uint8Array>;
 	info(): Promise<RootInfo>;
@@ -109,7 +110,7 @@ export const api = {
 		return {
 			id: root,
 			tree: (path) => request<TreeEntry[]>("/api/tree", { root, path }),
-			stat: (path) => request<{ size: number; mtimeMs: number }>("/api/stat", { root, path }),
+			stat: (path) => request<FileStat>("/api/stat", { root, path }),
 			fileUrl: (path) => apiUrl("/api/file", { root, path }),
 			async fileBytes(path) {
 				const response = await fetch(apiUrl("/api/file", { root, path }));

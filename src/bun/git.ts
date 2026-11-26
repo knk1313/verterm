@@ -1,35 +1,78 @@
 // Read-only git integration: status, diffs, and the branch's pull request.
 // Uses the user's `git` (and `gh` for pull requests); both are optional.
 
+import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { GitFileStatus, GitStatus, PullRequest } from "../shared/config";
-import { findGitRepo, gitBranch } from "./roots";
+import { findGitRepo, gitBranch } from "./git-repo";
+import { isInside } from "./roots";
+import { runCommand } from "./run";
 
-interface RunResult {
-	ok: boolean;
-	code: number;
-	stdout: string;
+const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
+
+// The folder may come from an archive with a crafted .git/config, and Green
+// runs git in the background without the user ever typing a git command. So
+// nothing the repository's config names may run: no fsmonitor, no hooks
+// (`git status` runs post-index-change), no filter drivers (see
+// filterOverrides); external diff and textconv are turned off per command.
+const SAFE_CONFIG: [string, string][] = [
+	["core.fsmonitor", "false"],
+	["core.hooksPath", NULL_DEVICE],
+];
+const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"];
+
+/** Config given through the environment: it reaches git run by `gh` too. Needs git 2.31+. */
+function configEnv(pairs: [string, string][]): Record<string, string> {
+	const env: Record<string, string> = { GIT_CONFIG_COUNT: String(pairs.length) };
+	pairs.forEach(([key, value], index) => {
+		env[`GIT_CONFIG_KEY_${index}`] = key;
+		env[`GIT_CONFIG_VALUE_${index}`] = value;
+	});
+	return env;
 }
 
-async function run(command: string[], cwd: string): Promise<RunResult> {
-	try {
-		const proc = Bun.spawn(command, {
-			cwd,
-			stdout: "pipe",
-			stderr: "ignore",
-			stdin: "ignore",
-			// Never block on a credential or pager prompt.
-			env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", GH_PROMPT_DISABLED: "1" },
-		});
-		const stdout = await new Response(proc.stdout).text();
-		const code = await proc.exited;
-		return { ok: code === 0, code, stdout };
-	} catch {
-		return { ok: false, code: -1, stdout: "" }; // not installed
+const GIT_ENV = {
+	// Never block on a credential or pager prompt.
+	GIT_TERMINAL_PROMPT: "0",
+	GIT_PAGER: "cat",
+	GH_PROMPT_DISABLED: "1",
+	// The background `git status` must not rewrite the index under the user's own git.
+	GIT_OPTIONAL_LOCKS: "0",
+	// A path is a path: no ":(top)"-style magic that reaches past the root.
+	GIT_LITERAL_PATHSPECS: "1",
+};
+
+// git gets a longer budget than the default: status in a large repository can be slow.
+const run = (command: string[], cwd: string, pairs: [string, string][], timeoutMs = 20_000) =>
+	runCommand(command, { cwd, env: { ...GIT_ENV, ...configEnv(pairs) }, timeoutMs });
+
+const FILTER_TTL_MS = 2000;
+const filterCache = new Map<string, { at: number; pairs: [string, string][] }>();
+
+/**
+ * Empty out every filter driver the repository's config defines (a
+ * .gitattributes entry `filter=<name>` makes status and diff run its `clean`
+ * command). Reading config with `git config` runs nothing.
+ */
+async function filterOverrides(cwd: string): Promise<[string, string][]> {
+	const cached = filterCache.get(cwd);
+	if (cached && Date.now() - cached.at < FILTER_TTL_MS) return cached.pairs;
+	const listed = await run(["git", "config", "-z", "--name-only", "--get-regexp", "^filter\\."], cwd, SAFE_CONFIG);
+	const pairs: [string, string][] = [];
+	for (const key of new Set(listed.stdout.split("\0"))) {
+		const match = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key);
+		if (match) pairs.push([key, match[2]!.toLowerCase() === "required" ? "false" : ""]);
 	}
+	filterCache.set(cwd, { at: Date.now(), pairs });
+	return pairs;
 }
 
-export const runGit = (cwd: string, args: string[]) =>
-	run(["git", "-c", "core.quotepath=off", ...args], cwd);
+export async function runGit(cwd: string, args: string[]) {
+	const pairs = [...SAFE_CONFIG, ...(await filterOverrides(cwd))];
+	// -c as well, for a git older than GIT_CONFIG_COUNT.
+	const flags = SAFE_CONFIG.flatMap(([key, value]) => ["-c", `${key}=${value}`]);
+	return run(["git", "-c", "core.quotepath=off", ...flags, ...args], cwd, pairs);
+}
 
 function classify(index: string, worktree: string): GitFileStatus["status"] {
 	if (index === "?" || worktree === "?") return "?";
@@ -47,7 +90,7 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 		runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
 		runGit(root, ["rev-parse", "--show-prefix"]),
 		// " 3 files changed, 12 insertions(+), 4 deletions(-)"; fails (and counts 0) before the first commit.
-		runGit(root, ["diff", "--shortstat", "HEAD", "--", "."]),
+		runGit(root, ["diff", ...NO_DIFF_PROGRAMS, "--shortstat", "HEAD", "--", "."]),
 	]);
 	const count = (word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(stat.stdout)?.[1] ?? 0);
 	if (!status.ok) return { repo: false, branch: null, files: [], insertions: 0, deletions: 0 };
@@ -72,18 +115,24 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 
 /** Unified diff of one file against HEAD (whole file as additions when untracked). */
 export async function gitDiff(root: string, path: string): Promise<string> {
+	// The file may be deleted (its diff is still wanted), so the path is first
+	// checked as written; an untracked one is read from disk below, so there it
+	// must also stay inside after following symbolic links.
+	const full = resolve(root, path);
+	if (full === root || !isInside(root, full)) return "";
 	const tracked = await runGit(root, ["ls-files", "--error-unmatch", "--", path]);
 	const hasHead = (await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"])).ok;
 	if (tracked.ok && hasHead) {
-		return (await runGit(root, ["diff", "--no-color", "HEAD", "--", path])).stdout;
+		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "HEAD", "--", path])).stdout;
 	}
 	if (tracked.ok) {
 		// Repository without commits: compare against the empty tree via the index.
-		return (await runGit(root, ["diff", "--no-color", "--cached", "--", path])).stdout;
+		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--cached", "--", path])).stdout;
 	}
+	const real = await realpath(full).catch(() => null);
+	if (real === null || !isInside(root, real)) return "";
 	// --no-index exits 1 when the files differ; that is the expected case here.
-	const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
-	return (await runGit(root, ["diff", "--no-color", "--no-index", "--", nullDevice, path])).stdout;
+	return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--no-index", "--", NULL_DEVICE, path])).stdout;
 }
 
 const PR_TTL_MS = 60_000;
@@ -98,7 +147,8 @@ export async function pullRequest(root: string): Promise<PullRequest | null> {
 	if (cached && Date.now() - cached.at < PR_TTL_MS) return cached.pr;
 
 	let pr: PullRequest | null = null;
-	const result = await run(["gh", "pr", "view", "--json", "number,state,url,title,isDraft"], root);
+	// gh runs git itself: the safe config reaches it through the environment.
+	const result = await run(["gh", "pr", "view", "--json", "number,state,url,title,isDraft"], root, SAFE_CONFIG, 10_000);
 	if (result.ok) {
 		try {
 			const data = JSON.parse(result.stdout) as Omit<PullRequest, "draft"> & { isDraft: boolean };

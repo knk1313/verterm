@@ -1,10 +1,11 @@
 // File listing, full-text search and write operations inside a root.
 
-import { mkdir, realpath, rename, stat } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { FsOperation, GreenConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
-import { findGitRepo, type RootRegistry } from "./roots";
+import { findGitRepo } from "./git-repo";
+import { isInside, type RootRegistry } from "./roots";
 
 const MAX_FILES = 50_000;
 const LIST_TTL_MS = 3000;
@@ -13,7 +14,8 @@ const MAX_MATCHES = 2000;
 const MAX_MATCHES_PER_FILE = 100;
 const PREVIEW_CHARS = 240;
 
-const listCache = new Map<string, { at: number; files: string[] }>();
+/** `partial`: not every file is listed (the walk or the count limit stopped it). */
+const listCache = new Map<string, { at: number; files: string[]; partial: boolean }>();
 
 /** Folders that are huge and never what you are looking for, outside a git repository. */
 const HEAVY_DIRS = new Set(["node_modules", "Library", "Applications", "AppData", "venv", "__pycache__", "target", "build", "dist"]);
@@ -26,10 +28,11 @@ const WALK_MAX_DEPTH = 8;
  * heavyweight folders are not entered, and the walk stops after a time budget
  * rather than crawling a whole disk.
  */
-async function walk(root: string, exclude: Set<string>, showHidden: boolean): Promise<string[]> {
+async function walk(root: string, exclude: Set<string>, showHidden: boolean): Promise<{ files: string[]; partial: boolean }> {
 	const { readdir } = await import("node:fs/promises");
 	const files: string[] = [];
 	const queue: [string, number][] = [["", 0]];
+	let tooDeep = false;
 	const deadline = Date.now() + WALK_BUDGET_MS;
 	while (queue.length > 0 && files.length < MAX_FILES && Date.now() < deadline) {
 		const [relative, depth] = queue.shift()!;
@@ -44,13 +47,15 @@ async function walk(root: string, exclude: Set<string>, showHidden: boolean): Pr
 			const hidden = entry.name.startsWith(".");
 			const path = relative ? `${relative}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) {
-				if (!hidden && !HEAVY_DIRS.has(entry.name) && depth < WALK_MAX_DEPTH) queue.push([path, depth + 1]);
+				if (hidden || HEAVY_DIRS.has(entry.name)) continue;
+				if (depth < WALK_MAX_DEPTH) queue.push([path, depth + 1]);
+				else tooDeep = true;
 			} else if (entry.isFile() && (showHidden || !hidden)) {
 				files.push(path);
 			}
 		}
 	}
-	return files;
+	return { files, partial: tooDeep || queue.length > 0 || files.length >= MAX_FILES };
 }
 
 /**
@@ -58,24 +63,27 @@ async function walk(root: string, exclude: Set<string>, showHidden: boolean): Pr
  * this is tracked + untracked-but-not-ignored files, so .gitignore is honoured.
  */
 export async function listFiles(root: string, options: GreenConfig["explorer"]): Promise<string[]> {
-	const cached = listCache.get(root);
-	if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached.files;
+	return (await listing(root, options)).files;
+}
 
-	let files: string[] | null = null;
+async function listing(root: string, options: GreenConfig["explorer"]): Promise<{ files: string[]; partial: boolean }> {
+	const cached = listCache.get(root);
+	if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached;
+
+	let found: { files: string[]; partial: boolean } | null = null;
 	if (findGitRepo(root)) {
 		const listed = await runGit(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
 		if (listed.ok) {
 			const exclude = new Set(options.exclude);
-			files = listed.stdout
-				.split("\0")
-				.filter((path) => path && !path.split("/").some((part) => exclude.has(part)))
-				.slice(0, MAX_FILES);
+			const files = listed.stdout.split("\0").filter((path) => path && !path.split("/").some((part) => exclude.has(part)));
+			found = { files: files.slice(0, MAX_FILES), partial: files.length > MAX_FILES };
 		}
 	}
-	files ??= await walk(root, new Set(options.exclude), options.showHidden);
-	files.sort((a, b) => a.localeCompare(b));
-	listCache.set(root, { at: Date.now(), files });
-	return files;
+	found ??= await walk(root, new Set(options.exclude), options.showHidden);
+	found.files.sort((a, b) => a.localeCompare(b));
+	const entry = { at: Date.now(), ...found };
+	listCache.set(root, entry);
+	return entry;
 }
 
 export interface SearchOptions {
@@ -115,6 +123,9 @@ function matchesIn(text: string, pattern: RegExp): SearchMatch[] {
 	return matches;
 }
 
+/** The latest search per root: typing a new query abandons the one before it. */
+const searchRuns = new Map<string, number>();
+
 /** Search file contents under the root. Binary and very large files are skipped. */
 export async function searchFiles(
 	root: string,
@@ -122,23 +133,34 @@ export async function searchFiles(
 	explorer: GreenConfig["explorer"],
 ): Promise<SearchResult> {
 	const pattern = buildPattern(options);
-	const paths = await listFiles(root, explorer);
-	const result: SearchResult = { files: [], matchCount: 0, truncated: false };
+	const run = (searchRuns.get(root) ?? 0) + 1;
+	searchRuns.set(root, run);
+	const { files: paths, partial } = await listing(root, explorer);
+	// Outside a repository the walk may have stopped early: say so, as for the match limit.
+	const result: SearchResult = { files: [], matchCount: 0, truncated: partial };
 
 	const scan = async (path: string) => {
 		// A tracked symbolic link may point outside the folder: do not read through it.
 		const real = await realpath(join(root, path)).catch(() => null);
-		if (real === null || !(real === root || real.startsWith(root.endsWith(sep) ? root : root + sep))) return null;
+		if (real === null || !isInside(root, real)) return null;
 		const file = Bun.file(real);
 		if (file.size > MAX_SEARCH_FILE_BYTES) return null;
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (bytes.subarray(0, 8192).includes(0)) return null; // binary
-		const matches = matchesIn(new TextDecoder().decode(bytes), new RegExp(pattern));
+		const text = new TextDecoder().decode(bytes);
+		const own = new RegExp(pattern);
+		// Plain text cannot match a line without matching the whole file, so most
+		// files are dropped without splitting them into lines. (A regular
+		// expression can: "^" and lookbehinds see the text around a line.)
+		if (!options.regex && !own.test(text)) return null;
+		const matches = matchesIn(text, own);
 		return matches.length > 0 ? { path, matches } : null;
 	};
 
 	const BATCH = 24;
 	for (let offset = 0; offset < paths.length; offset += BATCH) {
+		// The view drops the answer of a superseded search anyway.
+		if (searchRuns.get(root) !== run) return result;
 		const batch = await Promise.all(paths.slice(offset, offset + BATCH).map((path) => scan(path).catch(() => null)));
 		for (const found of batch) {
 			if (!found) continue;
@@ -163,6 +185,21 @@ async function exists(path: string) {
 		() => true,
 		() => false,
 	);
+}
+
+/**
+ * A rename that only changes letter case ("readme.md" -> "README.md") on a
+ * case-insensitive file system (macOS, Windows by default): the target
+ * "exists" because it is the source itself.
+ */
+async function sameEntryOtherCase(source: string, target: string): Promise<boolean> {
+	if (source.toLowerCase() !== target.toLowerCase()) return false;
+	try {
+		const [a, b] = await Promise.all([lstat(source), lstat(target)]);
+		return a.dev === b.dev && a.ino === b.ino;
+	} catch {
+		return false;
+	}
 }
 
 /** Write a file. With `expectedMtimeMs`, refuses if the file changed on disk since it was read. */
@@ -199,7 +236,8 @@ export async function applyFsOperation(
 		return;
 	}
 
-	const source = roots.resolve(rootId, operation.path);
+	// Trash and move act on a symbolic link itself, not on what it points to.
+	const source = operation.op === "reveal" ? roots.resolve(rootId, operation.path) : roots.resolveEntry(rootId, operation.path);
 	if (!source || source === root) throw new Error("対象が見つかりません");
 
 	switch (operation.op) {
@@ -214,7 +252,9 @@ export async function applyFsOperation(
 			if (!target) throw new Error("その場所には移動できません");
 			if (target === source) return;
 			if (target.startsWith(source + sep)) throw new Error("フォルダーを自分自身の中には移動できません");
-			if (await exists(target)) throw new Error("同じ名前の項目がすでにあります");
+			if (!(await sameEntryOtherCase(source, target)) && (await exists(target))) {
+				throw new Error("同じ名前の項目がすでにあります");
+			}
 			await mkdir(dirname(target), { recursive: true });
 			await rename(source, target);
 			break;
