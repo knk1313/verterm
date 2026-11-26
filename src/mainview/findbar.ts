@@ -120,7 +120,9 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		timer = window.setTimeout(() => void search(input.value), 120);
 	});
 	input.addEventListener("keydown", (event) => {
-		if (event.isComposing) return; // Enter confirms the IME conversion, not a search step
+		// Enter confirms the IME conversion, not a search step. WebKit may send that
+		// keydown after compositionend, with isComposing false but keyCode 229.
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === "Enter") {
 			event.preventDefault();
 			go(event.shiftKey ? -1 : 1);

@@ -244,7 +244,10 @@ export function createTerminalTab(
 		});
 
 		term.onData((data) => send({ type: "input", data }));
-		term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+		term.onResize(({ cols, rows }) => {
+			written++; // the lines may be reflowed: find results are stale
+			send({ type: "resize", cols, rows });
+		});
 		term.onTitleChange((title) => {
 			if (title) hooks.onTitle(view, title);
 		});

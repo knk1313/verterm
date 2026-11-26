@@ -119,6 +119,8 @@ export function scrollToRow(term: Terminal, row: number) {
 export interface TerminalFind extends FindBar {
 	/** The matches of the last search (for tests). */
 	matches(): readonly TerminalMatch[];
+	/** How many lines (scrollback and screen) the last search read (for tests). */
+	scanned(): number;
 	/**
 	 * The current match (for tests): its row in the view (0 = top; outside
 	 * 0..rows-1 = scrolled out), and the selected text if it is the selection.
@@ -142,6 +144,7 @@ export function createTerminalFind(
 	let found: TerminalMatch[] = [];
 	let shown: TerminalMatch | null = null;
 	let seen = -1;
+	let scanned = 0;
 	const bar = createFindUi(
 		host,
 		{
@@ -149,6 +152,7 @@ export function createTerminalFind(
 				const term = terminal();
 				seen = changes();
 				found = term ? findInTerminal(term, query) : [];
+				scanned = term?.buffer.active.length ?? 0;
 				return found.length;
 			},
 			reveal(index) {
@@ -177,6 +181,7 @@ export function createTerminalFind(
 	return {
 		...bar,
 		matches: () => found,
+		scanned: () => scanned,
 		current() {
 			const term = terminal();
 			if (!term || !shown) return null;

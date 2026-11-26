@@ -577,9 +577,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		await until("search lines printed", () => terminal.output().includes("tfend42"), 15_000);
 		await sleep(300);
-		// Cmd+F reaches the focused tab the same way as in a file.
+		// Cmd+F (Ctrl+Shift+F) pressed in the terminal reaches its find, as in a file.
 		expect(layout.activeView === terminal, "the terminal is not the focused tab");
-		layout.activeView.find?.();
+		const findKey = new KeyboardEvent("keydown", { key: isMac ? "f" : "F", code: "KeyF", metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true });
+		(terminal.inputElement() ?? terminal.el).dispatchEvent(findKey);
+		expect(findKey.defaultPrevented, "the find shortcut was not taken as a shortcut in the terminal");
 		const bar = terminal.el.querySelector<HTMLElement>(".find-bar");
 		const input = terminal.el.querySelector<HTMLInputElement>(".find-input");
 		expect(bar && input && !bar.hidden, "the terminal find bar did not open");
@@ -654,7 +656,21 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			terminal.finder.close();
 		}
 		expect(layout.paneCount === panes, `closing the split left ${layout.paneCount} panes`);
-		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; each pane searches its own terminal`;
+
+		// A full scrollback: every keystroke in the box reads all of it again.
+		const lines = boot.config.terminal.scrollback + 200;
+		terminal.send(isWindows ? `1..${lines}; echo "tfull$(6*7)"\r` : `seq 1 ${lines}; echo tfull$((6*7))\r`);
+		await until("scrollback filled", () => terminal.output().includes("tfull42"), 60_000);
+		await sleep(300);
+		const started = performance.now();
+		const none = await terminal.finder.search("no-such-text-here");
+		const fullMs = Math.round(performance.now() - started);
+		terminal.finder.close();
+		expect(none === 0, `found ${none} matches for text that was never printed`);
+		// Generous ceiling: this guards against regressions, not jitter on CI.
+		const scanned = terminal.finder.scanned();
+		expect(fullMs < 3000, `searching ${scanned} lines took ${fullMs} ms`);
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
 	});
 
 	await check("encoding", async () => {
