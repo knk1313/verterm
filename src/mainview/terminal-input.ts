@@ -164,7 +164,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	return {
 		focus() {
 			input.focus({ preventScroll: true });
-			inputFocused = true;
+			inputFocused = document.activeElement === input;
 			onFocusChange();
 		},
 		setFocused(focused) {
