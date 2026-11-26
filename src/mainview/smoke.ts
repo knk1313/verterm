@@ -1102,6 +1102,46 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `sidebar row "${row}"; old marker honoured; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
+	await check("agent-detail", async () => {
+		expect(second, "no second workspace");
+		// The hook script is POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (the agent hook is a shell script)";
+		const shell = second.terminal;
+		workspaces.switchTo(second.workspace);
+		// What the hook prints for Claude Code: the state and the session transcript's path.
+		// scripts/smoke.mjs puts the transcripts in a Claude Code folder of the run's own.
+		const report = (state: string, file: string) =>
+			`printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/${file}"; sleep 3\r`;
+		const line = (wanted: string) =>
+			until(`the sidebar shows "${wanted}"`, () => {
+				const text = document.querySelector(".workspace.active .workspace-agent")?.textContent ?? "";
+				return text.includes(wanted) ? text : null;
+			});
+		const prompt = () => until("back at the prompt", () => (shell.status?.agentState === null ? true : null), 12_000);
+		shell.send(report("waiting", "waiting.jsonl"));
+		const asking = await line("Bash(npm test) の実行を許可しますか");
+		expect(document.querySelector(".workspace.active .workspace-agent.asking"), "the permission request is not marked as asking");
+		await prompt();
+		shell.send(report("done", "done.jsonl"));
+		const said = await line("テストはすべて通りました");
+		await prompt();
+		// "waiting" with nothing left to allow (Claude Code says so after sitting idle): its words, not a request.
+		shell.send(report("waiting", "done.jsonl"));
+		await line("テストはすべて通りました");
+		expect(!document.querySelector(".workspace.active .workspace-agent.asking"), "an idle session is shown as asking");
+		await prompt();
+		// A .jsonl outside Claude Code's projects folder, directly or through a link inside it, is not read:
+		// the state shows, without a line.
+		for (const path of ['"$VERTERM_SMOKE_OUTSIDE"', '"$VERTERM_SMOKE_TRANSCRIPTS/link.jsonl"']) {
+			shell.send(`printf '\\033]7777;verterm-agent;claude;waiting;%s\\007' ${path}; sleep 4\r`);
+			await until("the state arrives", () => (shell.status?.agentState?.state === "waiting" ? true : null));
+			await sleep(1500);
+			expect(!document.querySelector(".workspace.active .workspace-agent"), `a transcript outside the projects folder was read (${path})`);
+			await prompt();
+		}
+		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
+	});
+
 	await check("notifications", async () => {
 		expect(second, "no second workspace");
 		const { workspace, terminal: shell } = second;

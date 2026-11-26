@@ -9,7 +9,8 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import type { VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
+import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
+import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import { inspectShells, processInfoSupported } from "./process-info";
@@ -52,6 +53,12 @@ const IDLE_AFTER_MS = 8000;
 const PORTS_EVERY = 2;
 /** A foreground command counts as busy for this long after its last output. */
 const BUSY_WINDOW_MS = 2500;
+/**
+ * When to read an agent's transcript after its hook reports (ms after the report;
+ * see describeAgent): the hook can run a moment before the agent's last words
+ * reach the file, so a read that finds nothing is tried again.
+ */
+const TRANSCRIPT_READS_MS = [250, 1000, 2500];
 /** Most output kept back for a view that is not reading (on top of Bun's own send buffer). */
 const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
 
@@ -140,6 +147,26 @@ export function terminalSocketHandler(
 		send(terminal.socket, { type: "status", status: terminal.status });
 	};
 
+	/** Add a line from the agent's transcript to the state it just reported, unless a newer report replaced it meanwhile. */
+	const describeAgent = async (terminal: Terminal, state: AgentState, transcript: string) => {
+		if (state.state === "running") return;
+		let waited = 0;
+		for (const at of TRANSCRIPT_READS_MS) {
+			await new Promise((resolve) => setTimeout(resolve, at - waited));
+			waited = at;
+			// A newer report replaced this one: only the newest is read (output full of reports costs one read).
+			if (terminal.status.agentState !== state) return;
+			const detail = await transcriptDetail(transcript, state.state);
+			if (terminal.status.agentState !== state) return;
+			if (detail) {
+				state.detail = detail.text;
+				state.asking = detail.asking;
+				pushStatus(terminal);
+				return;
+			}
+		}
+	};
+
 	const poll = async () => {
 		if (polling) return; // previous round still running
 		const now = Date.now();
@@ -226,8 +253,16 @@ export function terminalSocketHandler(
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
 						} else if (event.type === "agent") {
-							terminal.status.agentState = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
+							const previous = terminal.status.agentState;
+							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
+							// The same state again: keep its line until the new read replaces it, instead of blinking.
+							if (state && previous?.agent === state.agent && previous.state === state.state) {
+								state.detail = previous.detail;
+								state.asking = previous.asking;
+							}
+							terminal.status.agentState = state;
 							pushStatus(terminal);
+							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);
 						} else {
 							terminal.reportedCwd = event.path;
 							setCwd(terminal, event.path);

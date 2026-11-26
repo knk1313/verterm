@@ -48,6 +48,15 @@ function workspaceRow(
 	const status = running
 		? h(`span.workspace-meta.status${statusClass}`, null, h("span.workspace-icon", { html: icons.bolt }), `${running} · ${state}`)
 		: null;
+	// What the agent asks for or last said, from its transcript: a line of its own, up to two lines tall.
+	const said = reported?.detail
+		? h(
+				`div.workspace-agent${reported.asking ? ".asking" : ""}`,
+				{ title: reported.detail },
+				h("span.workspace-icon", { html: reported.asking ? icons.warning : icons.bot }),
+				h("span.workspace-agent-text", null, reported.detail),
+			)
+		: null;
 	const notice = unread ? h("span.workspace-notice", null, unread.body || unread.title) : null;
 	const branch = workspace.root.branch
 		? h("span.workspace-meta", null, h("span.workspace-icon", { html: icons.branch }), `${workspace.root.branch}${workspace.git?.files.length ? "*" : ""}`)
@@ -80,11 +89,12 @@ function workspaceRow(
 			unread ? h("span.workspace-dot") : null,
 			h("span", null, workspace.layout.activeView?.title ?? workspace.root.display),
 		),
-		// Every row is three lines tall, whatever it has to say: the title, the
-		// most pressing thing (a notice, else what is running, else the branch),
-		// and the rest on one line.
+		// Every row is at least three lines tall, whatever it has to say: the title,
+		// the most pressing thing (a notice, else what is running, else the branch),
+		// and the rest on one line. An agent's own words add up to two more.
 		h("div.workspace-line", null, ...(headline.length > 0 ? headline : [" "])),
 		h("div.workspace-line", null, ...rest),
+		said,
 		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.requestClose(workspace)) }),
 	);
 	row.addEventListener("click", () => manager.switchTo(workspace));
