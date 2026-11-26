@@ -3,8 +3,6 @@
 
 import katex from "katex";
 import MarkdownIt from "markdown-it";
-import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
-import type StateInline from "markdown-it/lib/rules_inline/state_inline.mjs";
 import { h } from "../dom";
 import { escapeHtml, highlight } from "./shared";
 
@@ -16,8 +14,14 @@ function renderMath(tex: string, displayMode: boolean): string {
 	}
 }
 
+// The parser states are taken from the rulers' own signatures rather than
+// imported by path: markdown-it 15 ships its own types and no longer has the
+// lib/ files that @types/markdown-it (for 14) declared.
+type InlineState = Parameters<Parameters<typeof markdown.inline.ruler.after>[2]>[0];
+type BlockState = Parameters<Parameters<typeof markdown.block.ruler.after>[2]>[0];
+
 /** Inline math: $x^2$. A "$" followed by a space or digit-only price is left alone. */
-function mathInline(state: StateInline, silent: boolean): boolean {
+function mathInline(state: InlineState, silent: boolean): boolean {
 	if (state.src[state.pos] !== "$" || state.src[state.pos + 1] === "$") return false;
 	const start = state.pos + 1;
 	if (/\s/.test(state.src[start] ?? " ")) return false;
@@ -33,7 +37,7 @@ function mathInline(state: StateInline, silent: boolean): boolean {
 }
 
 /** Display math: a block delimited by lines starting / ending with $$. */
-function mathBlock(state: StateBlock, startLine: number, endLine: number, silent: boolean): boolean {
+function mathBlock(state: BlockState, startLine: number, endLine: number, silent: boolean): boolean {
 	const lineText = (line: number) => state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]);
 	const first = lineText(startLine);
 	if (!first.startsWith("$$")) return false;

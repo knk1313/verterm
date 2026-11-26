@@ -1,6 +1,12 @@
 {
-	"extends": "./.hutch/devkit/tsconfig.json",
 	"compilerOptions": {
+		// The SDK's types live in .hutch/devkit (npm run prepare:devkit). Its own
+		// tsconfig maps them with "baseUrl", which TypeScript 7 removed, so the
+		// two entry points used here are mapped directly instead of extending it.
+		"paths": {
+			"electrobun": ["./.hutch/devkit/api/sdks/main/index.ts"],
+			"electrobun/main": ["./.hutch/devkit/api/sdks/main/index.ts"]
+		},
 		"lib": ["ESNext", "DOM", "DOM.Iterable"],
 		"target": "ESNext",
 		"module": "ESNext",
