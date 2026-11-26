@@ -20,6 +20,9 @@ export interface TerminalInput {
 // forms, and emoji.
 const WIDE_THEN_SPACE =
 	/([\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]) /gu;
+const WIDE_CHARACTER =
+	/[\u1100-\u115F\u2329\u232A\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\u3000-\u303E\uFE10-\uFE19\uFE30-\uFE6F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
  * ghostty-web returns the second cell of a wide character as a space, so
@@ -35,11 +38,28 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
 	let composing = false;
+	const composition = document.createElement("span");
+	composition.className = "terminal-ime-composition";
+	composition.setAttribute("aria-hidden", "true");
+	Object.assign(composition.style, {
+		position: "absolute",
+		display: "none",
+		pointerEvents: "none",
+		overflow: "hidden",
+		whiteSpace: "pre",
+	});
+	host.append(composition);
 
 	const cell = () => ({
 		width: term.renderer?.charWidth ?? 8,
 		height: term.renderer?.charHeight ?? 16,
 	});
+
+	const cellCount = (text: string) => {
+		let cells = 0;
+		for (const { segment } of GRAPHEMES.segment(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
+		return cells;
+	};
 
 	/** Move the (normally invisible) input onto the cursor cell. */
 	const follow = () => {
@@ -49,14 +69,36 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 		input.style.top = `${cursor.cursorY * height}px`;
 		input.style.height = `${height}px`;
 		input.style.lineHeight = `${height}px`;
+		composition.style.left = input.style.left;
+		composition.style.top = input.style.top;
+		composition.style.height = `${height}px`;
+		composition.style.lineHeight = `${height}px`;
 	};
 
 	/** Fit the visible composition box to its text (full-width characters take two cells). */
 	const resize = () => {
-		let cells = 1;
-		for (const ch of input.value) cells += ch.charCodeAt(0) > 0xff ? 2 : 1;
+		const cells = Math.max(1, cellCount(input.value));
 		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
 		input.style.width = `${Math.max(cell().width, Math.min(cells * cell().width, available))}px`;
+		composition.style.width = input.style.width;
+	};
+
+	const renderComposition = () => {
+		composition.replaceChildren();
+		for (const { segment } of GRAPHEMES.segment(input.value)) {
+			const span = document.createElement("span");
+			const width = cell().width * (WIDE_CHARACTER.test(segment) ? 2 : 1);
+			span.textContent = segment;
+			Object.assign(span.style, {
+				display: "inline-block",
+				flex: `0 0 ${width}px`,
+				width: `${width}px`,
+				height: "100%",
+				lineHeight: "inherit",
+				textDecoration: "underline",
+			});
+			composition.append(span);
+		}
 	};
 
 	const reveal = (visible: boolean) => {
@@ -67,18 +109,29 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			width: visible ? `${cell().width}px` : "1px",
 			zIndex: visible ? "3" : "",
 			font: `${term.options.fontSize}px ${term.options.fontFamily}`,
-			color: colors.text,
+			color: visible ? "transparent" : colors.text,
 			background: colors.background,
-			textDecoration: visible ? "underline" : "",
+			textDecoration: "none",
 			outline: "none",
 		});
+		Object.assign(composition.style, {
+			display: visible ? "flex" : "none",
+			zIndex: visible ? "4" : "",
+			font: input.style.font,
+			color: colors.text,
+		});
+		if (!visible) composition.replaceChildren();
 	};
 
 	const onStart = () => {
 		follow();
 		reveal(true);
 	};
-	const onUpdate = () => queueMicrotask(resize);
+	const onUpdate = () =>
+		queueMicrotask(() => {
+			resize();
+			renderComposition();
+		});
 	const onEnd = () => {
 		// ghostty-web's own listener (on the host) sends the committed text;
 		// clear our copy after it has run.
@@ -89,8 +142,10 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 		}, 0);
 	};
 	const onInput = () => {
-		if (composing) resize();
-		else input.value = ""; // ordinary keys are sent by ghostty-web's keydown handler
+		if (composing) {
+			resize();
+			renderComposition();
+		} else input.value = ""; // ordinary keys are sent by ghostty-web's keydown handler
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
 	const onHostFocus = () => input.focus({ preventScroll: true });
@@ -146,6 +201,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 			host.removeEventListener("scroll", onScroll);
 			host.removeEventListener("copy", onCopy);
 			host.removeEventListener("cut", onCopy);
+			composition.remove();
 		},
 	};
 }

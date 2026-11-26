@@ -137,11 +137,28 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.send("echo  ime=");
 		await sleep(400);
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-		input.value = "にほんご";
-		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "にほんご", bubbles: true }));
+		input.value = "あ「A」さ";
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
 		await sleep(50);
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
+		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
+		const inputStyle = getComputedStyle(input);
+		const compositionStyle = composition && getComputedStyle(composition);
+		expect(
+			compositionStyle?.display === "flex" &&
+				compositionStyle.fontFamily === inputStyle.fontFamily &&
+				compositionStyle.fontSize === inputStyle.fontSize &&
+				compositionStyle.lineHeight === inputStyle.lineHeight,
+			"composition text does not match the terminal input font metrics",
+		);
+		const spans = [...(composition?.children ?? [])] as HTMLElement[];
+		const widths = spans.map((span) => span.getBoundingClientRect().width);
+		expect(
+			spans.length === 5 &&
+				[widths[0], widths[1], widths[3], widths[4]].every((width) => Math.abs(width! - widths[2]! * 2) < 1),
+			`composition advances are not 2/2/1/2/2 cells (${widths.join(", ")}px)`,
+		);
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語", bubbles: true }));
@@ -178,7 +195,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 		terminal.send("\r");
 		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), wide/narrow composition advances are 2/1 cells, "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
 	});
 
 	await check("encoding", async () => {
