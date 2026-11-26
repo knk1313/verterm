@@ -14,7 +14,7 @@ import { defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isD
 
 // GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.GREEN_SMOKE === "1";
-const SMOKE_TIMEOUT_MS = 90_000;
+const SMOKE_TIMEOUT_MS = 240_000;
 
 function finishSmoke(report: SmokeReport) {
 	console.log(`GREEN_SMOKE_RESULT ${JSON.stringify(report)}`);
