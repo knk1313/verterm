@@ -5,7 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -195,6 +195,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
 		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
+	});
+
+	await check("scrollback-lines", async () => {
+		// The setting counts lines; ghostty-web takes bytes (see scrollbackBytes in
+		// terminal.ts). Print more lines than the setting: a line well back must still be there.
+		const setting = boot.config.terminal.scrollback;
+		const printed = setting + 100;
+		const back = Math.min(setting, MAX_SCROLLBACK_LINES) - 500;
+		terminal.send(isWindows ? `1..${printed} | % { "sbl-$_" }\r` : `seq -f 'sbl-%g' 1 ${printed}\r`);
+		await until("lines printed", () => terminal.historyText()?.includes(`sbl-${printed}`), 60_000);
+		const kept = (terminal.historyText() ?? "").split("\n").map((line) => line.trim());
+		const oldest = kept.find((line) => line.startsWith("sbl-"));
+		expect(kept.includes(`sbl-${printed - back}`), `the line printed ${back} lines back is gone (setting ${setting}; oldest kept ${oldest})`);
+		return `${printed} lines printed with the setting at ${setting}: the one ${back} lines back is kept (oldest read ${oldest})`;
 	});
 
 	await check("terminal-input", async () => {
