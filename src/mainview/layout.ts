@@ -48,6 +48,8 @@ export interface TabView {
 	clear?(): void;
 	/** The settings were edited: pick up what can change while running. */
 	configChanged?(): void;
+	/** Whether this view is the active tab of the focused pane. */
+	setFocused?(focused: boolean): void;
 	/** What to remember about this tab for the next launch (null = do not restore). */
 	state?(): TabState | null;
 	focus?(): void;
@@ -146,12 +148,14 @@ export class PaneLayout {
 	/** Called when this workspace becomes the visible one. */
 	show() {
 		for (const pane of this.panes()) pane.active?.view.onShow?.();
+		this.syncFocus();
 		this.focused.active?.view.focus?.();
 	}
 
 	/** Called when another workspace takes over the screen. */
 	hide() {
 		for (const pane of this.panes()) pane.active?.view.onHide?.();
+		for (const pane of this.panes()) for (const tab of pane.tabs) tab.view.setFocused?.(false);
 	}
 
 	views(): TabView[] {
@@ -686,11 +690,19 @@ export class PaneLayout {
 			this.renderTabs(pane);
 		}
 		this.markFocus();
+		if (pane.active?.view.kind === "terminal") pane.active.view.focus?.();
 		this.hooks.onChange();
 	}
 
 	private markFocus() {
 		for (const each of this.panes()) each.el.classList.toggle("focused", each === this.focused);
+		this.syncFocus();
+	}
+
+	private syncFocus() {
+		for (const pane of this.panes()) {
+			for (const tab of pane.tabs) tab.view.setFocused?.(pane === this.focused && tab === pane.active);
+		}
 	}
 
 	private activate(pane: Pane, tab: Tab) {
@@ -701,6 +713,7 @@ export class PaneLayout {
 		if (previous && previous !== tab) previous.view.onHide?.();
 		pane.emptyEl.hidden = true;
 		this.renderTabs(pane);
+		this.syncFocus();
 		tab.view.onShow?.();
 		tab.view.focus?.();
 		this.hooks.onChange();
