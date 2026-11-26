@@ -3,7 +3,7 @@
 // an accent; the app's own surfaces are derived from the background and text.
 // All are dark: the UI's hard-coded overlays assume a dark background.
 
-import { hexChannels } from "./color";
+import { contrast, hexChannels } from "./color";
 
 export interface ThemeColors {
 	/** Id of the preset these colours came from, or "custom" once edited by hand. */
@@ -32,7 +32,18 @@ function mix(a: string, b: string, amount: number): string {
 	return `#${from.map((value, index) => Math.round(value + (to[index]! - value) * amount).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/**
+ * Dimmed text: `text` faded towards the background, but never so far that it
+ * reads below 4.5:1 (WCAG AA) on the raised surface, the lightest place it sits.
+ */
+function mutedText(text: string, background: string, raised: string): string {
+	let amount = 0.42;
+	while (amount > 0 && contrast(mix(text, background, amount), raised) < 4.5) amount -= 0.02;
+	return mix(text, background, Math.max(0, amount));
+}
+
 function preset(id: string, name: string, background: string, text: string, accent: string, ansi: string): ThemePreset {
+	const surfaceRaised = mix(background, text, 0.08);
 	return {
 		id,
 		name,
@@ -42,10 +53,10 @@ function preset(id: string, name: string, background: string, text: string, acce
 			accentSoft: mix(accent, background, 0.25),
 			background,
 			surface: mix(background, "#000000", 0.12),
-			surfaceRaised: mix(background, text, 0.08),
+			surfaceRaised,
 			border: mix(background, text, 0.13),
 			text,
-			textMuted: mix(text, background, 0.42),
+			textMuted: mutedText(text, background, surfaceRaised),
 			ansi: ansi.split(" "),
 		},
 	};
@@ -64,7 +75,7 @@ const green: ThemePreset = {
 		surfaceRaised: "#2a2a2a",
 		border: "#2e2e2e",
 		text: "#d4d4d4",
-		textMuted: "#8a8a8a",
+		textMuted: "#929292",
 		ansi: "#2a2a2a #ff6b6b #2FD411 #e6c452 #5aa9e6 #c58af9 #4dd0c8 #cccccc #6b6b6b #ff8a8a #39FF14 #ffd866 #7cc0ff #d9a9ff #6fe7df #f5f5f5".split(" "),
 	},
 };
