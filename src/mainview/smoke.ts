@@ -168,8 +168,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
 		const textWidth = spans[0]?.getBoundingClientRect().width ?? 0;
 		expect(
-			spans.length === 1 && spans[0].textContent === "あ「A」さ" && textWidth > 0 && textWidth < metrics.charWidth * 9 - 1,
-			`composition is not one naturally spaced text run (${spans.length} spans, ${textWidth}px; cells=${metrics.charWidth * 9}px)`,
+			// Width is not compared with the cells: a CJK monospace font can be exactly two cells wide.
+			spans.length === 1 && spans[0].textContent === "あ「A」さ" && textWidth > 0,
+			`composition is not one text run (${spans.length} spans, ${textWidth}px)`,
 		);
 		expect(getComputedStyle(spans[0]).textDecorationLine.includes("underline"), "composition underline is missing");
 		expect(
@@ -314,7 +315,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is one naturally spaced underlined run and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is one underlined run and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
