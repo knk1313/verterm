@@ -27,7 +27,7 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks } from "./agent-hooks";
-import { parseToml } from "./codex-config";
+import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
@@ -128,6 +128,9 @@ async function serveStatic(viewsDir: string, pathname: string): Promise<Response
 
 export function startServer(options: ServerOptions) {
 	const { config } = options;
+	// Ask the login shell for $CODEX_HOME now (once, cached), so the settings'
+	// hook buttons need not wait for it. Never in a smoke or demo run.
+	if (!options.smoke && !options.demo) void codexHome().catch(() => {});
 	const roots = new RootRegistry();
 	const firstRoot = roots.add(options.root);
 
@@ -244,8 +247,12 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/agent-hooks": {
 				// Edits the user's Claude Code / Codex settings: only on their click, never in a smoke run.
-				const registered = async () =>
-					options.demo ? { claude: false, codex: false } : { claude: await claudeHooksRegistered(), codex: await codexHooksRegistered() };
+				// Side by side: finding Codex's folder may wait for a login shell (see codexHome).
+				const registered = async () => {
+					if (options.demo) return { claude: false, codex: false };
+					const [claude, codex] = await Promise.all([claudeHooksRegistered(), codexHooksRegistered()]);
+					return { claude, codex };
+				};
 				if (!isPost) return json(await registered());
 				if (options.demo) return fail(400, "見本の表示中は登録しません");
 				const { agent } = (await request.json().catch(() => ({}))) as { agent?: unknown };

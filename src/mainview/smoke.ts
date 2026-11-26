@@ -1731,6 +1731,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const paneA = second.terminal;
 		const paneB = await until("a second terminal", () => workspaces.terminals(workspace).find((view) => view !== paneA));
 		let row = "";
+		let setsidChecked = "a hook without a terminal (setsid) -> only pane B";
 		try {
 			await withTimeout(paneB.whenReady, 30_000, "second pane ready");
 			workspaces.switchTo(first);
@@ -1765,11 +1766,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const setsid =
 				"import os,subprocess,sys; pid=os.fork(); " +
 				'(os.setsid(), os._exit(subprocess.run(sys.argv[1:], input=b"{}").returncode)) if pid==0 else os.waitpid(pid,0)';
-			paneB.send(`python3 -c ${quote(setsid)} ${quote(argv[0]!)} codex waiting; echo hook-ran; sleep 8\r`);
-			try {
-				await until("pane B reports waiting", () => paneB.status?.agentState?.agent === "codex" && paneB.status.agentState.state === "waiting");
-			} catch (error) {
-				throw new Error(`${(error as Error).message}; pane B: ${tail(paneB)}`);
+			// python3 stands in for setsid (not on macOS); without it this part is skipped.
+			paneB.send(`if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(argv[0]!)} codex waiting; echo hook-''ran; sleep 8; else echo no-''python3; fi\r`);
+			const python = await until("the hook ran or python3 is missing", () => (tail(paneB).includes("hook-ran") ? "yes" : tail(paneB).includes("no-python3") ? "no" : null));
+			if (python === "no") setsidChecked = "a hook without a terminal not checked (no python3)";
+			else {
+				try {
+					await until("pane B reports waiting", () => paneB.status?.agentState?.agent === "codex" && paneB.status.agentState.state === "waiting");
+				} catch (error) {
+					throw new Error(`${(error as Error).message}; pane B: ${tail(paneB)}`);
+				}
 			}
 			expect(paneA.status?.agentState?.state === "done", `pane A changed to ${JSON.stringify(paneA.status?.agentState)}`);
 			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
@@ -1785,7 +1791,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			paneB.send("\x03exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
-		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; a hook without a terminal (setsid) -> only pane B`;
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
 	});
 
 	await check("notifications", async () => {
