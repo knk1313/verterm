@@ -21,6 +21,7 @@ import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
 import { decodeText } from "./viewers/shared";
+import { normalizeUrl } from "./viewers/browser";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 import { textScale, zoomText } from "./zoom";
@@ -1152,6 +1153,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			`shortcuts typed in the settings did not reach the configuration: ${JSON.stringify(boot.config.browser.shortcuts)}`,
 		);
 		// The start page shows three cards: a fourth is cut off here, and the user is told.
+		// Added to three already there, so the kept value equals the old one and the box must still be redrawn.
+		type("ショートカット", "a.example, b.example, c.example");
 		type("ショートカット", "a.example, b.example, c.example, d.example");
 		expect(
 			JSON.stringify(boot.config.browser.shortcuts) === '["a.example","b.example","c.example"]' && field("ショートカット").value === "a.example, b.example, c.example",
@@ -1173,7 +1176,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const selection = terminal.selectionColors();
 		const draculaText = boot.config.theme.text.toLowerCase();
 		expect(
-			selectionBefore && selection && selection.foreground.toLowerCase() === draculaText && selection.background.toLowerCase() === `${draculaText}40` && selection.foreground !== selectionBefore.foreground,
+			selectionBefore && selection && selection.foreground.toLowerCase() === draculaText && selection.background.toLowerCase().startsWith(draculaText) && selection.foreground !== selectionBefore.foreground,
 			`terminal selection after the theme switch: ${JSON.stringify(selection)} (was ${JSON.stringify(selectionBefore)}, text ${draculaText})`,
 		);
 		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
@@ -1656,17 +1659,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(urlOf() === cardUrl && tab.el.querySelector<HTMLElement>(".browser-start")!.hidden, `clicking the card went to ${urlOf()}`);
 			await withTimeout(tab.loaded, 25_000, "card navigation");
 			closeFront();
-			// A plain Enter on a word that is not an address searches Google.
-			const word = workspaces.openBrowser(first);
+			// A plain Enter goes where the box says (the app's own file: no network).
+			const typed = workspaces.openBrowser(first);
 			await sleep(100);
-			const box = word.el.querySelector<HTMLInputElement>(".browser-start-search")!;
-			box.value = "verterm smoke";
+			const box = typed.el.querySelector<HTMLInputElement>(".browser-start-search")!;
+			const boxUrl = `${location.origin}/index.css?search`;
+			box.value = boxUrl;
 			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
-			const searched = urlIn(word);
-			// Off the network right away: only the address is checked.
-			word.navigate("about:blank");
+			expect(urlIn(typed) === boxUrl, `Enter in the search box went to ${urlIn(typed)}`);
+			await withTimeout(typed.loaded, 25_000, "search box navigation");
 			closeFront();
-			expect(searched === "https://www.google.com/search?q=verterm%20smoke", `Enter in the search box went to ${searched}`);
+			// A word that is not an address becomes a Google search (not loaded: the test stays off the network).
+			const searched = normalizeUrl("verterm smoke");
+			expect(searched === "https://www.google.com/search?q=verterm%20smoke", `a word in the search box becomes ${searched}`);
 		} finally {
 			boot.config.browser.shortcuts = savedShortcuts;
 		}

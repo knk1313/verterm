@@ -41,8 +41,8 @@ export interface BrowserTab extends TabView {
 	loaded: Promise<string>;
 }
 
-/** "localhost:3000" -> "http://localhost:3000", "example.com" -> "https://example.com". */
-function normalizeUrl(input: string): string {
+/** "localhost:3000" -> "http://localhost:3000", "example.com" -> "https://example.com". Exported for the smoke test. */
+export function normalizeUrl(input: string): string {
 	const text = input.trim();
 	if (!text || /^about:/i.test(text)) return "about:blank";
 	if (/^https?:\/\//i.test(text)) return text;
