@@ -160,7 +160,7 @@ export function createTerminalTab(
 		});
 		created = colors() as Record<string, string>;
 		term.open(host);
-		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
+		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text }, boot.platform === "darwin");
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
 		// Shift+Enter starts a new line instead of submitting (Claude Code and

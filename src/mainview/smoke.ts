@@ -60,6 +60,7 @@ function expect(condition: unknown, message: string): asserts condition {
 export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
+	const isMac = boot.platform === "darwin";
 	const files = first.files;
 	const layout = first.layout;
 	let backend = boot.ptyBackend;
@@ -188,12 +189,61 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			copied.includes("ime=日本語") && copy.defaultPrevented,
 			`copy gave ${copied.length} chars (handled=${copy.defaultPrevented}): ${JSON.stringify(copied.slice(-120))}`,
 		);
+		// A synthetic keydown cannot invoke the OS/WebView paste command. In
+		// particular, Shift+V on Linux could be inserted into the next shell command.
 		const clipboard = new DataTransfer();
-		clipboard.setData("text/plain", isWindows ? 'echo "paste=$(40+2)"' : "echo paste=$((40+2))");
-		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
-		terminal.send("\r");
-		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work; ${shiftEnter}`;
+		if (isWindows) {
+			// The raw-mode byte check below uses POSIX stty/dd/od, which are not
+			// available in the Windows shell used by this smoke test.
+			clipboard.setData("text/plain", 'echo "paste=$(40+2)"');
+			input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
+			terminal.send("\r");
+			await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
+		} else {
+			const pasted = "verterm-paste";
+			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
+			// The reader gives up after 15 s without input (`time 150`), longer
+			// than any wait below, so a slow runner cannot leave it gone before
+			// the paste arrives; it still never hangs the shell.
+			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
+			const done = `VERTERM_BRACKET_DONE_${Date.now().toString(36)}`;
+			terminal.send(
+				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
+			);
+			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
+			clipboard.setData("text/plain", pasted);
+			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+			input.dispatchEvent(paste);
+			expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
+			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
+				.map((byte) => byte.toString(16).padStart(2, "0"))
+				.join("");
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
+			// Send nothing more until the terminal is out of raw mode again. The
+			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
+			// so only its leading CR is matched (the echoed command has a backslash).
+			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), 10_000);
+			if (isMac) {
+				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
+				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
+				terminal.send(
+					`stty raw -echo min 0 time 150; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
+				);
+				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
+				const ctrlV = new KeyboardEvent("keydown", {
+					key: "v",
+					code: "KeyV",
+					ctrlKey: true,
+					bubbles: true,
+					cancelable: true,
+				});
+				input.dispatchEvent(ctrlV);
+				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
+				await until("Ctrl+V reaches the raw application", () => terminal.output().includes("VERTERM_CTRL_RESULT_16_END"), 10_000);
+				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
+			}
+		}
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
@@ -283,6 +333,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			}));
 			expect(received === `\x1b[<64;${testTerm.cols};${testTerm.rows}M`, `out-of-bounds wheel sent ${JSON.stringify(received)} instead of a clamped report`);
 			received = "";
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY: -33,
+				clientX: bounds.left - 1000,
+				clientY: bounds.top - 1000,
+				bubbles: true,
+				cancelable: true,
+			}));
+			expect(received === "\x1b[<64;1;1M", `wheel above and left of the grid sent ${JSON.stringify(received)} instead of a report at column 1, row 1`);
+			received = "";
 			testTerm.write("\x1b[?1049l");
 			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
 			wheel(-33);
@@ -294,7 +353,34 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			wheel(-33);
 			await sleep(250);
 			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback when mouse reporting was disabled");
-			return "mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid";
+
+			// The app's own terminal tab is wired the same way: with reporting on,
+			// a wheel there reaches the program as an SGR report. `cat -v` shows
+			// the ESC as "^[". Not on Windows (no `cat -v`).
+			let tab = "tab wiring skipped on Windows";
+			if (!isWindows) {
+				const tabHost = terminal.el.querySelector<HTMLElement>(".terminal-host")!;
+				const tabCanvas = tabHost.querySelector("canvas")!.getBoundingClientRect();
+				const ready = `VERTERM_WHEEL_READY_${Date.now().toString(36)}`;
+				terminal.send(`printf '\\033[?1000h\\033[?1006h${ready}\\n'; cat -v\r`);
+				await until("mouse reporting on in the tab", () => terminal.output().includes(`${ready}\r\n`), 10_000);
+				try {
+					tabHost.dispatchEvent(new WheelEvent("wheel", {
+						deltaY: -33,
+						clientX: tabCanvas.left + 4,
+						clientY: tabCanvas.top + 4,
+						bubbles: true,
+						cancelable: true,
+					}));
+					await until("wheel report reaches the program in the tab", () => terminal.output().includes("^[[<64;1;1M"), 10_000);
+				} finally {
+					// Leave the shell as the later checks expect it, even on failure.
+					terminal.send("\x03");
+					terminal.send("printf '\\033[?1000l\\033[?1006l'\r");
+				}
+				tab = "the app's terminal tab sends the report to the program";
+			}
+			return `${tab}; mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid`;
 		} finally {
 			stopMouseWheel();
 			testTerm.dispose();
