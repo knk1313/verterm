@@ -8,8 +8,8 @@
 
 import { init, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
-import type { ClientBootstrap, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
-import type { RootApi } from "./api";
+import { MAX_SCROLLBACK_LINES, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
+import { api, type RootApi } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
@@ -19,9 +19,20 @@ import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
 import { createTerminalFind, type TerminalFind } from "./terminal-search";
+import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
 import { onTextScale, textScale } from "./zoom";
 
 let wasmReady: Promise<void> | null = null;
+
+/** How often a terminal with new output keeps its text (session.restoreScrollback). */
+const SCROLLBACK_SAVE_MS = 5000;
+/** Terminals alive in this window, by their scrollback id. */
+const liveTerminals = new Map<string, TerminalTab>();
+// Once more as the window closes (best effort: a body over 64 KB cannot outlive the page).
+window.addEventListener("pagehide", () => {
+	for (const terminal of liveTerminals.values()) void terminal.saveScrollback(true);
+});
+const newScrollbackId = () => crypto.randomUUID().replaceAll("-", "");
 
 export interface TerminalTab extends TabView {
 	/** Everything the shell has printed so far (bounded); used by the smoke test. */
@@ -46,6 +57,12 @@ export interface TerminalTab extends TabView {
 	finder: TerminalFind;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
+	/** Random id the tab's text is kept under (session.restoreScrollback). */
+	readonly scrollbackId: string;
+	/** Keep the text now, if the option is on. Resolves to whether it was saved. */
+	saveScrollback(keepalive?: boolean): Promise<boolean>;
+	/** The normal screen's text as it would be saved (for tests); null while the alternate screen is shown. */
+	historyText(): string | null;
 }
 
 export interface TerminalHooks {
@@ -74,6 +91,8 @@ export function createTerminalTab(
 	hooks: TerminalHooks,
 	/** Directory to start in (a restored tab); default is the workspace folder. */
 	startDirectory: string | null = null,
+	/** Id the restored tab's text was kept under in the previous run, if any. */
+	savedId: string | null = null,
 ): TerminalTab {
 	const { theme, terminal: options } = boot.config;
 	const host = h("div.terminal-host");
@@ -92,6 +111,15 @@ export function createTerminalTab(
 	let log = "";
 	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
 	let written = 0;
+	// The tab keeps the id it was saved under, so its text stays its own. A
+	// second copy of the same saved tab (a layout opened twice) shows the same
+	// text but keeps its own under a new id.
+	const validSaved = savedId && /^[0-9a-f]{32}$/.test(savedId) ? savedId : null;
+	const scrollbackId = validSaved && !liveTerminals.has(validSaved) ? validSaved : newScrollbackId();
+	const scrollbackOn = () => boot.config.session.restore && boot.config.session.restoreScrollback;
+	/** Output arrived since the text was last kept. */
+	let unsavedOutput = false;
+	let saveTimer: ReturnType<typeof setInterval> | null = null;
 	const decoder = new TextDecoder();
 	let resolveReady!: (backend: string) => void;
 	let rejectReady!: (error: Error) => void;
@@ -201,6 +229,23 @@ export function createTerminalTab(
 			open: (path, line, column) => hooks.onOpenPath(view, path, line, column),
 		});
 
+		// Text kept from the previous run goes in before anything the new shell prints.
+		if (validSaved && scrollbackOn()) {
+			const saved = await api.scrollback(validSaved).catch(() => null);
+			if (disposed) return;
+			if (saved?.text) {
+				term.write(restoredScrollback(saved.text, saved.savedAt));
+				// Windows: ConPTY repaints the whole screen as the shell starts, which
+				// wiped the restored lines still on it (seen on CI). Scroll them all
+				// into the scrollback first; the prompt then starts on an empty screen.
+				if (boot.platform === "win32") term.write("\r\n".repeat(term.rows));
+				renderer?.poke();
+			}
+		}
+		saveTimer = setInterval(() => {
+			if (unsavedOutput) void view.saveScrollback();
+		}, SCROLLBACK_SAVE_MS);
+
 		socket = files.ptySocket(term.cols, term.rows, startDirectory);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
@@ -233,6 +278,7 @@ export function createTerminalTab(
 			term?.write(bytes);
 			written++;
 			renderer?.poke();
+			unsavedOutput = true;
 			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
 		});
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
@@ -280,7 +326,22 @@ export function createTerminalTab(
 		finder,
 		find: () => finder.open(),
 		status: null,
-		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory }),
+		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory, id: scrollbackId }),
+		scrollbackId,
+		async saveScrollback(keepalive = false) {
+			if (!term || exited || disposed || !scrollbackOn()) return false;
+			const text = readNormalScreen(term, Math.min(MAX_SCROLLBACK_LINES, boot.config.session.scrollbackLines));
+			// The alternate screen is up: keep what was saved and try again later.
+			if (text === null) return false;
+			unsavedOutput = false;
+			try {
+				return (await api.saveScrollback(scrollbackId, text, keepalive)).saved;
+			} catch {
+				unsavedOutput = true;
+				return false;
+			}
+		},
+		historyText: () => (term ? readNormalScreen(term, MAX_SCROLLBACK_LINES) : null),
 		// Closing the tab ends whatever runs in the foreground (an agent, a dev
 		// server). Windows reports no foreground command, so it never asks there.
 		closeWarning: () =>
@@ -357,6 +418,10 @@ export function createTerminalTab(
 		},
 		dispose() {
 			disposed = true;
+			// A closed tab's text is not kept: it would never be shown again.
+			if (liveTerminals.get(scrollbackId) === view) liveTerminals.delete(scrollbackId);
+			if (saveTimer) clearInterval(saveTimer);
+			void api.deleteScrollback(scrollbackId).catch(() => {});
 			observer.disconnect();
 			stopZoom();
 			stopMouseWheel();
@@ -366,5 +431,6 @@ export function createTerminalTab(
 			term?.dispose();
 		},
 	};
+	liveTerminals.set(scrollbackId, view);
 	return view;
 }

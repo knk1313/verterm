@@ -87,6 +87,9 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
+	smokeScrollback: (tidy?: SessionState) =>
+		request<{ dirMode: number | null; files: { id: string; mode: number }[] }>("/api/smoke/scrollback", {}, post({ tidy })),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	agentHooks: () => request<{ claude: boolean }>("/api/agent-hooks"),
 	enableAgentHooks: () => request<{ claude: boolean }>("/api/agent-hooks", {}, post()),
@@ -105,6 +108,13 @@ export const api = {
 			body: JSON.stringify(session),
 			keepalive: true,
 		}),
+	/** A terminal tab's text kept from the previous run (null if none, or the option is off). */
+	scrollback: (id: string) => request<{ text: string | null; savedAt: number | null }>("/api/scrollback", { id }),
+	/** Keep a terminal's text for the next run (ignored while the option is off). `keepalive` as for saveSession. */
+	saveScrollback: (id: string, text: string, keepalive = false) =>
+		request<{ saved: boolean }>("/api/scrollback", { id }, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), keepalive }),
+	/** Forget a terminal's text (its tab was closed). */
+	deleteScrollback: (id: string) => request("/api/scrollback", { id }, { method: "DELETE", keepalive: true }),
 	/** Tell the main process which tabs hold unsaved edits (it asks before quitting). */
 	reportUnsaved: (titles: string[]) =>
 		request("/api/unsaved", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ titles }) }),

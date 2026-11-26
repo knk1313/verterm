@@ -24,6 +24,7 @@ src/shared/themes.ts     テーマの定義
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定と前回のフォルダーの読み書き
+  scrollback.ts          ターミナルの文字の保存（~/.verterm/scrollback、本人だけが読める権限）と削除
   log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
   verterm-home.ts        ~/.verterm の場所、~/.green からの引き継ぎ、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
@@ -65,6 +66,7 @@ src/mainview/            画面（WebView）
   terminal-render.ts     ターミナルを変化があったときだけ描く
   terminal-links.ts      ターミナルに出たパスのリンク
   terminal-search.ts     ターミナルの画面とスクロールバックの検索
+  terminal-scrollback.ts ターミナルの文字の読み出しと、前回の文字の書き戻し
   viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブ
   shortcuts.ts           ショートカットの解釈
   theme.ts               配色の適用

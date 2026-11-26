@@ -89,6 +89,13 @@ export const PAGES: Page[] = [
 		title: "全般",
 		fields: [
 			{ label: "前回の状態を復元する", hint: "ワークスペース、分割、タブ", at: ["session", "restore"], kind: "toggle" },
+			{
+				label: "ターミナルの文字も復元する",
+				hint: "出力を ~/.verterm/scrollback に保存し、次の起動で同じタブに戻します。秘密情報も保存されることがあります。オフにすると保存した文字を消します",
+				at: ["session", "restoreScrollback"],
+				kind: "toggle",
+			},
+			{ label: "復元する行数", hint: "1つのターミナルにつき 100〜10000 行", at: ["session", "scrollbackLines"], kind: "number", min: 100, max: 10000 },
 			{ label: "起動時に開くフォルダー", hint: "空欄か、存在しないフォルダーなら、前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
 			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
 			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks" },
