@@ -287,7 +287,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .viewer-path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 /* "auto" gives the I-beam over selectable text; the rest of the UI is "default". */
 .viewer-scroll { flex: 1; overflow: auto; min-width: 0; min-height: 0; user-select: text; -webkit-user-select: text; cursor: auto; }
-.viewer-error { margin: 24px; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid #e5534b; border-radius: 6px; background: var(--surface-raised); color: var(--text); white-space: pre-wrap; }
+.viewer-error { margin: 24px; padding: 14px 16px; border: 1px solid color-mix(in srgb, #e5534b 40%, var(--border)); border-radius: 6px; background: var(--surface-raised); color: var(--text); white-space: pre-wrap; }
 .viewer-empty { padding: 28px; text-align: center; color: var(--text-muted); }
 
 .segmented { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
@@ -438,8 +438,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .notice-time { flex: none; font-size: 11px; }
 
 .toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
-.toast { max-width: 420px; padding: 9px 14px; border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); border-radius: 7px; background: var(--surface-raised); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
-.toast.error { border-left-color: #e5534b; }
+.toast { max-width: 420px; padding: 9px 14px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--surface-raised); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5); }
+.toast.error { border-color: color-mix(in srgb, #e5534b 45%, var(--border-strong)); color: #f0a6a1; }
 
 /* ── Settings ─────────────────────────────────────── */
 .settings-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, 0.4); }
