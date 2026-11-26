@@ -8,12 +8,14 @@
 import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
+import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
 import { contextMenu } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
+import { attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
@@ -295,6 +297,148 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			}
 		}
 		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition matches renderer cells and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
+	});
+
+	await check("terminal-mouse", async () => {
+		await init();
+		const host = document.createElement("div");
+		host.className = "terminal-host";
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ scrollback: 100 });
+		let received = "";
+		let stopMouseWheel = () => {};
+		let charWidth = 0;
+		let charHeight = 0;
+		const wheel = (deltaY: number) => {
+			const canvas = host.querySelector("canvas")!;
+			const bounds = canvas.getBoundingClientRect();
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY,
+				clientX: bounds.left + charWidth * 2,
+				clientY: bounds.top + charHeight * 2,
+				bubbles: true,
+				cancelable: true,
+			}));
+		};
+		try {
+			testTerm.open(host);
+			charWidth = testTerm.renderer?.charWidth ?? 0;
+			charHeight = testTerm.renderer?.charHeight ?? 0;
+			expect(charWidth > 0 && charHeight > 0, "terminal cell metrics are unavailable");
+			testTerm.onData((data) => (received += data));
+			stopMouseWheel = attachMouseWheelReporting(testTerm, host, (data) => (received += data));
+			testTerm.write("\x1b[?1049h");
+			wheel(-33);
+			expect(received === "\x1b[A", `alternate-screen wheel without tracking sent ${JSON.stringify(received)}`);
+			received = "";
+
+			testTerm.write("\x1b[?1006h");
+			wheel(-33);
+			expect(received === "\x1b[A", `SGR mode without mouse tracking sent ${JSON.stringify(received)}`);
+			received = "";
+			testTerm.write("\x1b[?1006l\x1b[?1000h");
+			wheel(-33);
+			expect(received === "\x1b[A", `mouse tracking without SGR sent ${JSON.stringify(received)}`);
+			received = "";
+			testTerm.write("\x1b[?1000l");
+
+			for (const mode of [1000, 1002, 1003]) {
+				testTerm.write(`\x1b[?${mode};1006h`);
+				expect(testTerm.hasMouseTracking() && testTerm.getMode(1006), `mouse mode ${mode} with SGR was not enabled`);
+				if (mode === 1000) {
+					for (let i = 0; i < 4; i++) wheel(-8);
+					expect(received.length === 0, `small wheel deltas reported too early: ${JSON.stringify(received)}`);
+					wheel(-1);
+					expect(received === "\x1b[<64;3;3M", `small wheel deltas sent ${JSON.stringify(received)} instead of an SGR wheel-up report at column 3, row 3`);
+					received = "";
+					for (let i = 0; i < 4; i++) wheel(8);
+					expect(received.length === 0, `small wheel deltas reported too early: ${JSON.stringify(received)}`);
+					wheel(1);
+					expect(received === "\x1b[<65;3;3M", `small wheel deltas sent ${JSON.stringify(received)} instead of an SGR wheel-down report at column 3, row 3`);
+					received = "";
+					wheel(-400);
+					expect(received === "\x1b[<64;3;3M".repeat(5), `large wheel delta sent ${JSON.stringify(received)} instead of 5 reports`);
+					received = "";
+					wheel(-1);
+					expect(received.length === 0, `wheel remainder after the report limit was not discarded: ${JSON.stringify(received)}`);
+					wheel(1);
+					expect(received.length === 0, `wheel remainder after reversing direction was reported: ${JSON.stringify(received)}`);
+				} else {
+					wheel(-33);
+					expect(received === "\x1b[<64;3;3M", `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-up report at column 3, row 3`);
+					received = "";
+					wheel(33);
+					expect(received === "\x1b[<65;3;3M", `mouse mode ${mode} sent ${JSON.stringify(received)} instead of an SGR wheel-down report at column 3, row 3`);
+				}
+				received = "";
+				testTerm.write(`\x1b[?${mode}l`);
+			}
+			testTerm.write("\x1b[?1000;1006h");
+			const canvas = host.querySelector("canvas")!;
+			const bounds = canvas.getBoundingClientRect();
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY: -33,
+				clientX: bounds.right + 1000,
+				clientY: bounds.bottom + 1000,
+				bubbles: true,
+				cancelable: true,
+			}));
+			expect(received === `\x1b[<64;${testTerm.cols};${testTerm.rows}M`, `out-of-bounds wheel sent ${JSON.stringify(received)} instead of a clamped report`);
+			received = "";
+			host.dispatchEvent(new WheelEvent("wheel", {
+				deltaY: -33,
+				clientX: bounds.left - 1000,
+				clientY: bounds.top - 1000,
+				bubbles: true,
+				cancelable: true,
+			}));
+			expect(received === "\x1b[<64;1;1M", `wheel above and left of the grid sent ${JSON.stringify(received)} instead of a report at column 1, row 1`);
+			received = "";
+			testTerm.write("\x1b[?1049l");
+			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
+			wheel(-33);
+			await sleep(250);
+			expect(received === "\x1b[<64;3;3M", `normal-screen mouse tracking sent ${JSON.stringify(received)} instead of an SGR report`);
+			expect(testTerm.getViewportY() === 0, "normal-screen wheel unexpectedly scrolled the scrollback while mouse reporting was enabled");
+			received = "";
+			testTerm.write("\x1b[?1000l\x1b[?1006l");
+			wheel(-33);
+			await sleep(250);
+			expect(testTerm.getViewportY() > 0, "wheel did not scroll the normal-screen scrollback when mouse reporting was disabled");
+
+			// The app's own terminal tab is wired the same way: with reporting on,
+			// a wheel there reaches the program as an SGR report. `cat -v` shows
+			// the ESC as "^[". Not on Windows (no `cat -v`).
+			let tab = "tab wiring skipped on Windows";
+			if (!isWindows) {
+				const tabHost = terminal.el.querySelector<HTMLElement>(".terminal-host")!;
+				const tabCanvas = tabHost.querySelector("canvas")!.getBoundingClientRect();
+				const ready = `VERTERM_WHEEL_READY_${Date.now().toString(36)}`;
+				terminal.send(`printf '\\033[?1000h\\033[?1006h${ready}\\n'; cat -v\r`);
+				await until("mouse reporting on in the tab", () => terminal.output().includes(`${ready}\r\n`), 10_000);
+				try {
+					tabHost.dispatchEvent(new WheelEvent("wheel", {
+						deltaY: -33,
+						clientX: tabCanvas.left + 4,
+						clientY: tabCanvas.top + 4,
+						bubbles: true,
+						cancelable: true,
+					}));
+					await until("wheel report reaches the program in the tab", () => terminal.output().includes("^[[<64;1;1M"), 10_000);
+				} finally {
+					// Leave the shell as the later checks expect it, even on failure.
+					terminal.send("\x03");
+					terminal.send("printf '\\033[?1000l\\033[?1006l'\r");
+				}
+				tab = "the app's terminal tab sends the report to the program";
+			}
+			return `${tab}; mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid`;
+		} finally {
+			stopMouseWheel();
+			testTerm.dispose();
+			host.remove();
+		}
 	});
 
 	await check("encoding", async () => {
