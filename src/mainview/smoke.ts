@@ -187,9 +187,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		} else {
 			const pasted = "verterm-paste";
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
+			// The reader gives up after 15 s without input (`time 150`), longer
+			// than any wait below, so a slow runner cannot leave it gone before
+			// the paste arrives; it still never hangs the shell.
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
+			const done = `VERTERM_BRACKET_DONE_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo min 0 time 30; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
+				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
 			);
 			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
 			clipboard.setData("text/plain", pasted);
@@ -200,10 +204,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				.map((byte) => byte.toString(16).padStart(2, "0"))
 				.join("");
 			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
+			// Send nothing more until the terminal is out of raw mode again. The
+			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
+			// so only its leading CR is matched (the echoed command has a backslash).
+			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), 10_000);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
+				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
 				terminal.send(
-					`stty raw -echo min 0 time 30; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane\r`,
+					`stty raw -echo min 0 time 150; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
 				);
 				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
 				const ctrlV = new KeyboardEvent("keydown", {
@@ -216,6 +225,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
 				await until("Ctrl+V reaches the raw application", () => terminal.output().includes("VERTERM_CTRL_RESULT_16_END"), 10_000);
+				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
 		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX`;
