@@ -221,6 +221,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 			// so only its leading CR is matched (the echoed command has a backslash).
 			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), 10_000);
+
+			// A screenshot on the clipboard has no text: the program gets an empty
+			// bracketed paste, Claude Code's cue to read the image itself.
+			const emptyPaste = "\x1b[200~\x1b[201~";
+			const imageReady = `VERTERM_IMAGE_READY_${Date.now().toString(36)}`;
+			const imageDone = `VERTERM_IMAGE_DONE_${Date.now().toString(36)}`;
+			terminal.send(
+				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
+			);
+			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), 10_000);
+			const image = new DataTransfer();
+			image.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" }));
+			const imagePaste = new ClipboardEvent("paste", { clipboardData: image, bubbles: true, cancelable: true });
+			input.dispatchEvent(imagePaste);
+			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
+			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+			await until("empty bracketed paste reaches the PTY", () => terminal.output().includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), 10_000);
+			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), 10_000);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
@@ -241,7 +259,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("encoding", async () => {

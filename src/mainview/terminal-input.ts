@@ -125,7 +125,17 @@ export function attachTerminalInput(
 	// skipping Terminal.paste() and its bracketed-paste handling.
 	const onPaste = (event: ClipboardEvent) => {
 		const text = event.clipboardData?.getData("text/plain") || event.clipboardData?.getData("text");
-		if (!text) return;
+		if (!text) {
+			// Nothing to type, e.g. a screenshot on the clipboard. A program
+			// that asked for bracketed paste (Claude Code) gets an empty one and
+			// reads the image from the system clipboard itself, as it does in
+			// other terminals. Anything else is left as it was.
+			if (!term.getMode(2004)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			term.paste("");
+			return;
+		}
 		event.preventDefault();
 		event.stopPropagation();
 		term.paste(text);
