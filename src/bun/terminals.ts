@@ -9,7 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import type { GreenConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
+import type { VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import { inspectShells, processInfoSupported } from "./process-info";
@@ -64,7 +64,7 @@ export function terminalSocketData(cwd: string, cols: unknown, rows: unknown): T
 	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0 };
 }
 
-function chooseShell(config: GreenConfig, smoke: boolean): { shell: string; args: string[] } {
+function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
 	// Smoke tests need a predictable shell, not whatever $SHELL is.
 	if (smoke) {
 		return process.platform === "win32"
@@ -81,11 +81,11 @@ function shellEnvironment(): Record<string, string> {
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value !== undefined) env[key] = value;
 	}
-	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "Green" };
+	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "verTerm" };
 }
 
 export function terminalSocketHandler(
-	config: GreenConfig,
+	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
 ): WebSocketHandler<TerminalSocketData> {
@@ -115,7 +115,7 @@ export function terminalSocketHandler(
 		if (data.backlog.length === 0 && socket.send(frame) !== 0) return;
 		if (data.backlogBytes + frame.length > MAX_BACKLOG_BYTES) {
 			// The view has stopped reading altogether; do not grow without bound.
-			console.error("[green] terminal output dropped: the view is not reading it");
+			console.error("[verterm] terminal output dropped: the view is not reading it");
 			return;
 		}
 		data.backlog.push(frame);

@@ -1,4 +1,4 @@
-// Watches raw PTY output for the escape sequences Green reacts to. The bytes
+// Watches raw PTY output for the escape sequences verTerm reacts to. The bytes
 // themselves are forwarded to the view untouched; this only observes.
 //
 //   OSC 9 ; <text>                      notification (iTerm2 style)
@@ -6,8 +6,10 @@
 //   OSC 99 ; <meta> ; <body>            notification (kitty style, body only)
 //   OSC 7 ; file://host/<path>          working directory
 //   OSC 9 ; 9 ; <path>                  working directory (Windows Terminal style)
-//   OSC 7777 ; green-agent ; <agent> ; <state>   an agent's hook reporting its state
-//                                       (running / waiting / done / exit; Green's own)
+//   OSC 7777 ; verterm-agent ; <agent> ; <state>   an agent's hook reporting its state
+//                                       (running / waiting / done / exit; verTerm's own)
+//                                       "green-agent" is the same report from a hook
+//                                       script written before the app was renamed
 
 export type OscEvent =
 	| { type: "notify"; title: string; body: string }
@@ -17,6 +19,8 @@ export type OscEvent =
 const ESC = 0x1b;
 const BEL = 0x07;
 const MAX_PAYLOAD = 4096;
+/** The agent report's marker; "green-agent" is still printed by ~/.green/agent-hook.sh registered before the rename. */
+const AGENT_KINDS = ["verterm-agent", "green-agent"];
 
 function interpret(payload: string): OscEvent | null {
 	const separator = payload.indexOf(";");
@@ -45,7 +49,7 @@ function interpret(payload: string): OscEvent | null {
 	}
 	if (code === "7777") {
 		const [kind, agent = "", state = ""] = rest.split(";");
-		if (kind !== "green-agent" || !/^[\w.-]{1,24}$/.test(agent)) return null;
+		if (!AGENT_KINDS.includes(kind ?? "") || !/^[\w.-]{1,24}$/.test(agent)) return null;
 		return state === "running" || state === "waiting" || state === "done" || state === "exit" ? { type: "agent", agent, state } : null;
 	}
 	if (code === "99") {

@@ -15,7 +15,7 @@ import type {
 	ClientBootstrap,
 	FileStat,
 	FsOperation,
-	GreenConfig,
+	VertermConfig,
 	RestoredSession,
 	SessionState,
 	SmokeReport,
@@ -31,8 +31,8 @@ import { enableClaudeLimits, usageReport } from "./usage";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
-	config: GreenConfig;
-	defaults: GreenConfig;
+	config: VertermConfig;
+	defaults: VertermConfig;
 	/** Why the user's config file was not (fully) used at launch, or null. */
 	configError: string | null;
 	/** Take over settings edited in the app (updates `config` in place). */
@@ -266,7 +266,7 @@ export function startServer(options: ServerOptions) {
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");
 				const body = (await request.json()) as { title?: string; body?: string };
-				options.notify(String(body.title ?? "Green").slice(0, 200), String(body.body ?? "").slice(0, 500));
+				options.notify(String(body.title ?? "verTerm").slice(0, 200), String(body.body ?? "").slice(0, 500));
 				return json({ ok: true });
 			}
 
@@ -376,7 +376,7 @@ export function startServer(options: ServerOptions) {
 			try {
 				return (await handleApi(pathname, searchParams, request)) ?? fail(404, "not found");
 			} catch (error) {
-				console.error("[green] request failed:", pathname, error);
+				console.error("[verterm] request failed:", pathname, error);
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},

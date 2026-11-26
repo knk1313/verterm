@@ -1,14 +1,14 @@
 // How much of each AI coding plan is used, for the sidebar.
 //
 //   Claude Code    : the rate limits it passes to its status line command, once the
-//                    user registers Green's script for that (installClaudeHook);
+//                    user registers verTerm's script for that (installClaudeHook);
 //                    until then, token counts from its session logs, no percentage.
 //   OpenAI Codex   : the rate limits the Codex CLI records in its session logs
 //                    (~/.codex/sessions). Local files only.
 //   GitHub Copilot : `gh api /copilot_internal/user` (the gh CLI's own login).
 //                    The only network call here; an undocumented endpoint.
 //
-// Nothing is read from a keychain and no token is handled by Green itself.
+// Nothing is read from a keychain and no token is handled by verTerm itself.
 
 import type { UsageReport } from "../../shared/config";
 import { claude, registerClaudeStatusLine } from "./claude";

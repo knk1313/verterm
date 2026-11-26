@@ -1,25 +1,28 @@
-// Where Green's configuration and remembered state come from.
+// Where verTerm's configuration and remembered state come from.
 //
-//   config   : green.config.ts (compiled in)  <-  ~/.green/config.json (optional, runtime)
-//   state    : ~/.green/state.json (last opened folder)
-//   session  : ~/.green/session.json (workspaces, splits, tabs)
-//   projects : ~/.green/projects.json (each folder's own layout)
+//   config   : verterm.config.ts (compiled in)  <-  ~/.verterm/config.json (optional, runtime)
+//   state    : ~/.verterm/state.json (last opened folder)
+//   session  : ~/.verterm/session.json (workspaces, splits, tabs)
+//   projects : ~/.verterm/projects.json (each folder's own layout)
 //
 // Smoke runs must not touch any of them: the functions that read or write a
 // file take `pristine`, except loadSession / saveSession, whose callers
-// (src/bun/index.ts) decide, since GREEN_WORKSPACE also turns them off.
+// (src/bun/index.ts) decide, since VERTERM_WORKSPACE also turns them off.
+//
+// The app used to be called Green: ~/.green is copied to ~/.verterm once at
+// launch (migrateLegacyHome in verterm-home.ts) before any of this is read.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import defaults from "../../green.config";
-import { assignConfig, configOverrides, mergeConfig, sameJson, type GreenConfig, type LayoutState, type SessionState } from "../shared/config";
-import { GREEN_HOME } from "./green-home";
+import defaults from "../../verterm.config";
+import { assignConfig, configOverrides, mergeConfig, sameJson, type VertermConfig, type LayoutState, type SessionState } from "../shared/config";
+import { VERTERM_HOME } from "./verterm-home";
 
-const USER_CONFIG = join(GREEN_HOME, "config.json");
-const STATE_FILE = join(GREEN_HOME, "state.json");
-const SESSION_FILE = join(GREEN_HOME, "session.json");
-const PROJECTS_FILE = join(GREEN_HOME, "projects.json");
+const USER_CONFIG = join(VERTERM_HOME, "config.json");
+const STATE_FILE = join(VERTERM_HOME, "state.json");
+const SESSION_FILE = join(VERTERM_HOME, "session.json");
+const PROJECTS_FILE = join(VERTERM_HOME, "projects.json");
 /** Layouts are remembered for this many folders (the most recently used). */
 const MAX_PROJECTS = 200;
 
@@ -27,7 +30,7 @@ function readJson(path: string): unknown {
 	try {
 		return JSON.parse(readFileSync(path, "utf8"));
 	} catch (error) {
-		if (existsSync(path)) console.error(`[green] ignoring unreadable ${path}:`, error);
+		if (existsSync(path)) console.error(`[verterm] ignoring unreadable ${path}:`, error);
 		return undefined;
 	}
 }
@@ -56,13 +59,13 @@ export function isDirectory(path: string | null | undefined): path is string {
 	}
 }
 
-/** Why ~/.green/config.json was not (fully) used at launch, for the view to show; null if it was. */
+/** Why ~/.verterm/config.json was not (fully) used at launch, for the view to show; null if it was. */
 let userConfigProblem: string | null = null;
 /** Set while config.json holds something the app could not use: the next save keeps a copy first. */
 let backupBeforeSave = false;
 
 /** `pristine` (smoke runs) ignores the user's files so results are reproducible. */
-export function loadConfig(pristine: boolean): GreenConfig {
+export function loadConfig(pristine: boolean): VertermConfig {
 	return mergeConfig(defaultConfig(), pristine ? undefined : readUserConfig(USER_CONFIG));
 }
 
@@ -79,7 +82,7 @@ export function readUserConfig(path: string): unknown {
 	}
 	const usable = configOverrides(defaults, raw);
 	if (!sameJson(mergeConfig(defaultConfig(), usable), mergeConfig(defaultConfig(), raw))) {
-		console.error(`[green] ignoring unknown keys or values of the wrong type in ${path}`);
+		console.error(`[verterm] ignoring unknown keys or values of the wrong type in ${path}`);
 		userConfigProblem = `${path} に使えない値があるため、その項目は既定値にしました（設定を保存するときは、元のファイルを別の名前で残します）`;
 		backupBeforeSave = true;
 	}
@@ -87,17 +90,17 @@ export function readUserConfig(path: string): unknown {
 }
 
 /** The compiled-in configuration (a fresh copy: the live one is edited in place). */
-export const defaultConfig = (): GreenConfig => structuredClone(defaults);
+export const defaultConfig = (): VertermConfig => structuredClone(defaults);
 
 /**
  * Take over settings edited in the app: update `config` in place and, unless
- * `pristine`, remember the differences from the defaults in ~/.green/config.json.
+ * `pristine`, remember the differences from the defaults in ~/.verterm/config.json.
  */
-export function updateConfig(config: GreenConfig, edited: unknown, pristine: boolean) {
+export function updateConfig(config: VertermConfig, edited: unknown, pristine: boolean) {
 	const overrides = configOverrides(defaults, edited) ?? {};
 	assignConfig(config as unknown as Record<string, unknown>, mergeConfig(defaultConfig(), overrides) as unknown as Record<string, unknown>);
 	if (pristine) return;
-	mkdirSync(GREEN_HOME, { recursive: true });
+	mkdirSync(VERTERM_HOME, { recursive: true });
 	saveUserConfig(USER_CONFIG, overrides);
 }
 
@@ -110,12 +113,15 @@ export function saveUserConfig(path: string, overrides: unknown) {
 	writeFileAtomic(path, `${JSON.stringify(overrides, null, "\t")}\n`);
 }
 
-/** First existing of: $GREEN_WORKSPACE, config.workspace, last opened folder, home. */
-export function initialWorkspace(config: GreenConfig, pristine: boolean): string {
+/** $VERTERM_WORKSPACE, else $GREEN_WORKSPACE (its name before the app was renamed, still honoured for now). */
+export const workspaceFromEnv = process.env.VERTERM_WORKSPACE || process.env.GREEN_WORKSPACE || undefined;
+
+/** First existing of: $VERTERM_WORKSPACE, config.workspace, last opened folder, home. */
+export function initialWorkspace(config: VertermConfig, pristine: boolean): string {
 	const state = (pristine ? {} : (readJson(STATE_FILE) ?? {})) as { lastWorkspace?: string };
 	const expandHome = (path: string | null) => (path?.startsWith("~") ? join(homedir(), path.slice(1)) : path);
 	return (
-		[process.env.GREEN_WORKSPACE, expandHome(config.workspace), state.lastWorkspace]
+		[workspaceFromEnv, expandHome(config.workspace), state.lastWorkspace]
 			.map((candidate) => (candidate ? resolve(candidate) : null))
 			.find(isDirectory) ?? homedir()
 	);
@@ -124,10 +130,10 @@ export function initialWorkspace(config: GreenConfig, pristine: boolean): string
 export function rememberWorkspace(path: string, pristine: boolean) {
 	if (pristine) return;
 	try {
-		mkdirSync(GREEN_HOME, { recursive: true });
+		mkdirSync(VERTERM_HOME, { recursive: true });
 		writeFileAtomic(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
 	} catch (error) {
-		console.error("[green] could not save state:", error);
+		console.error("[verterm] could not save state:", error);
 	}
 }
 
@@ -139,10 +145,10 @@ export function loadSession(): SessionState | null {
 
 export function saveSession(session: SessionState) {
 	try {
-		mkdirSync(GREEN_HOME, { recursive: true });
+		mkdirSync(VERTERM_HOME, { recursive: true });
 		writeFileAtomic(SESSION_FILE, JSON.stringify(session));
 	} catch (error) {
-		console.error("[green] could not save the session:", error);
+		console.error("[verterm] could not save the session:", error);
 	}
 }
 
@@ -176,9 +182,9 @@ export function saveProjectLayouts(workspaces: SessionState["workspaces"], prist
 	projects = Object.fromEntries(newest);
 	if (pristine) return;
 	try {
-		mkdirSync(GREEN_HOME, { recursive: true });
+		mkdirSync(VERTERM_HOME, { recursive: true });
 		writeFileAtomic(PROJECTS_FILE, JSON.stringify(projects));
 	} catch (error) {
-		console.error("[green] could not save the project layouts:", error);
+		console.error("[verterm] could not save the project layouts:", error);
 	}
 }

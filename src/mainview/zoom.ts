@@ -1,7 +1,7 @@
 // Text size for terminals, editors and Markdown previews (Cmd +/-/0).
 // One setting for the whole window, remembered between launches.
 
-const KEY = "green.zoom";
+const KEY = "verterm.zoom";
 const MIN = 0.6;
 const MAX = 2.5;
 const listeners = new Set<(scale: number) => void>();

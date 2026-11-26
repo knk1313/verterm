@@ -21,7 +21,7 @@
 | SDKの展開 | `npm run prepare:devkit` | `.hutch/devkit`を作る。型の検査の前に一度必要 |
 | 型の検査 | `npm run typecheck` | 未使用のコードもエラーになる |
 | テスト | `npm run smoke` | ビルドして実アプリを起動し、WebViewの中で全機能を確かめる。ウィンドウが開く |
-| 起動 | `npm run dev` | `GREEN_WORKSPACE=<フォルダー>`で開く場所を指定できる |
+| 起動 | `npm run dev` | `VERTERM_WORKSPACE=<フォルダー>`で開く場所を指定できる |
 | ビルド | `npm run build` | 配布用 |
 
 lintとformatterは入れていない。`hutch`コマンドは直接使わず、`npx electrobun`（上の各コマンド）を使う。

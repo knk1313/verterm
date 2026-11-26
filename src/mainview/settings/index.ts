@@ -1,5 +1,5 @@
 // The settings window (Cmd+,). Every change is applied at once and written to
-// ~/.green/config.json as a difference from the built-in defaults.
+// ~/.verterm/config.json as a difference from the built-in defaults.
 
 import { type KeyAction, sameJson } from "../../shared/config";
 import { api } from "../api";

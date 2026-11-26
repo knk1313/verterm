@@ -1,9 +1,9 @@
-// Claude Code's own settings file (~/.claude/settings.json). Green edits it
+// Claude Code's own settings file (~/.claude/settings.json). verTerm edits it
 // only on the user's request, to register its status line and hook scripts.
 //
-// The file belongs to another tool, so Green never replaces it with a guess:
+// The file belongs to another tool, so verTerm never replaces it with a guess:
 // a file that exists but cannot be read is left alone, the user's original is
-// kept once as settings.json.green-backup, and the new content is written to a
+// kept once as settings.json.verterm-backup, and the new content is written to a
 // temporary file first and renamed over the old one. When settings.json is a
 // symbolic link (dotfiles), the file it points to is updated and the link stays.
 
@@ -49,12 +49,12 @@ export async function writeClaudeSettings(settings: Record<string, unknown>, pat
 	const target = await settingsTarget(path);
 	await mkdir(dirname(path), { recursive: true });
 	await mkdir(dirname(target), { recursive: true });
-	// The user's original, kept the first time Green changes it (never overwritten later).
-	await copyFile(target, `${path}.green-backup`, constants.COPYFILE_EXCL).catch((error: unknown) => {
+	// The user's original, kept the first time verTerm changes it (never overwritten later).
+	await copyFile(target, `${path}.verterm-backup`, constants.COPYFILE_EXCL).catch((error: unknown) => {
 		if (errorCode(error) !== "EEXIST" && errorCode(error) !== "ENOENT") throw error;
 	});
 	const mode = await stat(target).then((info) => info.mode & 0o777, () => undefined);
-	const temp = `${target}.green-tmp`;
+	const temp = `${target}.verterm-tmp`;
 	try {
 		await writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`, mode === undefined ? {} : { mode });
 		await rename(temp, target);

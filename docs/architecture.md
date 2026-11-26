@@ -15,7 +15,7 @@
 ## ファイル構成
 
 ```text
-green.config.ts          既定の設定（色、フォント、シェル、ショートカット）
+verterm.config.ts        既定の設定（色、フォント、シェル、ショートカット）
 electrobun.config.ts     ビルド設定（同梱するファイルの一覧）。版は package.json から読む
 hutch.config.ts          ツールチェーン（Hutch・Electrobun）の版の固定
 src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
@@ -24,8 +24,8 @@ src/shared/themes.ts     テーマの定義
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定と前回のフォルダーの読み書き
-  log.ts                 ログのファイル（~/.green/logs/green.log）と、落ちたときの記録
-  green-home.ts          ~/.green の場所と、そこに置くスクリプトの書き込み
+  log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
+  verterm-home.ts        ~/.verterm の場所、~/.green からの引き継ぎ、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
   files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除

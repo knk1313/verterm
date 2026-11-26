@@ -35,7 +35,7 @@ async function ask() {
 		if (unsaved.length > names.length) names.push(`ほか ${unsaved.length - names.length} 件`);
 		const { response } = await Utils.showMessageBox({
 			type: "warning",
-			title: "Green",
+			title: "verTerm",
 			// The message carries the list: on macOS the box did not show `detail` (seen in a real run).
 			message: `未保存の変更があるタブが ${unsaved.length} 件あります。終了すると、保存していない変更は失われます。\n\n${names.join("\n")}`,
 			buttons: ["キャンセル", "保存せずに終了"],

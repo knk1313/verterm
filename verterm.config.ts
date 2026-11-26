@@ -1,5 +1,5 @@
-// Green の既定設定。ここを書き換えて再ビルドするか、
-// ~/.green/config.json に同じ形の JSON（一部だけでも可）を置くと上書きできます。
+// verTerm の既定設定。ここを書き換えて再ビルドするか、
+// ~/.verterm/config.json に同じ形の JSON（一部だけでも可）を置くと上書きできます。
 import { defineConfig } from "./src/shared/config";
 import { THEMES } from "./src/shared/themes";
 

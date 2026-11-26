@@ -60,12 +60,12 @@ function preset(id: string, name: string, background: string, text: string, acce
 	};
 }
 
-/** Green's own look: neutral greys, and green only where it means something. */
-const green: ThemePreset = {
-	id: "green",
-	name: "Green",
+/** verTerm's own look: neutral greys, and green only where it means something. */
+const verterm: ThemePreset = {
+	id: "verterm",
+	name: "verTerm",
 	colors: {
-		preset: "green",
+		preset: "verterm",
 		accent: "#39FF14",
 		background: "#1e1e1e",
 		surface: "#1b1b1b",
@@ -78,7 +78,7 @@ const green: ThemePreset = {
 };
 
 export const THEMES: ThemePreset[] = [
-	green,
+	verterm,
 	preset("mono", "Mono", "#1c1c1c", "#d0d0d0", "#e6e6e6", "#2a2a2a #b0b0b0 #c8c8c8 #d8d8d8 #a0a0a0 #b8b8b8 #c0c0c0 #cccccc #6b6b6b #c4c4c4 #dcdcdc #ececec #b4b4b4 #cccccc #d4d4d4 #f5f5f5"),
 	preset("dracula", "Dracula", "#282a36", "#f8f8f2", "#bd93f9", "#21222c #ff5555 #50fa7b #f1fa8c #bd93f9 #ff79c6 #8be9fd #f8f8f2 #6272a4 #ff6e6e #69ff94 #ffffa5 #d6acff #ff92df #a4ffff #ffffff"),
 	preset("nord", "Nord", "#2e3440", "#d8dee9", "#88c0d0", "#3b4252 #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #88c0d0 #e5e9f0 #4c566a #bf616a #a3be8c #ebcb8b #81a1c1 #b48ead #8fbcbb #eceff4"),

@@ -34,8 +34,8 @@ const { version } = JSON.parse(readFileSync(join(PROJECT, "package.json"), "utf8
 
 export default {
 	app: {
-		name: "Green",
-		identifier: "dev.green.app",
+		name: "verTerm",
+		identifier: "dev.verterm.app",
 		version,
 	},
 	build: {

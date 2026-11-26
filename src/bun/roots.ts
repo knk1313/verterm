@@ -7,7 +7,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import type { GreenConfig, RootInfo, TreeEntry } from "../shared/config";
+import type { VertermConfig, RootInfo, TreeEntry } from "../shared/config";
 import { findGitRepo, gitBranch } from "./git-repo";
 
 /**
@@ -110,7 +110,7 @@ export class RootRegistry {
 	}
 
 	/** One directory level, folders first. null if the path is not in the root. */
-	async list(id: string | null, relative: string, options: GreenConfig["explorer"]): Promise<TreeEntry[] | null> {
+	async list(id: string | null, relative: string, options: VertermConfig["explorer"]): Promise<TreeEntry[] | null> {
 		const dir = this.resolve(id, relative);
 		if (!dir) return null;
 		const exclude = new Set(options.exclude);

@@ -1,11 +1,11 @@
 // What the settings window offers: its pages and the fields on each.
 
-import type { GreenConfig } from "../../shared/config";
+import type { VertermConfig } from "../../shared/config";
 
-type Section = Exclude<keyof GreenConfig, "workspace" | "keys">;
+type Section = Exclude<keyof VertermConfig, "workspace" | "keys">;
 
-/** Where a value lives: config[section][key], or config.workspace. Checked against GreenConfig. */
-export type FieldPath = { [S in Section]: [S, keyof GreenConfig[S] & string] }[Section] | ["workspace"];
+/** Where a value lives: config[section][key], or config.workspace. Checked against VertermConfig. */
+export type FieldPath = { [S in Section]: [S, keyof VertermConfig[S] & string] }[Section] | ["workspace"];
 
 /** A row that edits one value of the configuration. */
 export interface ValueField {
@@ -19,7 +19,7 @@ export interface ValueField {
 	max?: number;
 }
 
-/** Not a setting of Green's: the button that registers the agent hooks. */
+/** Not a setting of verTerm's: the button that registers the agent hooks. */
 export interface HooksField {
 	label: string;
 	hint?: string;

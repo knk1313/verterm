@@ -10,19 +10,20 @@ import { installApplicationMenu } from "./menu";
 import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
+import { migrateLegacyHome } from "./verterm-home";
 import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
-import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig } from "./settings";
+import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig, workspaceFromEnv } from "./settings";
 
-// GREEN_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
-const smoke = process.env.GREEN_SMOKE === "1";
+// VERTERM_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
+const smoke = process.env.VERTERM_SMOKE === "1";
 const SMOKE_TIMEOUT_MS = 240_000;
 
 function finishSmoke(report: SmokeReport) {
-	console.log(`GREEN_SMOKE_RESULT ${JSON.stringify(report)}`);
-	const out = process.env.GREEN_SMOKE_OUT;
+	console.log(`VERTERM_SMOKE_RESULT ${JSON.stringify(report)}`);
+	const out = process.env.VERTERM_SMOKE_OUT;
 	if (out) {
 		mkdirSync(dirname(resolve(out)), { recursive: true });
 		writeFileSync(resolve(out), JSON.stringify(report, null, 2));
@@ -41,8 +42,11 @@ async function pickFolder(): Promise<string | null> {
 	return isDirectory(choice) ? choice : null;
 }
 
-// Smoke runs leave the user's ~/.green alone, the log included.
-if (!smoke) initLog(`Green ${version} on ${process.platform} ${process.arch}, terminal backend ${expectedBackend()}`);
+// Smoke runs leave the user's ~/.verterm alone, the log included.
+// Before anything touches ~/.verterm: take over ~/.green from before the rename.
+const migrated = !smoke && migrateLegacyHome();
+if (!smoke) initLog(`verTerm ${version} on ${process.platform} ${process.arch}, terminal backend ${expectedBackend()}`);
+if (migrated) console.log("[verterm] copied ~/.green to ~/.verterm");
 extendPath();
 const config = loadConfig(smoke);
 const workspace = initialWorkspace(config, smoke);
@@ -56,7 +60,7 @@ const server = startServer({
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
 	token: crypto.randomUUID().replaceAll("-", ""),
 	smoke,
-	demo: smoke || process.env.GREEN_DEMO === "1",
+	demo: smoke || process.env.VERTERM_DEMO === "1",
 	pickFolder,
 	openExternal: (url) => void Utils.openExternal(url),
 	// Smoke runs must not pop real notifications on the developer's desktop.
@@ -71,11 +75,11 @@ const server = startServer({
 	},
 	onFolderOpened: (path) => rememberWorkspace(path, smoke),
 	onSmokeReport: finishSmoke,
-	// An explicit GREEN_WORKSPACE means "open this", not "continue where I was".
+	// An explicit VERTERM_WORKSPACE (or GREEN_WORKSPACE) means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
-	loadSession: () => (smoke || process.env.GREEN_WORKSPACE || !config.session.restore ? null : loadSession()),
+	loadSession: () => (smoke || workspaceFromEnv || !config.session.restore ? null : loadSession()),
 	saveSession: (session) => {
-		if (!smoke && !process.env.GREEN_WORKSPACE) saveSession(session);
+		if (!smoke && !workspaceFromEnv) saveSession(session);
 	},
 	setUnsaved,
 	projectLayout: (path) => projectLayout(path, smoke),
@@ -83,7 +87,7 @@ const server = startServer({
 });
 
 installApplicationMenu();
-// Smoke runs leave the user's ~/.green alone, and must be able to exit whatever they left unsaved.
+// Smoke runs leave the user's ~/.verterm alone, and must be able to exit whatever they left unsaved.
 if (!smoke) {
 	installQuitGuard();
 	void installClaudeHook();
@@ -91,7 +95,7 @@ if (!smoke) {
 }
 
 new BrowserWindow({
-	title: "Green",
+	title: "verTerm",
 	url: server.url,
 	frame: { width: 1360, height: 860, x: 120, y: 80 },
 	// macOS: cmux-style chrome, traffic lights inset into the sidebar.
@@ -100,8 +104,8 @@ new BrowserWindow({
 	titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
 });
 
-console.log(`[green] workspace: ${workspace}`);
-console.log(`[green] ui: http://127.0.0.1:${server.port}/ (token required)`);
+console.log(`[verterm] workspace: ${workspace}`);
+console.log(`[verterm] ui: http://127.0.0.1:${server.port}/ (token required)`);
 
 if (smoke) {
 	// If the view never reports back (e.g. the webview failed to load), fail loudly.

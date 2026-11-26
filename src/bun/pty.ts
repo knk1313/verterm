@@ -178,7 +178,7 @@ function spawnPipe(opts: PtyOptions, reason: string): PtySession {
 	});
 	const say = (text: string) => data.emit(encoder.encode(text));
 	say(
-		`\x1b[33m[Green] PTY unavailable (${reason}). Running "${opts.shell}" on plain pipes: ` +
+		`\x1b[33m[verTerm] PTY unavailable (${reason}). Running "${opts.shell}" on plain pipes: ` +
 			`interactive full-screen programs will not work.\x1b[0m\r\n`,
 	);
 	const pump = async (stream: ReadableStream<Uint8Array>) => {
@@ -249,7 +249,7 @@ export async function spawnPty(opts: PtyOptions): Promise<PtySession> {
 			windowsBackend = "bun-pty";
 			return session;
 		} catch (error) {
-			console.error("[green] bun-pty failed, falling back to pipes:", error);
+			console.error("[verterm] bun-pty failed, falling back to pipes:", error);
 			windowsBackend = "pipe";
 			return spawnPipe(opts, error instanceof Error ? error.message.split("\n")[0]! : String(error));
 		}

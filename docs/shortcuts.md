@@ -1,6 +1,6 @@
 # ショートカット
 
-cmux と同じ割り当てを基本にしています。設定画面の「キーボードショートカット」か、`~/.green/config.json` の `keys` で変更できます（既定値は `green.config.ts`）。
+cmux と同じ割り当てを基本にしています。設定画面の「キーボードショートカット」か、`~/.verterm/config.json` の `keys` で変更できます（既定値は `verterm.config.ts`）。
 
 | 操作 | macOS | Windows |
 | --- | --- | --- |

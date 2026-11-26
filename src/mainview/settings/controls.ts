@@ -3,7 +3,7 @@
 // window's state) and returns fresh elements; the window redraws on change.
 
 import { isHexColor } from "../../shared/color";
-import { type ClientBootstrap, type GreenConfig, type KeyAction, sameJson } from "../../shared/config";
+import { type ClientBootstrap, type VertermConfig, type KeyAction, sameJson } from "../../shared/config";
 import { THEMES } from "../../shared/themes";
 import { api } from "../api";
 import { h } from "../dom";
@@ -26,8 +26,8 @@ export interface SettingsHost {
 export interface SettingsEditor {
 	host: SettingsHost;
 	/** The live configuration, edited in place. */
-	config: GreenConfig;
-	defaults: GreenConfig;
+	config: VertermConfig;
+	defaults: VertermConfig;
 	/** The configuration was edited: apply it and save it shortly. */
 	changed(): void;
 	/** Rebuild the window from the configuration. */
@@ -38,7 +38,7 @@ export interface SettingsEditor {
 	recording: (() => void) | null;
 }
 
-export const read = (from: GreenConfig, at: FieldPath): unknown =>
+export const read = (from: VertermConfig, at: FieldPath): unknown =>
 	at.length === 1 ? from.workspace : (from[at[0]] as Record<string, unknown>)[at[1]];
 
 export function write(editor: SettingsEditor, at: FieldPath, value: unknown) {
@@ -78,7 +78,7 @@ function toggleControl(field: ValueField, value: unknown, set: (next: unknown) =
 	return box;
 }
 
-/** Not a setting of Green's: a one-time registration in the agent's own settings. */
+/** Not a setting of verTerm's: a one-time registration in the agent's own settings. */
 function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 	const registered = editor.hooksRegistered;
 	const button = h("button.settings-action", { "aria-label": field.label, "data-focus-key": "hooks", ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");

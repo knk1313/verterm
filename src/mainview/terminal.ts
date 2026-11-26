@@ -189,7 +189,7 @@ export function createTerminalTab(
 						hooks.onExit(view, message.code);
 						break;
 					case "error":
-						term?.write(`\r\n\x1b[31m[Green] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
+						term?.write(`\r\n\x1b[31m[verTerm] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
 						rejectReady(new Error(message.message));
 						break;
 				}
@@ -205,7 +205,7 @@ export function createTerminalTab(
 			rejectReady(new Error("websocket closed before ready"));
 			// Not a normal `exit` (that closes the tab): the backend went away.
 			if (!exited && !disposed) {
-				term?.write("\r\n\x1b[33m[Green] シェルとの接続が切れました。新しいタブを開いてください。\x1b[0m\r\n");
+				term?.write("\r\n\x1b[33m[verTerm] シェルとの接続が切れました。新しいタブを開いてください。\x1b[0m\r\n");
 				renderer?.poke();
 			}
 		});

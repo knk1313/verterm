@@ -1,8 +1,8 @@
 {
-  "name": "green",
+  "name": "verterm",
   "version": "0.1.0",
   "private": true,
-  "description": "Green — terminal workspace + file previewer (cmux x VS Code)",
+  "description": "verTerm — terminal workspace + file previewer (cmux x VS Code)",
   "type": "module",
   "scripts": {
     "dev": "electrobun dev",

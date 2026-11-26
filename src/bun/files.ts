@@ -2,7 +2,7 @@
 
 import { lstat, mkdir, realpath, rename, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
-import type { FsOperation, GreenConfig, SearchMatch, SearchResult } from "../shared/config";
+import type { FsOperation, VertermConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
 import { findGitRepo } from "./git-repo";
 import { isInside, type RootRegistry } from "./roots";
@@ -62,11 +62,11 @@ async function walk(root: string, exclude: Set<string>, showHidden: boolean): Pr
  * Every file under the root, as root-relative paths. Inside a git repository
  * this is tracked + untracked-but-not-ignored files, so .gitignore is honoured.
  */
-export async function listFiles(root: string, options: GreenConfig["explorer"]): Promise<string[]> {
+export async function listFiles(root: string, options: VertermConfig["explorer"]): Promise<string[]> {
 	return (await listing(root, options)).files;
 }
 
-async function listing(root: string, options: GreenConfig["explorer"]): Promise<{ files: string[]; partial: boolean }> {
+async function listing(root: string, options: VertermConfig["explorer"]): Promise<{ files: string[]; partial: boolean }> {
 	const cached = listCache.get(root);
 	if (cached && Date.now() - cached.at < LIST_TTL_MS) return cached;
 
@@ -130,7 +130,7 @@ const searchRuns = new Map<string, number>();
 export async function searchFiles(
 	root: string,
 	options: SearchOptions,
-	explorer: GreenConfig["explorer"],
+	explorer: VertermConfig["explorer"],
 ): Promise<SearchResult> {
 	const pattern = buildPattern(options);
 	const run = (searchRuns.get(root) ?? 0) + 1;

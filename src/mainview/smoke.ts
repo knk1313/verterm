@@ -1,5 +1,5 @@
 // Self-test that runs inside the real webview when the app is launched with
-// GREEN_SMOKE=1 (see scripts/smoke.mjs). It drives the same objects the UI
+// VERTERM_SMOKE=1 (see scripts/smoke.mjs). It drives the same objects the UI
 // uses and posts the result back to the Bun process.
 //
 // Scratch files are created inside the workspace (samples/) under names
@@ -100,8 +100,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// The marker only appears if the shell really evaluates the arithmetic,
 		// so the echoed command line itself cannot satisfy the check.
 		await sleep(500);
-		terminal.send(`${isWindows ? 'echo "GREEN_$(6*7)"' : "echo GREEN_$((6*7))"}\r`);
-		await until("shell output", () => terminal.output().includes("GREEN_42"), 30_000);
+		terminal.send(`${isWindows ? 'echo "VERTERM_$(6*7)"' : "echo VERTERM_$((6*7))"}\r`);
+		await until("shell output", () => terminal.output().includes("VERTERM_42"), 30_000);
 		const canvas = terminal.el.querySelector("canvas");
 		expect(canvas && canvas.width > 0, "terminal canvas was not created");
 		// These patches fall back silently to ghostty-web's own behaviour if its
@@ -224,18 +224,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(!view.el.querySelector(".markdown-body")!.textContent!.includes("表示されません"), "an HTML comment is shown as text");
 		const hostile = renderMarkdown(
 			[
-				'<img src="x" onerror="window.__greenXss = 1"><script>window.__greenXss = 1</script><a href="javascript:void(0)" style="color:red">x</a>',
-				'<a href="java&#9;script:window.__greenXss=1">tab</a> <a href="&#1;javascript:window.__greenXss=1">ctl</a>',
+				'<img src="x" onerror="window.__vertermXss = 1"><script>window.__vertermXss = 1</script><a href="javascript:void(0)" style="color:red">x</a>',
+				'<a href="java&#9;script:window.__vertermXss=1">tab</a> <a href="&#1;javascript:window.__vertermXss=1">ctl</a>',
 				'<img src="x.png" usemap="#m" referrerpolicy="unsafe-url"><map name="m"><area shape="default" href="https://example.invalid/"></map>',
 				'<img name="createElement"><img name="getElementById"><p id="stage">id</p><form><input name="body"></form>',
-				'<svg><a xlink:href="javascript:window.__greenXss=1"><text>s</text></a></svg><div class="settings-backdrop menu">spoof</div>',
+				'<svg><a xlink:href="javascript:window.__vertermXss=1"><text>s</text></a></svg><div class="settings-backdrop menu">spoof</div>',
 			].join("\n\n"),
 		).article;
 		document.body.append(hostile);
 		await sleep(100);
 		const clobbered = typeof document.createElement !== "function" || typeof document.getElementById !== "function" || document.getElementById("stage")?.tagName !== "MAIN";
 		hostile.remove();
-		expect(!("__greenXss" in window), "script from Markdown ran");
+		expect(!("__vertermXss" in window), "script from Markdown ran");
 		expect(!clobbered, "Markdown replaced the document's own properties or ids");
 		const left = hostile.querySelector("script, svg, map, area, form, [onerror], [style], [name], [id], [usemap], [referrerpolicy='unsafe-url'], img:not([referrerpolicy='no-referrer']), .menu, .settings-backdrop");
 		expect(!left, `unsafe HTML survived in the preview: <${left?.tagName.toLowerCase()}>`);
@@ -317,8 +317,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 	await check("find-in-file", async () => {
 		const pdf = layout.activeView as PdfTab;
-		const inPdf = await pdf.finder.search("Green");
-		expect(inPdf > 0, "no match for 'Green' in the PDF");
+		const inPdf = await pdf.finder.search("verTerm");
+		expect(inPdf > 0, "no match for 'verTerm' in the PDF");
 		pdf.finder.close();
 		const markdown = (await open("sample.md")) as MarkdownTab;
 		markdown.find?.();
@@ -738,7 +738,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const [r, g, b] = [1, 3, 5].map((at) => color.slice(at, at + 2).toLowerCase());
 			expect(r === g && g === b, `default theme.${name} (${color}) is not a neutral grey`);
 		}
-		// A hand-edited ~/.green/config.json passes the same filter as a save:
+		// A hand-edited ~/.verterm/config.json passes the same filter as a save:
 		// a section replaced by null or a chord list written as one string is dropped.
 		const read = configOverrides(boot.defaults, { terminal: null, keys: { newTab: "cmd+t", closeTab: ["cmd+e"] }, unknown: 1 });
 		expect(JSON.stringify(read) === '{"keys":{"closeTab":["cmd+e"]}}', `config file filter kept ${JSON.stringify(read)}`);
@@ -756,20 +756,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const cards = () => [...panel.querySelectorAll<HTMLElement>(".theme-card")];
 		const chosen = () => panel.querySelector<HTMLElement>(".theme-card.active")?.dataset.theme ?? "none";
 		const choose = (id: string) => cards().find((card) => card.dataset.theme === id)!.click();
-		expect(cards().length >= 8 && chosen() === "green", `theme list has ${cards().length} entries, "${chosen()}" selected`);
+		expect(cards().length >= 8 && chosen() === "verterm", `theme list has ${cards().length} entries, "${chosen()}" selected`);
 		expect(cards().every((card) => card.querySelector<HTMLElement>(".theme-preview")!.offsetHeight > 30), "theme cards have no preview");
 		choose("dracula");
 		expect(cssVar("--bg") === "#282a36" && boot.config.theme.ansi[1] === "#ff5555", `Dracula gave background ${cssVar("--bg")}, red ${boot.config.theme.ansi[1]}`);
 		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
-		choose("green");
-		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "green", "the default theme did not come back");
+		choose("verterm");
+		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
 		const before = boot.config.theme.accent;
 		type("アクセント", "#ff8800");
 		expect(cssVar("--accent") === "#ff8800", `accent on screen is ${cssVar("--accent")}`);
 		await until("the server takes the colour over", async () => (await api.config()).config.theme.accent === "#ff8800");
 		expect((boot.config.theme.preset as string) === "custom" && chosen() === "none", "an edited colour still claims to be the preset");
-		choose("green");
-		expect(cssVar("--accent").toLowerCase() === before.toLowerCase() && boot.config.theme.preset === "green", "accent did not go back");
+		choose("verterm");
+		expect(cssVar("--accent").toLowerCase() === before.toLowerCase() && boot.config.theme.preset === "verterm", "accent did not go back");
 
 		// A terminal follows the font size without being reopened.
 		panel.querySelector<HTMLElement>('[data-page="terminal"]')!.click();
@@ -1032,7 +1032,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		if (isWindows) {
 			// See src/bun/process-info.ts: no process inspection on Windows, so
 			// the shell's own OSC 9;9 (Windows Terminal style) is the only way the
-			// working directory reaches Green. (On macOS the next `ps`/`lsof` poll
+			// working directory reaches verTerm. (On macOS the next `ps`/`lsof` poll
 			// overrides a reported directory, so this is only checked here.)
 			const report = (path: string) => `Write-Host -NoNewline "$([char]27)]9;9;${path}$([char]7)"\r`;
 			await sleep(400);
@@ -1078,14 +1078,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	await check("agent-state", async () => {
 		expect(second, "no second workspace");
 		const shell = second.terminal;
-		// What ~/.green/agent-hook.sh prints from an agent's hook; `sleep` stands in for the agent.
-		// The valid report is followed by malformed ones (a name with a space, an
-		// unknown state), which must change nothing.
-		const reports = ["claude;waiting", "x y;running", "claude;bogus"];
+		// What ~/.verterm/agent-hook.sh prints from an agent's hook; `sleep` stands in for the agent.
+		// "running", then "waiting" with the marker of a hook script written
+		// before the app was renamed (still honoured), then malformed reports
+		// (another marker, a name with a space, an unknown state), which must change nothing.
+		const reports = ["verterm-agent;claude;running", "green-agent;claude;waiting", "other-agent;claude;done", "verterm-agent;x y;running", "verterm-agent;claude;bogus"];
 		const report =
 			isWindows
-				? `Write-Host -NoNewline "${reports.map((each) => `$([char]27)]7777;green-agent;${each}$([char]7)`).join("")}"; Start-Sleep 4\r`
-				: `printf '${reports.map((each) => `\\033]7777;green-agent;${each}\\007`).join("")}'; sleep 4\r`;
+				? `Write-Host -NoNewline "${reports.map((each) => `$([char]27)]7777;${each}$([char]7)`).join("")}"; Start-Sleep 4\r`
+				: `printf '${reports.map((each) => `\\033]7777;${each}\\007`).join("")}'; sleep 4\r`;
 		workspaces.switchTo(second.workspace);
 		shell.send(report);
 		await until("agent state reaches the terminal", () => shell.status?.agentState?.state === "waiting");
@@ -1098,7 +1099,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		});
 		await sleep(4500);
 		if (!isWindows) await until("state is dropped back at the prompt", () => shell.status?.agentState === null, 12_000);
-		return `sidebar row "${row}"; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
+		return `sidebar row "${row}"; old marker honoured; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
 	await check("notifications", async () => {

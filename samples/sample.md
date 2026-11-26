@@ -1,6 +1,6 @@
-# Green サンプル
+# verTerm サンプル
 
-これは **Green** の Markdown プレビュー確認用ファイルです。右上の「編集」でそのまま書き換えられます。
+これは **verTerm** の Markdown プレビュー確認用ファイルです。右上の「編集」でそのまま書き換えられます。
 
 > ターミナルで AI エージェントがこのファイルを書き換えると、プレビューは自動で更新されます。
 
@@ -52,7 +52,7 @@ $$
 
 ## リンクと画像
 
-- 相対リンク: [docs/notes.md](docs/notes.md)（Green 内で開きます）
+- 相対リンク: [docs/notes.md](docs/notes.md)（verTerm 内で開きます）
 - 外部リンク: <https://ghostty.org>（既定のブラウザーで開きます）
 - 同じフォルダーの PDF: [sample.pdf](sample.pdf)
 

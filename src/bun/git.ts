@@ -10,7 +10,7 @@ import { runCommand } from "./run";
 
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
-// The folder may come from an archive with a crafted .git/config, and Green
+// The folder may come from an archive with a crafted .git/config, and verTerm
 // runs git in the background without the user ever typing a git command. So
 // nothing the repository's config names may run: no fsmonitor, no hooks
 // (`git status` runs post-index-change), no filter drivers (see

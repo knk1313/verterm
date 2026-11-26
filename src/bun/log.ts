@@ -1,4 +1,4 @@
-// A log file for the main process: ~/.green/logs/green.log.
+// A log file for the main process: ~/.verterm/logs/verterm.log.
 //
 // A packaged app started from Finder or the Start menu has no terminal, so
 // everything written to the main process's console (ours and Electrobun's)
@@ -8,14 +8,14 @@
 //
 // What must never reach the file: the API token (the window URL carries it as
 // ?t=..., redacted below) and terminal input or output (nothing logs those).
-// Smoke runs do not call initLog, so they leave ~/.green alone.
+// Smoke runs do not call initLog, so they leave ~/.verterm alone.
 
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { formatWithOptions } from "node:util";
-import { GREEN_HOME } from "./green-home";
+import { VERTERM_HOME } from "./verterm-home";
 
-/** When the log grows past this, it becomes green.log.1 (replacing the older one) and a new one starts. */
+/** When the log grows past this, it becomes verterm.log.1 (replacing the older one) and a new one starts. */
 const MAX_BYTES = 1_000_000;
 
 let logFile: string | null = null;
@@ -34,14 +34,14 @@ function write(level: string, args: unknown[]) {
 	}
 }
 
-/** Start copying the console to `dir`/green.log (default ~/.green/logs) and recording crashes. `startup` is the first line. */
-export function initLog(startup: string, dir = join(GREEN_HOME, "logs")) {
+/** Start copying the console to `dir`/verterm.log (default ~/.verterm/logs) and recording crashes. `startup` is the first line. */
+export function initLog(startup: string, dir = join(VERTERM_HOME, "logs")) {
 	try {
 		mkdirSync(dir, { recursive: true });
 	} catch {
 		return; // no log, but the app still runs
 	}
-	logFile = join(dir, "green.log");
+	logFile = join(dir, "verterm.log");
 	for (const [method, level] of [["log", "INFO"], ["info", "INFO"], ["warn", "WARN"], ["error", "ERROR"]] as const) {
 		const original = console[method].bind(console);
 		console[method] = (...args: unknown[]) => {

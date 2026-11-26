@@ -9,7 +9,7 @@ const page = (lines) =>
 	]), "ET", "0 0.78 0.33 rg", "72 560 468 6 re f"].filter(Boolean).join("\n");
 
 const contents = [
-	page([[28, "Green sample PDF"], [14, "Page 1 of 2 - rendered by pdf.js inside Green."], [14, "If you can read this, PDF preview works."]]),
+	page([[28, "verTerm sample PDF"], [14, "Page 1 of 2 - rendered by pdf.js inside verTerm."], [14, "If you can read this, PDF preview works."]]),
 	page([[28, "Second page"], [14, "Scroll, zoom with + / -, or fit to width."]]),
 ];
 

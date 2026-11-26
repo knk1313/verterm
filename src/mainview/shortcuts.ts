@@ -73,7 +73,7 @@ function createKeymap(
 		for (const text of chords) {
 			const chord = parse(text, isMac);
 			if (chord) table.push([action, chord]);
-			else console.warn(`[green] ignoring unknown shortcut "${text}" for ${action}`);
+			else console.warn(`[verterm] ignoring unknown shortcut "${text}" for ${action}`);
 		}
 	}
 	return (event) => table.find(([, chord]) => matches(chord, event))?.[0] ?? null;

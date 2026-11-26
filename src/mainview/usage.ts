@@ -55,7 +55,7 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 		provider.canEnableLimits
 			? h(
 					"button.usage-enable",
-					{ title: "Claude Code のステータスライン（~/.claude/settings.json）に Green のスクリプトを登録します。今のステータスラインの表示は残ります", onClick: enableLimits },
+					{ title: "Claude Code のステータスライン（~/.claude/settings.json）に verTerm のスクリプトを登録します。今のステータスラインの表示は残ります", onClick: enableLimits },
 					"使用率を表示する",
 				)
 			: null,

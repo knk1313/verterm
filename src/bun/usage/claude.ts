@@ -1,28 +1,28 @@
 // Claude Code: the rate limits it passes to its status line command, once the
-// user registers Green's script for that; until then, token counts from its
+// user registers verTerm's script for that; until then, token counts from its
 // session logs (~/.claude/projects), with no percentage.
 
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
 import { CLAUDE_HOME, readClaudeSettings, writeClaudeSettings } from "../claude-code";
-import { GREEN_HOME, installScript } from "../green-home";
+import { VERTERM_HOME, installScript } from "../verterm-home";
 import { DAY, eachJsonLine, HOUR, recentFiles } from "./logs";
 
 /** Where the status line hook (see installClaudeHook) leaves what Claude Code told it. */
-const CLAUDE_STATUS = join(GREEN_HOME, "claude-status.json");
-const CLAUDE_HOOK = join(GREEN_HOME, "claude-statusline.sh");
+const CLAUDE_STATUS = join(VERTERM_HOME, "claude-status.json");
+const CLAUDE_HOOK = join(VERTERM_HOME, "claude-statusline.sh");
 
 // Claude Code hands its status line command a JSON document that includes the
-// plan's rate limits (documented). This script keeps the latest copy for Green
+// plan's rate limits (documented). This script keeps the latest copy for verTerm
 // and prints a short line; no login data is involved. POSIX shells only.
 const HOOK_SCRIPT = `#!/bin/sh
-# Written by Green. Register it in ~/.claude/settings.json:
-#   "statusLine": { "type": "command", "command": "~/.green/claude-statusline.sh" }
+# Written by verTerm. Register it in ~/.claude/settings.json:
+#   "statusLine": { "type": "command", "command": "~/.verterm/claude-statusline.sh" }
 # To keep an existing status line, pass its command as arguments:
-#   "command": "~/.green/claude-statusline.sh ~/.claude/statusline.sh"
+#   "command": "~/.verterm/claude-statusline.sh ~/.claude/statusline.sh"
 input=$(cat)
-dir="$HOME/.green"
+dir="$HOME/.verterm"
 mkdir -p "$dir"
 printf '%s' "$input" > "$dir/claude-status.json.tmp" && mv "$dir/claude-status.json.tmp" "$dir/claude-status.json"
 if [ "$#" -gt 0 ]; then
@@ -36,21 +36,33 @@ d7=$(pick seven_day)
 exit 0
 `;
 
-/** Put the status line script in ~/.green (it does nothing until the user registers it). */
+/** Put the status line script in ~/.verterm (it does nothing until the user registers it). */
 export async function installClaudeHook() {
 	if (process.platform === "win32") return;
 	try {
 		await installScript(CLAUDE_HOOK, HOOK_SCRIPT);
 	} catch (error) {
-		console.error("[green] could not write the Claude status line script:", error);
+		console.error("[verterm] could not write the Claude status line script:", error);
 	}
 }
 
-const HOOK_COMMAND = "~/.green/claude-statusline.sh";
+const HOOK_COMMAND = "~/.verterm/claude-statusline.sh";
+
+// Registered before the app was renamed: ~/.green/claude-statusline.sh, which
+// writes to ~/.green where nothing reads any more. It counts as not
+// registered, so the usage panel offers the button again, and registering
+// points the command at ~/.verterm in place (the wrapped command is kept).
+const LEGACY_SCRIPT = "/.green/claude-statusline.sh";
+const isOurs = (command: unknown): command is string =>
+	typeof command === "string" && command.includes("claude-statusline.sh") && !command.includes(LEGACY_SCRIPT);
 
 async function claudeHookRegistered(): Promise<boolean> {
-	const command = ((await readClaudeSettings())?.statusLine as { command?: unknown } | undefined)?.command;
-	return typeof command === "string" && command.includes("claude-statusline.sh");
+	return statusLineRegisteredIn(await readClaudeSettings());
+}
+
+/** True if `settings` (Claude Code's, as read) run the current status line script. */
+export function statusLineRegisteredIn(settings: Record<string, unknown> | null): boolean {
+	return isOurs((settings?.statusLine as { command?: unknown } | undefined)?.command);
 }
 
 /**
@@ -65,13 +77,26 @@ export async function registerClaudeStatusLine(): Promise<boolean> {
 	await installClaudeHook();
 	const settings = await readClaudeSettings();
 	if (!settings) throw new Error("~/.claude/settings.json を読み取れません。手で登録してください");
+	if (!addStatusLine(settings)) return false;
+	await writeClaudeSettings(settings);
+	return true;
+}
+
+/** Register the script in `settings` in place (see registerClaudeStatusLine). False if it was registered already. */
+export function addStatusLine(settings: Record<string, unknown>): boolean {
 	const existing = settings.statusLine as { type?: unknown; command?: unknown } | undefined;
-	if (typeof existing?.command === "string" && existing.command.includes("claude-statusline.sh")) return false;
+	if (isOurs(existing?.command)) return false;
 	if (existing !== undefined && (existing.type !== "command" || typeof existing.command !== "string")) {
 		throw new Error("ステータスラインに別の種類の設定があります。手で登録してください");
 	}
-	settings.statusLine = { ...existing, type: "command", command: existing ? `${HOOK_COMMAND} ${existing.command}` : HOOK_COMMAND };
-	await writeClaudeSettings(settings);
+	const previous = existing === undefined ? null : String(existing.command);
+	const command =
+		previous === null
+			? HOOK_COMMAND
+			: previous.includes(LEGACY_SCRIPT)
+				? previous.replaceAll(LEGACY_SCRIPT, "/.verterm/claude-statusline.sh")
+				: `${HOOK_COMMAND} ${previous}`;
+	settings.statusLine = { ...existing, type: "command", command };
 	return true;
 }
 

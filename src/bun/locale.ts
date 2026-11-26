@@ -1,7 +1,7 @@
-// Character encoding for shells started by Green.
+// Character encoding for shells started by verTerm.
 //
 // A terminal emulator is expected to tell the shell which encoding it speaks.
-// When Green is started from a terminal it inherits LANG, but when it is
+// When verTerm is started from a terminal it inherits LANG, but when it is
 // started as an app (Finder, Dock, Spotlight) there is none, and the shell
 // falls back to the "C" locale: typed Japanese shows up as <e6><97><a5>, and
 // `ls` prints ??? for non-ASCII file names. So: if the environment does not

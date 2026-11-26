@@ -2,7 +2,7 @@
 // End-to-end smoke test, identical on macOS and Windows:
 //
 //   1. build the dev bundle            (npx electrobun build --env=dev)
-//   2. launch the real app with GREEN_SMOKE=1 and samples/ as the workspace
+//   2. launch the real app with VERTERM_SMOKE=1 and samples/ as the workspace
 //   3. the view tests itself inside the real webview (src/mainview/smoke.ts):
 //        app-launch / terminal / markdown / pdf / ...
 //        (the full list is in docs/testing.md)
@@ -59,9 +59,9 @@ const child = spawn(launcher, [], {
 	stdio: "inherit",
 	env: {
 		...process.env,
-		GREEN_SMOKE: "1",
-		GREEN_SMOKE_OUT: resultFile,
-		GREEN_WORKSPACE: join(root, "samples"),
+		VERTERM_SMOKE: "1",
+		VERTERM_SMOKE_OUT: resultFile,
+		VERTERM_WORKSPACE: join(root, "samples"),
 	},
 });
 let exited = false;
@@ -94,7 +94,7 @@ if (!complete()) {
 }
 
 const report = JSON.parse(readFileSync(resultFile, "utf8"));
-console.log(`\nGreen smoke test — ${report.platform}, pty backend: ${report.ptyBackend}`);
+console.log(`\nverTerm smoke test — ${report.platform}, pty backend: ${report.ptyBackend}`);
 for (const check of report.checks) {
 	console.log(`  ${check.ok ? "✓" : "✗"} ${check.name.padEnd(11)} ${check.detail}`);
 }

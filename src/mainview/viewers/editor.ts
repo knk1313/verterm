@@ -36,7 +36,7 @@ export interface FileEditor {
 	dispose(): void;
 }
 
-// One Dark supplies only the syntax colours; the editor chrome uses Green's own surfaces.
+// One Dark supplies only the syntax colours; the editor chrome uses verTerm's own surfaces.
 const chrome = EditorView.theme(
 	{
 		"&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "calc(12.5px * var(--zoom, 1))" },

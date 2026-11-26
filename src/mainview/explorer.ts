@@ -268,7 +268,7 @@ export class Explorer {
 
 	private drop(event: DragEvent, targetDir: string) {
 		event.preventDefault();
-		const source = event.dataTransfer?.getData("application/x-green-path");
+		const source = event.dataTransfer?.getData("application/x-verterm-path");
 		if (!source || dirName(source) === targetDir || source === targetDir) return;
 		void this.apply({ op: "move", path: source, to: join(targetDir, baseName(source)) });
 	}
@@ -334,7 +334,7 @@ export class Explorer {
 		});
 		row.addEventListener("contextmenu", (event) => this.menu(event, entry));
 		row.addEventListener("dragstart", (event) => {
-			event.dataTransfer?.setData("application/x-green-path", entry.path);
+			event.dataTransfer?.setData("application/x-verterm-path", entry.path);
 			if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
 		});
 		if (entry.dir) {

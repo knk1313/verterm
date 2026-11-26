@@ -2,7 +2,7 @@ import type {
 	ClientBootstrap,
 	FileStat,
 	FsOperation,
-	GreenConfig,
+	VertermConfig,
 	LayoutState,
 	GitStatus,
 	PullRequest,
@@ -21,10 +21,10 @@ function takeToken(): string {
 	const fromUrl = new URLSearchParams(location.search).get("t");
 	try {
 		if (fromUrl) {
-			sessionStorage.setItem("green.token", fromUrl);
+			sessionStorage.setItem("verterm.token", fromUrl);
 			history.replaceState(null, "", location.pathname);
 		}
-		return fromUrl ?? sessionStorage.getItem("green.token") ?? "";
+		return fromUrl ?? sessionStorage.getItem("verterm.token") ?? "";
 	} catch {
 		return fromUrl ?? ""; // storage or history unavailable: keep working
 	}
@@ -91,8 +91,8 @@ export const api = {
 	enableAgentHooks: () => request<{ claude: boolean }>("/api/agent-hooks", {}, post()),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
-	saveConfig: (config: GreenConfig) =>
-		request<{ config: GreenConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
+	saveConfig: (config: VertermConfig) =>
+		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
 	/** The panes and tabs last used in this folder, if it was open before. */
 	projectLayout: async (rootId: string) => (await request<{ layout: LayoutState | null }>("/api/project-layout", { root: rootId })).layout,
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,

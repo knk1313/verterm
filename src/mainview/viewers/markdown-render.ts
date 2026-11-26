@@ -135,7 +135,7 @@ async function renderMermaid(article: HTMLElement) {
 		try {
 			let svg = mermaidCache.get(source);
 			if (svg === undefined) {
-				svg = (await mermaid.render(`green-mermaid-${++mermaidCounter}`, source)).svg;
+				svg = (await mermaid.render(`verterm-mermaid-${++mermaidCounter}`, source)).svg;
 				if (mermaidCache.size >= MERMAID_CACHE_SIZE) mermaidCache.delete(mermaidCache.keys().next().value!);
 				mermaidCache.set(source, svg);
 			}

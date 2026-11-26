@@ -1,4 +1,4 @@
-# Green
+# verTerm
 
 cmux の操作感（縦のワークスペースタブ、ペイン分割、通知、ショートカット）に、VS Code のようなファイルの表示と編集を足したデスクトップアプリのプロトタイプです。
 
@@ -7,7 +7,7 @@ cmux の操作感（縦のワークスペースタブ、ペイン分割、通知
 - プレビュー: Markdown（markdown-it、highlight.js、KaTeX、Mermaid）、PDF（pdf.js）、画像、差分
 - 土台: TypeScript と Electrobun 2（Bun のメインプロセスと OS 標準の WebView）
 
-![Green の画面。左にワークスペース（エージェントの状態、ブランチ、ポート）と AI の使用量、中央にエージェントと開発サーバーのターミナル、その右に Markdown のプレビュー、右端にファイルツリー](docs/screenshot.png)
+![verTerm の画面。左にワークスペース（エージェントの状態、ブランチ、ポート）と AI の使用量、中央にエージェントと開発サーバーのターミナル、その右に Markdown のプレビュー、右端にファイルツリー](docs/screenshot.png)
 
 ## 起動
 
@@ -18,15 +18,15 @@ npm install
 npm run dev
 ```
 
-開くフォルダーは、環境変数 `GREEN_WORKSPACE`、設定の `workspace`、前回開いたフォルダー、ホームの順で決まります。
+開くフォルダーは、環境変数 `VERTERM_WORKSPACE`、設定の `workspace`、前回開いたフォルダー、ホームの順で決まります。
 
 ```bash
-GREEN_WORKSPACE=~/dev/myproject npm run dev
+VERTERM_WORKSPACE=~/dev/myproject npm run dev
 ```
 
 配布用のビルドは `npm run build` です。
 
-メインプロセスのログは `~/.green/logs/green.log` に残ります（落ちたときのエラーも記録します）。1 MB を超えると `green.log.1` に移し、新しく書き始めます。
+メインプロセスのログは `~/.verterm/logs/verterm.log` に残ります（落ちたときのエラーも記録します）。1 MB を超えると `verterm.log.1` に移し、新しく書き始めます。
 
 ## リリース
 
@@ -56,7 +56,7 @@ GREEN_WORKSPACE=~/dev/myproject npm run dev
 | --- | --- |
 | [できること](docs/features.md) | 機能ごとの詳しい説明 |
 | [ショートカット](docs/shortcuts.md) | macOS と Windows のキーの一覧 |
-| [設定](docs/settings.md) | 設定画面の項目と `~/.green/config.json` |
+| [設定](docs/settings.md) | 設定画面の項目と `~/.verterm/config.json` |
 | [動作確認](docs/testing.md) | 自動テストの項目、CI、手動の確認 |
 | [環境ごとの違いと既知の制限](docs/platforms.md) | macOS と Windows の違い、できないこと |
 | [作りとファイル構成](docs/architecture.md) | 仕組みの概要と、ソースの場所 |

@@ -1,6 +1,6 @@
 name: smoke
 
-# Builds Green and runs the in-app smoke test (terminal, previews, editing,
+# Builds verTerm and runs the in-app smoke test (terminal, previews, editing,
 # search, git, notifications, browser, ...) in the real webview on macOS and
 # Windows.
 

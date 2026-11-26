@@ -5,8 +5,8 @@
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
 
-const ALL = "green-find";
-const CURRENT = "green-find-current";
+const ALL = "verterm-find";
+const CURRENT = "verterm-find-current";
 
 export interface FindBar {
 	open(): void;

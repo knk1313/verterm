@@ -228,6 +228,6 @@ async function main() {
 main().catch((error) => {
 	console.error(error);
 	document.body.append(
-		h("div.fatal", null, `Green を起動できませんでした: ${error instanceof Error ? error.message : String(error)}`),
+		h("div.fatal", null, `verTerm を起動できませんでした: ${error instanceof Error ? error.message : String(error)}`),
 	);
 });

@@ -1,9 +1,9 @@
-// Shape of the Green configuration. Defaults live in /green.config.ts and can
-// be overridden at runtime by ~/.green/config.json (no rebuild needed).
+// Shape of the verTerm configuration. Defaults live in /verterm.config.ts and can
+// be overridden at runtime by ~/.verterm/config.json (no rebuild needed).
 
 import type { ThemeColors } from "./themes";
 
-export interface GreenConfig {
+export interface VertermConfig {
 	/** Folder shown in the explorer on launch. null = last opened folder, then home. */
 	workspace: string | null;
 	/** Colours: a built-in theme (see themes.ts), optionally edited colour by colour. */
@@ -94,7 +94,7 @@ export type KeyAction =
 	| "clearTerminal"
 	| "openSettings";
 
-export function defineConfig(config: GreenConfig): GreenConfig {
+export function defineConfig(config: VertermConfig): VertermConfig {
 	return config;
 }
 
@@ -136,7 +136,7 @@ export function assignConfig(target: Record<string, unknown>, from: Record<strin
 /**
  * The part of `config` that differs from `defaults`, limited to keys the
  * defaults know and to values of a plausible type. This is what gets written
- * to ~/.green/config.json, so a later change of a default still reaches users.
+ * to ~/.verterm/config.json, so a later change of a default still reaches users.
  * It also filters what is read back from that file (a hand-edited
  * `"terminal": null` must not replace the whole section).
  */
@@ -196,10 +196,10 @@ export interface RootInfo {
 
 /** What the view receives from GET /api/config. */
 export interface ClientBootstrap {
-	config: GreenConfig;
+	config: VertermConfig;
 	/** The built-in configuration, for "reset" in the settings. */
-	defaults: GreenConfig;
-	/** Why ~/.green/config.json was not (fully) used at launch (shown once as a toast), or null. */
+	defaults: VertermConfig;
+	/** Why ~/.verterm/config.json was not (fully) used at launch (shown once as a toast), or null. */
 	configError: string | null;
 	root: RootInfo;
 	platform: string;
