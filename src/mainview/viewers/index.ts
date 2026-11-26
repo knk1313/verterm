@@ -10,7 +10,7 @@ import { createTextTab } from "./text";
 
 export { createBrowserTab } from "./browser";
 export { createDiffTab, diffKey } from "./diff";
-export { fileKey, rootOfKey, type ViewerContext } from "./shared";
+export { fileKey, type ViewerContext } from "./shared";
 
 export function createFileTab(path: string, ctx: ViewerContext): TabView {
 	switch (kindOf(path)) {

@@ -1,7 +1,6 @@
 // Background refresh for the active workspace.
 
 import { api } from "./api";
-import { rootOfKey } from "./viewers";
 import type { WorkspaceManager } from "./workspaces";
 
 const POLL_MS = 1500;
@@ -31,7 +30,7 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 				if (!view.path || !view.reload || view.mtimeMs === undefined) continue;
 				// A tab belongs to the folder it was opened from, which is not
 				// necessarily the workspace's current one (the workspace follows `cd`).
-				const owner = view.key ? rootOfKey(view.key) : null;
+				const owner = view.rootId;
 				const files = owner && owner !== workspace.files.id ? api.forRoot(owner) : workspace.files;
 				try {
 					const { mtimeMs } = await files.stat(view.path);

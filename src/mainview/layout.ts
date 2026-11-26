@@ -21,6 +21,8 @@ export interface TabView {
 	path?: string;
 	/** Identity used to avoid opening the same thing twice (root + path, diff, ...). */
 	key?: string;
+	/** Root (folder) a file or diff tab was opened from; unset for terminals and browsers. */
+	rootId?: string;
 	/** Unsaved edits. */
 	dirty?: boolean;
 	el: HTMLElement;

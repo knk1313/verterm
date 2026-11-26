@@ -18,7 +18,7 @@ import { PaneLayout, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { createTerminalTab, type TerminalTab } from "./terminal";
-import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, rootOfKey, type ViewerContext } from "./viewers";
+import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
 export interface Workspace {
 	root: RootInfo;
@@ -241,7 +241,7 @@ export class WorkspaceManager {
 		// name, or none), so they are left out.
 		return this.list.map((workspace) => ({
 			root: workspace.root.path,
-			layout: workspace.layout.serialize((view) => !view.key || rootOfKey(view.key) === null || rootOfKey(view.key) === workspace.root.id),
+			layout: workspace.layout.serialize((view) => !view.rootId || view.rootId === workspace.root.id),
 		}));
 	}
 
@@ -406,7 +406,7 @@ export class WorkspaceManager {
 			if (!workspace) return;
 			const front = workspace.layout.activeView;
 			// Only a file of the folder the tree is showing can be selected in it.
-			const inTree = front?.key && rootOfKey(front.key) === workspace.root.id;
+			const inTree = front?.rootId === workspace.root.id;
 			void workspace.explorer.reveal(inTree ? (front?.path ?? null) : null);
 			if (front && document.hasFocus()) this.notifications.markRead(front);
 			this.onChange();

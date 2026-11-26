@@ -277,6 +277,7 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		icon: iconFor(path),
 		path,
 		key: fileKey(ctx.files.id, path),
+		rootId: ctx.files.id,
 		state: () => ({ kind: "file", path }),
 		el,
 		firstPage,

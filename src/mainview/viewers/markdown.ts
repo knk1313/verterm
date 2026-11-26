@@ -141,6 +141,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		icon: iconFor(path),
 		path,
 		key: fileKey(ctx.files.id, path),
+		rootId: ctx.files.id,
 		state: () => ({ kind: "file", path }),
 		el,
 		settled: () => settled,
