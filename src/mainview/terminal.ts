@@ -13,6 +13,7 @@ import type { RootApi } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
+import { centreWideGlyphs } from "./terminal-glyphs";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
@@ -36,7 +37,7 @@ export interface TerminalTab extends TabView {
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
 	 * correction. Each silently falls back to the library's behaviour otherwise.
 	 */
-	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean };
+	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
 	whenReady: Promise<string>;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
@@ -133,6 +134,7 @@ export function createTerminalTab(
 	// maps each of the colours it was created with to today's. (A true-colour
 	// value that happens to equal one of those is mapped too.)
 	let created: Record<string, string> | null = null;
+	let glyphsCentred = false;
 	const rgbKey = (hex: string) => hexChannels(hex).join(",");
 	const recolor = () => {
 		const painter = term?.renderer as unknown as { rgbToCSS?: (r: number, g: number, b: number) => string; original?: (r: number, g: number, b: number) => string } | undefined;
@@ -162,6 +164,7 @@ export function createTerminalTab(
 		});
 		created = colors() as Record<string, string>;
 		term.open(host);
+		glyphsCentred = centreWideGlyphs(term);
 		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text }, boot.platform === "darwin");
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
@@ -270,6 +273,7 @@ export function createTerminalTab(
 			cursorBlink: (term?.renderer as unknown as { cursorBlink?: boolean } | undefined)?.cursorBlink ?? false,
 			recolor: typeof (term?.renderer as unknown as { rgbToCSS?: unknown } | undefined)?.rgbToCSS === "function",
 			copy: input?.copyHooked ?? false,
+			wideGlyphs: glyphsCentred,
 		}),
 		screenText() {
 			if (!term) return "";
