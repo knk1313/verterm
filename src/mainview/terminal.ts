@@ -165,7 +165,7 @@ export function createTerminalTab(
 		created = colors() as Record<string, string>;
 		term.open(host);
 		glyphsCentred = centreWideGlyphs(term);
-		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text }, boot.platform === "darwin");
+		input = attachTerminalInput(term, host, () => ({ background: theme.background, text: options.foreground ?? theme.text, accent: theme.accent }), boot.platform === "darwin");
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
 		// Shift+Enter starts a new line instead of submitting (Claude Code and

@@ -15,6 +15,7 @@ import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
+import { glyphX } from "./terminal-glyphs";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
@@ -111,7 +112,61 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// private fields change (an upgrade); only this check would notice.
 		const hooked = terminal.hooked();
 		expect(hooked.render && hooked.recolor && hooked.copy && hooked.wideGlyphs, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
-		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place (wide glyphs centred)`;
+		// A wide character is drawn centred in its two cells: its left margin
+		// matches the glyph drawn centred on a scratch canvas with the same font.
+		terminal.send("echo WIDE_あ_END\r");
+		const glyphRow = () => terminal.screenText().split("\n").findLastIndex((line) => line.startsWith("WIDE_あ"));
+		await until("wide character output", () => glyphRow() >= 0, 10_000);
+		await sleep(300);
+		const metrics = terminal.fontMetrics();
+		expect(metrics, "terminal renderer has no font metrics");
+		const ratio = canvas.width / canvas.getBoundingClientRect().width;
+		const span = metrics.charWidth * 2;
+		const inkLeft = (data: Uint8ClampedArray, width: number, height: number, background: number[]) => {
+			for (let x = 0; x < width; x++) {
+				for (let y = 0; y < height; y++) {
+					const at = (y * width + x) * 4;
+					if (Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90) return x;
+				}
+			}
+			return -1;
+		};
+		const cellX = Math.round(5 * metrics.charWidth * ratio);
+		const areaWidth = Math.round(span * ratio);
+		const areaHeight = Math.round(metrics.charHeight * ratio);
+		const screen = canvas.getContext("2d")!;
+		// The row is looked up again until the glyph is drawn there (the prompt that follows may scroll it).
+		const measure = () => {
+			const cellY = Math.round(glyphRow() * metrics.charHeight * ratio);
+			const background = [...screen.getImageData(cellX, cellY, 1, 1).data];
+			return inkLeft(screen.getImageData(cellX, cellY, areaWidth, areaHeight).data, areaWidth, areaHeight, background);
+		};
+		let drawnLeft = -1;
+		await until("wide character drawn", () => (drawnLeft = measure()) >= 0, 5_000).catch(() => {});
+		// Draw the glyph centred and left-aligned on a scratch canvas with the
+		// same font; the terminal's must be nearer the centred one.
+		const referenceLeft = (centred: boolean) => {
+			const scratch = document.createElement("canvas");
+			scratch.width = areaWidth;
+			scratch.height = areaHeight;
+			const reference = scratch.getContext("2d")!;
+			reference.scale(ratio, ratio);
+			reference.fillStyle = "#000";
+			reference.fillRect(0, 0, span, metrics.charHeight);
+			reference.font = `${metrics.fontSize}px ${metrics.fontFamily}`;
+			reference.fillStyle = "#fff";
+			reference.fillText("あ", centred ? glyphX(reference, "あ", 0, span) : 0, metrics.charHeight * 0.8);
+			return inkLeft(reference.getImageData(0, 0, areaWidth, areaHeight).data, areaWidth, areaHeight, [0, 0, 0]);
+		};
+		const centredLeft = referenceLeft(true);
+		const leftAlignedLeft = referenceLeft(false);
+		expect(
+			drawnLeft >= 0 &&
+				centredLeft > leftAlignedLeft &&
+				Math.abs(drawnLeft - centredLeft) < Math.abs(drawnLeft - leftAlignedLeft),
+			`wide character is not centred in its two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`,
+		);
+		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" drawn centred in two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`;
 	});
 
 	await check("terminal-input", async () => {

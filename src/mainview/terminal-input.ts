@@ -39,7 +39,8 @@ export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$
 export function attachTerminalInput(
 	term: Terminal,
 	host: HTMLElement,
-	colors: { background: string; text: string },
+	/** Read on every use, so a theme switch applies to the next composition. */
+	colors: () => { background: string; text: string; accent: string },
 	isMac: boolean,
 ): TerminalInput {
 	const input = term.textarea;
@@ -126,12 +127,13 @@ export function attachTerminalInput(
 		const ctx = canvas.getContext("2d");
 		if (ctx) {
 			ctx.scale(ratio, ratio);
-			ctx.fillStyle = colors.background;
+			const { background, text, accent } = colors();
+			ctx.fillStyle = background;
 			ctx.fillRect(0, 0, textWidth, height);
 			ctx.font = `${term.options.fontSize}px ${term.options.fontFamily}`;
 			ctx.textBaseline = "alphabetic";
 			ctx.textAlign = "left";
-			ctx.fillStyle = colors.text;
+			ctx.fillStyle = text;
 			let x = 0;
 			for (const segment of segments) {
 				const span = WIDE_CHARACTER.test(segment) ? cellWidth * 2 : cellWidth;
@@ -139,7 +141,7 @@ export function attachTerminalInput(
 				x += span;
 			}
 			// One continuous underline in the theme accent, as for the terminal cursor.
-			ctx.fillStyle = getComputedStyle(host).getPropertyValue("--accent").trim() || colors.text;
+			ctx.fillStyle = accent;
 			ctx.fillRect(0, height - 2, x, 2);
 		}
 		caretOffset = cellCount(input.value.slice(0, input.selectionStart ?? input.value.length)) * cellWidth;
@@ -162,8 +164,8 @@ export function attachTerminalInput(
 			font: `${term.options.fontSize}px ${term.options.fontFamily}`,
 			// The font shorthand resets line-height; keep the cell height.
 			lineHeight: `${cell().height}px`,
-			color: visible ? "transparent" : colors.text,
-			background: colors.background,
+			color: visible ? "transparent" : colors().text,
+			background: colors().background,
 			textDecoration: "none",
 			outline: "none",
 		});
