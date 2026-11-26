@@ -174,17 +174,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			copied.includes("ime=日本語") && copy.defaultPrevented,
 			`copy gave ${copied.length} chars (handled=${copy.defaultPrevented}): ${JSON.stringify(copied.slice(-120))}`,
 		);
-		const shortcut = new KeyboardEvent("keydown", {
-			key: "v",
-			code: "KeyV",
-			metaKey: isMac,
-			ctrlKey: isWindows,
-			shiftKey: !isMac && !isWindows,
-			bubbles: true,
-			cancelable: true,
-		});
-		input.dispatchEvent(shortcut);
-		expect(!shortcut.defaultPrevented, "the paste shortcut was intercepted before the WebView paste event");
+		// A synthetic keydown cannot invoke the OS/WebView paste command. In
+		// particular, Shift+V on Linux could be inserted into the next shell command.
 		const clipboard = new DataTransfer();
 		if (isWindows) {
 			// The raw-mode byte check below uses POSIX stty/dd/od, which are not
@@ -198,10 +189,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
 			terminal.send(
-				`printf '${ready}\\n'; stty raw -echo; printf '\\033[?2004h'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
+				`stty raw -echo; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
 			);
-			await until("raw paste reader", () => terminal.output().includes(`\r\n${ready}\r\n`), 10_000);
-			await sleep(100);
+			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
 			clipboard.setData("text/plain", pasted);
 			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
 			input.dispatchEvent(paste);
@@ -213,10 +203,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				terminal.send(
-					`printf '${ctrlReady}\\n'; stty raw -echo; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\n'; stty sane\r`,
+					`stty raw -echo; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane\r`,
 				);
-				await until("raw Ctrl+V reader", () => terminal.output().includes(`\r\n${ctrlReady}\r\n`), 10_000);
-				await sleep(100);
+				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
 				const ctrlV = new KeyboardEvent("keydown", {
 					key: "v",
 					code: "KeyV",
