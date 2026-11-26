@@ -120,6 +120,9 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 			webview.on("did-navigate", (event) => {
 				const navigated = navigatedUrl(event.detail);
 				if (navigated) setUrl(navigated);
+				// The page may move on by itself while the start page is up (the back
+				// button after returning to a new tab): show it again.
+				applyVisibility();
 				resolveLoaded(navigated ?? current);
 			});
 			webview.on("dom-ready", () => resolveLoaded(current));

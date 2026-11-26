@@ -1663,6 +1663,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			`page area is ${size} inside a ${surface.clientWidth}x${surface.clientHeight} pane`,
 		);
 		const engine = view.engine;
+		// Back to the start page, the page is hidden; if it then moves on by
+		// itself (the back button), it is shown again instead of the start page.
+		if (native) {
+			view.navigate("about:blank");
+			const startPage = view.el.querySelector<HTMLElement>(".browser-start")!;
+			expect(!startPage.hidden && native.hidden === true, "returning to the start page did not hide the page");
+			(native as unknown as { loadURL(url: string): void }).loadURL(`${location.origin}/index.css?again`);
+			await until("page shown again after it navigated", () => startPage.hidden && native.hidden === false, 15_000);
+		}
 		// Web pages must not get Electrobun's internal RPC bridge (it can run script in the app's view).
 		if (engine === "webview") {
 			const sandboxed = (surface.querySelector("electrobun-webview") as (HTMLElement & { sandbox?: boolean }) | null)?.sandbox;
