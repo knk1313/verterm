@@ -8,7 +8,7 @@ npm run smoke
 
 アプリをビルドして実際に起動し、本物の WebView の中で次の項目を確かめます。結果は標準出力と `smoke-result.json` に出ます。1つでも失敗すると終了コードが1になります。テストは `samples/` の中に `smoke-` で始まるファイルを作り、最後に消します。
 
-macOS では、主な画面のスクリーンショットを `smoke-shots/` に保存し、最後にそのパスを出します。数値の検査では見落とす見た目の崩れ（字間、色、重なり）を、人や AI エージェントが目で確かめるためのものです。いまは、ターミナルの日本語（`terminal-japanese`）、カーソル位置の変換欄（`ime-composition`）、右端の変換欄（`ime-composition-right-edge`）、ブラウザーの新しいタブ（`browser-start`）、設定のブラウザーのページ（`settings-browser`）を撮ります。画面を足したら、`src/mainview/smoke.ts` の `shot()` で撮る場所も足します。
+macOS では、主な画面のスクリーンショットを `smoke-shots/` に保存し、最後にそのパスを出します。数値の検査では見落とす見た目の崩れ（字間、色、重なり）を、人や AI エージェントが目で確かめるためのものです。撮る前にウィンドウを前面に出します（画面の範囲を撮るため、覆っているウィンドウが写らないように）。いまは、ターミナルの日本語（`terminal-japanese`）、カーソル位置の変換欄（`ime-composition`）、右端の変換欄（`ime-composition-right-edge`）、ブラウザーの新しいタブ（`browser-start`）、設定のブラウザーのページ（`settings-browser`）を撮ります。画面を足したら、`src/mainview/smoke.ts` の `shot()` で撮る場所も足します。
 
 | 項目 | 確かめる内容 |
 | --- | --- |

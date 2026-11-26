@@ -164,7 +164,8 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 		const date = h("div.browser-start-date", null, now.toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "long" }));
 		const search = h("input.browser-start-search", { type: "text", spellcheck: "false", placeholder: "Google で検索、または URL を入力", "aria-label": "検索または URL" });
 		search.addEventListener("keydown", (event) => {
-			if (event.key === "Enter" && search.value.trim()) navigate(search.value);
+			// The Enter that commits a Japanese conversion is not a search.
+			if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229 && search.value.trim()) navigate(search.value);
 		});
 		const shortcuts = (ctx.boot.config.browser.shortcuts).filter((item) => item.trim()).slice(0, 3);
 		const cards = shortcuts.map((item) => {
@@ -203,7 +204,7 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 	};
 
 	address.addEventListener("keydown", (event) => {
-		if (event.key === "Enter") {
+		if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
 			navigate(address.value);
 			address.blur();
 		}
@@ -242,7 +243,10 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 		navigate,
 		onShow() {
 			shown = true;
-			if (onStart()) drawStart();
+			// Redrawn for shortcuts changed in the settings, but not over text typed
+			// into the search box; otherwise only the clock moves on.
+			if (onStart() && !start.querySelector<HTMLInputElement>(".browser-start-search")?.value) drawStart();
+			else refreshClock();
 			clearInterval(clock);
 			clock = window.setInterval(refreshClock, 10_000);
 			applyVisibility();

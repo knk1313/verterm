@@ -113,6 +113,10 @@ const mainWindow = new BrowserWindow({
 function snapshotWindow(name: string): string | null {
 	const dir = process.env.VERTERM_SMOKE_SHOTS;
 	if (!smoke || !dir || process.platform !== "darwin") return null;
+	// screencapture -R takes whatever is on screen there: bring the window to
+	// the front first, so a window covering it is not captured instead.
+	mainWindow.activate();
+	Bun.sleepSync(300);
 	const { x, y, width, height } = mainWindow.getFrame();
 	const file = join(dir, `${name}.png`);
 	const result = Bun.spawnSync(["screencapture", "-x", "-R", `${Math.round(x)},${Math.round(y)},${Math.round(width)},${Math.round(height)}`, file]);

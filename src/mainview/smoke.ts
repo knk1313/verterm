@@ -43,7 +43,20 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 	]);
 }
 
-/** Poll until `probe` returns something truthy. */
+/** Where a glyph's ink starts (left and top, in pixels) in an RGBA area, against its background colour. */
+function inkBox(data: Uint8ClampedArray, width: number, height: number, background: number[]): { left: number; top: number } | null {
+	const inked = (x: number, y: number) => {
+		const at = (y * width + x) * 4;
+		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90;
+	};
+	let left = -1;
+	for (let x = 0; x < width && left < 0; x++) for (let y = 0; y < height; y++) if (inked(x, y)) { left = x; break; }
+	if (left < 0) return null;
+	let top = -1;
+	for (let y = 0; y < height && top < 0; y++) for (let x = 0; x < width; x++) if (inked(x, y)) { top = y; break; }
+	return { left, top };
+}
+
 /**
  * Saves a screenshot of the window to smoke-shots/<name>.png (macOS). The
  * checks measure; these are for looking at the screens by eye after a UI change.
@@ -53,6 +66,7 @@ async function shot(name: string) {
 	await api.smokeSnapshot(name).catch(() => null);
 }
 
+/** Poll until `probe` returns something truthy. */
 async function until<T>(what: string, probe: () => T | null | undefined | false, ms = 20_000): Promise<T> {
 	const deadline = Date.now() + ms;
 	for (;;) {
@@ -108,6 +122,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `UI ready in ${uiReadyMs} ms, first shell ready in ${promptMs} ms, bundle ${size}`;
 	});
 
+	/** The ink of a committed "あ" within its two cells (measured by "terminal", compared by "terminal-input"). */
+	let committedGlyph: { left: number; top: number } | null = null;
+
 	await check("terminal", async () => {
 		backend = await withTimeout(terminal.whenReady, 30_000, "pty ready");
 		// The marker only appears if the shell really evaluates the arithmetic,
@@ -131,15 +148,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(metrics, "terminal renderer has no font metrics");
 		const ratio = canvas.width / canvas.getBoundingClientRect().width;
 		const span = metrics.charWidth * 2;
-		const inkLeft = (data: Uint8ClampedArray, width: number, height: number, background: number[]) => {
-			for (let x = 0; x < width; x++) {
-				for (let y = 0; y < height; y++) {
-					const at = (y * width + x) * 4;
-					if (Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90) return x;
-				}
-			}
-			return -1;
-		};
 		const cellX = Math.round(5 * metrics.charWidth * ratio);
 		const areaWidth = Math.round(span * ratio);
 		const areaHeight = Math.round(metrics.charHeight * ratio);
@@ -148,10 +156,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const measure = () => {
 			const cellY = Math.round(glyphRow() * metrics.charHeight * ratio);
 			const background = [...screen.getImageData(cellX, cellY, 1, 1).data];
-			return inkLeft(screen.getImageData(cellX, cellY, areaWidth, areaHeight).data, areaWidth, areaHeight, background);
+			return inkBox(screen.getImageData(cellX, cellY, areaWidth, areaHeight).data, areaWidth, areaHeight, background);
 		};
-		let drawnLeft = -1;
-		await until("wide character drawn", () => (drawnLeft = measure()) >= 0, 5_000).catch(() => {});
+		// Showing the workspace repaints it at once, also while the window is hidden
+		// or covered (then the terminal does not draw on its own).
+		const drawn = await until("wide character drawn", () => {
+			workspaces.switchTo(first);
+			return measure();
+		}, 5_000).catch(() => null);
+		committedGlyph = drawn;
+		const drawnLeft = drawn?.left ?? -1;
 		await shot("terminal-japanese");
 		// Draw the glyph centred and left-aligned on a scratch canvas with the
 		// same font; the terminal's must be nearer the centred one.
@@ -166,17 +180,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			reference.font = `${metrics.fontSize}px ${metrics.fontFamily}`;
 			reference.fillStyle = "#fff";
 			reference.fillText("あ", centred ? glyphX(reference, "あ", 0, span) : 0, metrics.charHeight * 0.8);
-			return inkLeft(reference.getImageData(0, 0, areaWidth, areaHeight).data, areaWidth, areaHeight, [0, 0, 0]);
+			return inkBox(reference.getImageData(0, 0, areaWidth, areaHeight).data, areaWidth, areaHeight, [0, 0, 0])?.left ?? -1;
 		};
 		const centredLeft = referenceLeft(true);
 		const leftAlignedLeft = referenceLeft(false);
+		expect(drawnLeft >= 0, `the wide character was not drawn (row ${glyphRow()}, screen ${JSON.stringify(terminal.screenText().split("\n").slice(0, 6))})`);
+		// Where the glyph nearly fills its two cells (Windows' Japanese font), centred
+		// and left-aligned differ by a pixel or less and cannot be told apart.
+		const measurable = centredLeft - leftAlignedLeft >= 2;
 		expect(
-			drawnLeft >= 0 &&
-				centredLeft > leftAlignedLeft &&
-				Math.abs(drawnLeft - centredLeft) < Math.abs(drawnLeft - leftAlignedLeft),
+			!measurable || Math.abs(drawnLeft - centredLeft) < Math.abs(drawnLeft - leftAlignedLeft),
 			`wide character is not centred in its two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`,
 		);
-		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" drawn centred in two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`;
+		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
+		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
 	});
 
 	await check("terminal-input", async () => {
@@ -207,11 +224,27 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
-		// For the screenshot: a composition at the cursor, as when typing.
-		input.value = "にほんごを入力";
+		// A composition at the cursor draws its glyphs where the committed text
+		// will be: "あ" has its ink at the same place in its two cells.
+		input.value = "あいう";
 		input.setSelectionRange(input.value.length, input.value.length);
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: input.value, bubbles: true }));
+		await sleep(50);
 		await shot("ime-composition");
+		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
+		const glyphMetrics = terminal.fontMetrics();
+		if (composed && glyphMetrics && committedGlyph) {
+			const scale = composed.width / composed.getBoundingClientRect().width;
+			const width = Math.round(glyphMetrics.charWidth * 2 * scale);
+			// Leave out the underline along the bottom.
+			const height = Math.round(glyphMetrics.charHeight * scale) - Math.ceil(3 * scale);
+			const pixels = composed.getContext("2d")!;
+			const ink = inkBox(pixels.getImageData(0, 0, width, height).data, width, height, [...pixels.getImageData(0, 0, 1, 1).data]);
+			expect(
+				ink && Math.abs(ink.left - committedGlyph.left) <= 1 && Math.abs(ink.top - committedGlyph.top) <= 1,
+				`composed "あ" is not where the committed one is drawn (composed ${JSON.stringify(ink)}, committed ${JSON.stringify(committedGlyph)})`,
+			);
+		} else expect(false, "no composition canvas or committed glyph to compare");
 		input.value = "あ「A」さ";
 		input.setSelectionRange(input.value.length, input.value.length);
 		const metrics = terminal.fontMetrics();
@@ -386,7 +419,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is drawn on the cell grid with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
