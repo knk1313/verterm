@@ -87,6 +87,9 @@ const CLAUDE_EVENTS: [event: string, state: string][] = [
  * Codex hook events (https://learn.chatgpt.com/docs/hooks), the state each one
  * means, and whether Codex may run it without waiting for it ("async": the
  * frequent PostToolUse, and PermissionRequest, whose prompt should not wait).
+ * Codex runs "async" hooks of any event but SessionEnd in the background
+ * (codex-rs/hooks/src/engine/discovery.rs); a Codex that does not know the
+ * field ignores it (no deny_unknown_fields) and runs the hook in turn.
  * PermissionRequest runs only for actions that need approval; no event says
  * the approval was answered, so the next PostToolUse (or Stop) ends "waiting".
  */
