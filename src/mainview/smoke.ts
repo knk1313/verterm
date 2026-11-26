@@ -607,7 +607,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		shown(0, "tf42q");
 		// The button, clicked as a user does: the click bubbles to the document,
 		// where ghostty-web drops the selection unless the bar keeps it.
-		bar.querySelector<HTMLElement>('[title^="次へ"]')!.click();
+		// (It does so only when the mouse went down outside the terminal, as here.)
+		const next = bar.querySelector<HTMLElement>('[title^="次へ"]')!;
+		for (const type of ["mousedown", "mouseup", "click"]) next.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
 		expect(counter() === "2 / 3", `after next the counter reads "${counter()}"`);
 		shown(1, "tf42q");
 		finder.step(-1);
