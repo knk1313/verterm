@@ -646,8 +646,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		workspaces.switchTo(first);
 		await shot("terminal-find");
 
-		// The alternate screen (vim, less): only what it shows is searched, not
-		// the normal screen's scrollback. Not on Windows: the check switches with
+		// The alternate screen (vim, less): the line it shows is found once and
+		// selected. Not on Windows: the check switches with
 		// printf, and how ConPTY passes the alternate screen on is not verified
 		// (see docs/platforms.md).
 		let alternate = "alternate screen skipped on Windows";

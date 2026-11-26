@@ -69,21 +69,24 @@ export function rowText(line: Line): { text: string; cells: number[]; widths: nu
 	return { text, cells, widths };
 }
 
-/** Every case-insensitive occurrence of `query` in the active screen (and the scrollback on the normal screen), top to bottom. */
+/**
+ * Every case-insensitive occurrence of `query` in the active buffer, top to
+ * bottom. On the normal screen that includes the scrollback; on the alternate
+ * screen ghostty-web reports no scrollback (its length is 0), so the rows are
+ * the screen's own and need no offset for the selection.
+ */
 export function findInTerminal(term: Terminal, query: string, limit = MAX_MATCHES): TerminalMatch[] {
 	const needle = query.toLowerCase();
 	const matches: TerminalMatch[] = [];
 	if (!needle) return matches;
 	const buffer = term.buffer.active;
-	// The alternate screen's lines are only its rows; the selection numbers them after the scrollback.
-	const offset = buffer.type === "alternate" ? term.getScrollbackLength() : 0;
 	for (let y = 0; y < buffer.length; y++) {
 		const line = buffer.getLine(y);
 		if (!line) continue;
 		const { text, cells, widths } = rowText(line);
 		for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
 			const last = at + needle.length - 1;
-			matches.push({ row: offset + y, start: cells[at]!, end: cells[last]! + widths[last]! - 1 });
+			matches.push({ row: y, start: cells[at]!, end: cells[last]! + widths[last]! - 1 });
 			if (matches.length >= limit) return matches;
 		}
 	}
