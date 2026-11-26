@@ -154,6 +154,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
 
+		// Shift+Enter sends ESC CR (a new line in Claude Code), not a bare CR.
+		// `cat -v` shows the ESC as "^[". Not on Windows (see terminal.ts).
+		let shiftEnter = "skipped on Windows";
+		if (!isWindows) {
+			terminal.send("cat -v\r");
+			await sleep(400);
+			terminal.send("shift-enter=");
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), 10_000);
+			terminal.send("\x03");
+			shiftEnter = "Shift+Enter sends ESC CR";
+		}
+
 		// Copy takes the text selected on the canvas (without the padding cell
 		// after each full-width character); paste types into the shell.
 		// Select by dragging across the visible screen, as a user would (there is
@@ -178,7 +191,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 		terminal.send("\r");
 		await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars) and paste work; ${shiftEnter}`;
 	});
 
 	await check("encoding", async () => {

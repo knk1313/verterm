@@ -161,6 +161,19 @@ export function createTerminalTab(
 		input = attachTerminalInput(term, host, { background: theme.background, text: options.foreground ?? theme.text });
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
+		// Shift+Enter starts a new line instead of submitting (Claude Code and
+		// other agent prompts). ghostty-web sends it as a plain CR; send ESC CR,
+		// the bytes Claude Code's /terminal-setup configures in other terminals.
+		// zsh inserts a newline for it as well.
+		// Not on Windows: PSReadLine reads ESC as "revert line" and would throw
+		// away what was typed at the prompt.
+		if (boot.platform !== "win32") {
+			term.attachCustomKeyEventHandler((event) => {
+				if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
+				send({ type: "input", data: "\x1b\r" });
+				return true;
+			});
+		}
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
