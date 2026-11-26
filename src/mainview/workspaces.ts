@@ -12,11 +12,13 @@ import type {
 	TerminalStatus,
 	AgentState,
 } from "../shared/config";
+import { sameJson } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { PaneLayout, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
+import { toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -25,8 +27,10 @@ export interface Workspace {
 	files: RootApi;
 	layout: PaneLayout;
 	explorer: Explorer;
-	/** Changed files, refreshed by the watcher. null = not loaded yet. */
+	/** Changed files, refreshed by the watcher. null = not loaded yet (or the last read failed). */
 	git: GitStatus | null;
+	/** The last attempt to read the git status failed. */
+	gitFailed: boolean;
 	pullRequest: PullRequest | null;
 }
 
@@ -93,6 +97,7 @@ export class WorkspaceManager {
 			root,
 			files,
 			git: null,
+			gitFailed: false,
 			pullRequest: null,
 			explorer: new Explorer(
 				files,
@@ -167,6 +172,7 @@ export class WorkspaceManager {
 			if (root) await this.open(root);
 		} catch (error) {
 			console.error(error);
+			toast(`フォルダーを開けませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
 		}
 	}
 
@@ -267,8 +273,13 @@ export class WorkspaceManager {
 	}
 
 	async refreshGit(workspace: Workspace) {
-		const status = await workspace.files.gitStatus().catch(() => null);
+		const files = workspace.files;
+		const status = await files.gitStatus().catch(() => null);
+		if (workspace.files !== files) return; // the workspace moved to another folder meanwhile
+		// Nothing changed: leave the tree, the panes and the sidebar as they are.
+		if (status !== null && sameJson(status, workspace.git)) return;
 		workspace.git = status;
+		workspace.gitFailed = status === null;
 		workspace.explorer.setGitStatus(status);
 		workspace.layout.setGitInfo(status?.repo ? { branch: status.branch, files: status.files.length, insertions: status.insertions, deletions: status.deletions } : null);
 		this.notify();
@@ -390,6 +401,7 @@ export class WorkspaceManager {
 		workspace.root = root;
 		workspace.files = api.forRoot(root.id);
 		workspace.git = null;
+		workspace.gitFailed = false;
 		workspace.layout.setGitInfo(null);
 		workspace.pullRequest = null;
 		workspace.explorer.reset(workspace.files, root.path).catch(console.error);

@@ -138,7 +138,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		document.body.classList.remove("filepanel-hidden");
 		if (next === "search") search.focus();
 		if (next === "git") {
-			git.render(manager.current.git); // what we know now; the refresh redraws it
+			git.render(manager.current.git, manager.current.gitFailed); // what we know now; the refresh redraws it
 			void manager.refreshGit(manager.current);
 		}
 	};
@@ -178,7 +178,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 			bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";
 			const changes = current.git?.files.length ?? 0;
 			$("tab-git").dataset.count = changes > 0 ? String(Math.min(changes, 99)) : "";
-			if (panel === "git") git.render(current.git);
+			if (panel === "git") git.render(current.git, current.gitFailed);
 		},
 	};
 }

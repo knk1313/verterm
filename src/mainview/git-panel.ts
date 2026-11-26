@@ -24,9 +24,10 @@ export class GitPanel {
 
 	constructor(private host: GitHost) {}
 
-	render(status: GitStatus | null) {
+	/** `failed`: the last read of the status failed (as opposed to not having finished yet). */
+	render(status: GitStatus | null, failed = false) {
 		if (!status) {
-			this.el.replaceChildren(h("div.tree-empty", null, "読み込み中…"));
+			this.el.replaceChildren(h("div.tree-empty", null, failed ? "変更を読み込めませんでした。しばらくすると読み直します" : "読み込み中…"));
 			return;
 		}
 		if (!status.repo) {
