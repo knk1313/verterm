@@ -639,6 +639,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await until("probe after typing in the box", () => terminal.output().includes("tfprobe2"), 10_000);
 		expect(!terminal.output().includes(typed), "text typed or pasted in the find box reached the shell");
 
+		// Nothing found, then output brings two matches: Shift+Enter collects them
+		// again and steps back to the last one (not forward to the first).
+		expect((await finder.search("tfzero")) === 0, "text not printed yet was found");
+		terminal.send(isWindows ? "echo ('tfze'+'ro1'); echo ('tfze'+'ro2')\r" : "echo tfze''ro1; echo tfze''ro2\r");
+		await until("two matches printed", () => terminal.output().includes("tfzero2"), 10_000);
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+		expect(counter() === "2 / 2", `Shift+Enter after an empty search went to "${counter()}", not the last match`);
+
 		// Full-width text: each character takes two cells, and the second reads as empty.
 		const wide = await finder.search("角検索");
 		expect(wide === 3, `expected 3 matches for "角検索", got ${wide}`);

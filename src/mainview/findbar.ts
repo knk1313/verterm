@@ -88,6 +88,8 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 			}
 		}
 		if (total === 0) return;
+		// No match was current (the last search found none): back steps to the last one.
+		if (current < 0 && delta < 0) current = 0;
 		current = (current + delta + total) % total;
 		count.textContent = `${current + 1} / ${total}`;
 		engine.reveal(current);
