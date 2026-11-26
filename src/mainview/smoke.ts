@@ -1566,6 +1566,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(events[event]?.some((entry) => entry.hooks?.some((hook) => /agent-hook\.sh'? codex \w+$/.test(hook.command ?? ""))), `hooks.json has no hook for ${event}`);
 		}
 		expect(events.Stop?.[0]?.hooks?.[0]?.command === "echo user-hook", "the user's own Stop hook was not kept first");
+		// Codex just installed: no folder, no config.toml, no hooks.json yet.
+		const fresh = await api.smokeCodexHooks(true);
+		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
+		const freshNotify = fresh.notify as string[];
+		expect(Array.isArray(freshNotify) && freshNotify.length === 3 && freshNotify[2] === "notify", `notify in a new config.toml is ${JSON.stringify(freshNotify)}`);
 
 		// Two panes in the background workspace: only the one Codex reports from changes.
 		workspaces.switchTo(workspace);

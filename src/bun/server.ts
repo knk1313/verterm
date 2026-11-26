@@ -354,17 +354,20 @@ export function startServer(options: ServerOptions) {
 				if (!real.startsWith(temp + sep) || home.includes("'")) {
 					return fail(400, "CODEX_HOME is not a temporary folder");
 				}
-				const hookPath = join(home, "agent-hook.sh");
-				const target = { home, hookPath, hookCommand: `'${hookPath}'` };
+				// `fresh`: a Codex folder that does not exist yet (no config.toml, no hooks.json).
+				const { fresh } = (await request.json().catch(() => ({}))) as { fresh?: unknown };
+				const folder = fresh === true ? join(home, "fresh", "codex") : home;
+				const hookPath = join(folder, "agent-hook.sh");
+				const target = { home: folder, hookPath, hookCommand: `'${hookPath}'` };
 				try {
 					const written = [await enableCodexHooks(target), await enableCodexHooks(target)];
-					const config = await Bun.file(join(home, "config.toml")).text();
+					const config = await Bun.file(join(folder, "config.toml")).text();
 					return json({
 						written,
 						registered: await codexHooksRegistered(target),
 						config,
 						notify: parseToml(config)?.notify,
-						hooks: JSON.parse(await Bun.file(join(home, "hooks.json")).text()),
+						hooks: JSON.parse(await Bun.file(join(folder, "hooks.json")).text()),
 					});
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));

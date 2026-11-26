@@ -46,8 +46,8 @@ if [ "$state" = notify ]; then
 	esac
 elif [ "$agent" = claude ] && [ ! -t 0 ]; then
 	transcript=$(sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
-elif [ ! -t 0 ]; then
-	cat > /dev/null 2>&1 # take the hook's JSON, so that the agent's write to stdin completes
+elif [ "$agent" = codex ] && [ ! -t 0 ]; then
+	cat > /dev/null 2>&1 # take the hook's JSON, so that Codex's write to stdin completes
 fi
 tty=/dev/tty
 if ! { : > /dev/tty; } 2>/dev/null; then
