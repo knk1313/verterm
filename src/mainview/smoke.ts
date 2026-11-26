@@ -187,6 +187,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(!shortcut.defaultPrevented, "the paste shortcut was intercepted before the WebView paste event");
 		const clipboard = new DataTransfer();
 		if (isWindows) {
+			// The raw-mode byte check below uses POSIX stty/dd/od, which are not
+			// available in the Windows shell used by this smoke test.
 			clipboard.setData("text/plain", 'echo "paste=$(40+2)"');
 			input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 			terminal.send("\r");
@@ -196,7 +198,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
 			terminal.send(
-				`printf '${ready}\\n'; stty raw -echo; printf '\\033[?2004h'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -tx1; stty sane; printf '\\033[?2004l'\r`,
+				`printf '${ready}\\n'; stty raw -echo; printf '\\033[?2004h'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
 			);
 			await until("raw paste reader", () => terminal.output().includes(`\r\n${ready}\r\n`), 10_000);
 			await sleep(100);
@@ -210,7 +212,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
-				terminal.send(`printf '${ctrlReady}\\n'; stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane\r`);
+				terminal.send(
+					`printf '${ctrlReady}\\n'; stty raw -echo; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\n'; stty sane\r`,
+				);
 				await until("raw Ctrl+V reader", () => terminal.output().includes(`\r\n${ctrlReady}\r\n`), 10_000);
 				await sleep(100);
 				const ctrlV = new KeyboardEvent("keydown", {
@@ -222,10 +226,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				});
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().includes(" 16"), 10_000);
+				await until("Ctrl+V reaches the raw application", () => terminal.output().includes("VERTERM_CTRL_RESULT_16_END"), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), keyboard paste and bracketed paste work`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX`;
 	});
 
 	await check("encoding", async () => {
