@@ -227,6 +227,9 @@ export interface ClientBootstrap {
 	smoke: boolean;
 }
 
+/** The agents whose hooks verTerm can register from its settings (see src/bun/agent-hooks.ts). */
+export type HookAgent = "claude" | "codex";
+
 /** An agent's own report of what it is doing: working, waiting for the user, or finished its turn. */
 export interface AgentState {
 	agent: string;

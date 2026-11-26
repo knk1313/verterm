@@ -46,6 +46,15 @@ async function settingsTarget(path: string): Promise<string> {
 }
 
 export async function writeClaudeSettings(settings: Record<string, unknown>, path = CLAUDE_SETTINGS) {
+	await writeSettingsText(`${JSON.stringify(settings, null, 2)}\n`, path);
+}
+
+/**
+ * Replace another tool's settings file with `text` the way described at the
+ * top of this file (backup once, temporary file and rename, links kept).
+ * Also used for Codex's config.toml (see codex-config.ts).
+ */
+export async function writeSettingsText(text: string, path: string) {
 	const target = await settingsTarget(path);
 	await mkdir(dirname(path), { recursive: true });
 	await mkdir(dirname(target), { recursive: true });
@@ -56,7 +65,7 @@ export async function writeClaudeSettings(settings: Record<string, unknown>, pat
 	const mode = await stat(target).then((info) => info.mode & 0o777, () => undefined);
 	const temp = `${target}.verterm-tmp`;
 	try {
-		await writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`, mode === undefined ? {} : { mode });
+		await writeFile(temp, text, mode === undefined ? {} : { mode });
 		await rename(temp, target);
 	} catch (error) {
 		await rm(temp, { force: true });

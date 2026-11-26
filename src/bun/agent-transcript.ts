@@ -15,7 +15,7 @@ import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, sep } from "node:path";
 import { CLAUDE_HOME } from "./claude-code";
-import { runCommand } from "./run";
+import { folderFromShell } from "./path-env";
 
 /** How much of the end of the transcript is read: enough for the last turn. */
 const TAIL_BYTES = 256 * 1024;
@@ -31,27 +31,9 @@ export interface AgentDetail {
 	asking: boolean;
 }
 
-let shellConfigDir: Promise<string | null> | null = null;
-
-/**
- * $CLAUDE_CONFIG_DIR as the user's shell sets it. An app opened from Finder or
- * the Dock does not get the variables of ~/.zshrc, but the shells it starts
- * (and Claude Code in them) do. Asked once, of a login shell.
- */
-function configDirFromShell(): Promise<string | null> {
-	shellConfigDir ??= (async () => {
-		const shell = process.env.SHELL || "/bin/sh";
-		const marker = "__verterm_claude_config__";
-		const result = await runCommand([shell, "-ilc", `printf '${marker}%s${marker}' "$CLAUDE_CONFIG_DIR"`], { timeoutMs: 5000 });
-		const found = new RegExp(`${marker}(.*?)${marker}`, "s").exec(result.stdout)?.[1];
-		return found && isAbsolute(found) ? found : null;
-	})();
-	return shellConfigDir;
-}
-
 /** Claude Code's projects folders: $CLAUDE_CONFIG_DIR's (this app's, or the shell's), and ~/.claude's. */
 async function projectRoots(): Promise<string[]> {
-	const custom = [process.env.CLAUDE_CONFIG_DIR, await configDirFromShell()].filter(
+	const custom = [process.env.CLAUDE_CONFIG_DIR, await folderFromShell("CLAUDE_CONFIG_DIR")].filter(
 		(dir): dir is string => typeof dir === "string" && isAbsolute(dir),
 	);
 	return [...new Set([...custom.map((dir) => join(dir, "projects")), join(CLAUDE_HOME, "projects")])];

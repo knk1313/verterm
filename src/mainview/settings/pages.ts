@@ -1,6 +1,6 @@
 // What the settings window offers: its pages and the fields on each.
 
-import type { VertermConfig } from "../../shared/config";
+import type { HookAgent, VertermConfig } from "../../shared/config";
 
 type Section = Exclude<keyof VertermConfig, "workspace" | "keys">;
 
@@ -21,11 +21,12 @@ export interface ValueField {
 	maxItems?: number;
 }
 
-/** Not a setting of verTerm's: the button that registers the agent hooks. */
+/** Not a setting of verTerm's: the button that registers an agent's hooks. */
 export interface HooksField {
 	label: string;
 	hint?: string;
 	kind: "hooks";
+	agent: HookAgent;
 }
 
 export type Field = ValueField | HooksField;
@@ -98,7 +99,8 @@ export const PAGES: Page[] = [
 			{ label: "復元する行数", hint: "1つのターミナルにつき 100〜10000 行", at: ["session", "scrollbackLines"], kind: "number", min: 100, max: 10000 },
 			{ label: "起動時に開くフォルダー", hint: "空欄か、存在しないフォルダーなら、前回のフォルダー", at: ["workspace"], kind: "text", placeholder: "前回のフォルダー" },
 			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
-			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks" },
+			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks", agent: "claude" },
+			{ label: "Codex CLI の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Codex のフック（~/.codex/hooks.json）と notify（~/.codex/config.toml）に登録します。フックは Codex の /hooks で信頼すると動きます", kind: "hooks", agent: "codex" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},

@@ -579,6 +579,173 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}
 	});
 
+	await check("terminal-find", async () => {
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		// Three matching lines, then enough lines to push them into the scrollback.
+		// The command line itself must not match: the shell computes "42" and
+		// appends the last full-width character from a variable.
+		terminal.send(
+			isWindows
+				? `$z='索'; 1..3 | % { "tf$(6*7)q $_ 全角検$z" }; 1..200; echo "tfend$(6*7)"\r`
+				: `z=索; for i in 1 2 3; do echo "tf$((6*7))q $i 全角検$z"; done; seq 1 200; echo tfend$((6*7))\r`,
+		);
+		await until("search lines printed", () => terminal.output().includes("tfend42"), 15_000);
+		await sleep(300);
+		// Cmd+F (Ctrl+Shift+F) pressed in the terminal reaches its find, as in a file.
+		expect(layout.activeView === terminal, "the terminal is not the focused tab");
+		const findKey = new KeyboardEvent("keydown", { key: isMac ? "f" : "F", code: "KeyF", metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true });
+		(terminal.inputElement() ?? terminal.el).dispatchEvent(findKey);
+		expect(findKey.defaultPrevented, "the find shortcut was not taken as a shortcut in the terminal");
+		const bar = terminal.el.querySelector<HTMLElement>(".find-bar");
+		const input = terminal.el.querySelector<HTMLInputElement>(".find-input");
+		expect(bar && input && !bar.hidden, "the terminal find bar did not open");
+		expect(document.activeElement === input, "the find box did not take the keyboard");
+		const finder = terminal.finder;
+		const counter = () => bar.querySelector(".find-count")?.textContent ?? "";
+		/** The current match is the selection, and its row is on screen. */
+		const shown = (index: number, text: string) => {
+			const current = finder.current();
+			expect(current, `no current match (${counter()})`);
+			expect(current.match === finder.matches()[index], `match ${index + 1} is not the current one (${counter()})`);
+			expect(current.selected === text, `the selection is ${JSON.stringify(current.selected)}, not ${JSON.stringify(text)}`);
+			expect(current.viewRow >= 0 && current.viewRow < current.rows, `match ${index + 1} is not scrolled into view (row ${current.viewRow} of ${current.rows})`);
+			return current;
+		};
+
+		// Several matches, case-insensitive, all in the scrollback; next and previous wrap around.
+		const many = await finder.search("TF42Q");
+		expect(many === 3, `expected 3 matches for "TF42Q", got ${many}`);
+		const rows = finder.matches().map((match) => match.row);
+		expect(rows[0]! < rows[1]! && rows[1]! < rows[2]!, `matches are not in order: rows ${rows.join(", ")}`);
+		expect(counter() === "1 / 3", `the counter reads "${counter()}"`);
+		shown(0, "tf42q");
+		// The button, clicked as a user does: the click bubbles to the document,
+		// where ghostty-web drops the selection unless the bar keeps it.
+		// (It does so only when the mouse went down outside the terminal, as here.)
+		const next = bar.querySelector<HTMLElement>('[title^="次へ"]')!;
+		for (const type of ["mousedown", "mouseup", "click"]) next.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+		expect(counter() === "2 / 3", `after next the counter reads "${counter()}"`);
+		shown(1, "tf42q");
+		finder.step(-1);
+		finder.step(-1);
+		expect(counter() === "3 / 3", `previous from the first match did not wrap (${counter()})`);
+		shown(2, "tf42q");
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+		expect(counter() === "1 / 3", `Enter on the last match did not wrap to the first (${counter()})`);
+		shown(0, "tf42q");
+		// Enter that confirms an IME conversion does not move: flagged as composing,
+		// or (WebKit, after compositionend) only marked with keyCode 229.
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+		const confirm = new KeyboardEvent("keydown", { key: "Enter" });
+		Object.defineProperty(confirm, "keyCode", { value: 229 });
+		input.dispatchEvent(confirm);
+		expect(counter() === "1 / 3", `the Enter that confirms a conversion moved to another match (${counter()})`);
+
+		// What is typed or pasted in the box stays there: none of it reaches the shell.
+		const typed = "tfbox" + "typed";
+		for (const key of typed) input.dispatchEvent(new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true }));
+		const pasteData = new DataTransfer();
+		pasteData.setData("text/plain", typed);
+		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasteData, bubbles: true, cancelable: true }));
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: typed, bubbles: true }));
+		terminal.send(isWindows ? 'echo "tfprobe$(1+1)"\r' : "echo tfprobe$((1+1))\r");
+		await until("probe after typing in the box", () => terminal.output().includes("tfprobe2"), 10_000);
+		expect(!terminal.output().includes(typed), "text typed or pasted in the find box reached the shell");
+
+		// Nothing found, then output brings two matches: Shift+Enter collects them
+		// again and steps back to the last one (not forward to the first).
+		expect((await finder.search("tfzero")) === 0, "text not printed yet was found");
+		terminal.send(isWindows ? "echo ('tfze'+'ro1'); echo ('tfze'+'ro2')\r" : "echo tfze''ro1; echo tfze''ro2\r");
+		await until("two matches printed", () => terminal.output().includes("tfzero2"), 10_000);
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+		expect(counter() === "2 / 2", `Shift+Enter after an empty search went to "${counter()}", not the last match`);
+
+		// Full-width text: each character takes two cells, and the second reads as empty.
+		const wide = await finder.search("角検索");
+		expect(wide === 3, `expected 3 matches for "角検索", got ${wide}`);
+		const firstWide = shown(0, "角検索");
+		expect(firstWide.match.end - firstWide.match.start === 5, `"角検索" covers cells ${firstWide.match.start}-${firstWide.match.end}, not six cells`);
+		workspaces.switchTo(first);
+		await shot("terminal-find");
+
+		// The alternate screen (vim, less): the line it shows is found once and
+		// selected. Not on Windows: the check switches with
+		// printf, and how ConPTY passes the alternate screen on is not verified
+		// (see docs/platforms.md).
+		let alternate = "alternate screen skipped on Windows";
+		if (!isWindows) {
+			terminal.send("printf '\\033[?1049h\\033[2J\\033[Htf%salt\\n' $((6*7))\r");
+			try {
+				await until("text on the alternate screen", () => terminal.screenText().includes("tf42alt"), 10_000);
+				const onAlternate = await finder.search("TF42");
+				expect(onAlternate === 1, `on the alternate screen "TF42" matched ${onAlternate} times, not just the line shown`);
+				shown(0, "tf42");
+				alternate = "the alternate screen searched alone";
+			} finally {
+				terminal.send("printf '\\033[?1049l'\r");
+			}
+			await sleep(300);
+		}
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		expect(bar.hidden && finder.current() === null, "Escape did not close the bar and drop the match");
+		expect(document.activeElement === terminal.inputElement(), "closing the bar did not give the keyboard back to the terminal");
+		// Typed, then closed at once: the pending search must not run and select a match afterwards.
+		terminal.find?.();
+		input.value = "tf42q";
+		input.dispatchEvent(new Event("input"));
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		await sleep(400);
+		expect(bar.hidden && finder.current() === null, "a search typed just before closing ran after the bar closed");
+
+		// Each pane's terminal has its own search; Cmd+F follows the focused pane.
+		const panes = layout.paneCount;
+		const paneOf = (view: TerminalTab) => view.el.closest<HTMLElement>(".pane")!;
+		layout.split("row");
+		const other = layout.activeView as TerminalTab | null;
+		try {
+			expect(other && other !== terminal && other.kind === "terminal", "splitting did not open a second terminal");
+			await withTimeout(other.whenReady, 30_000, "split terminal ready");
+			paneOf(terminal).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			layout.activeView?.find?.();
+			expect((await terminal.finder.search("tf42q")) === 3, "the first terminal lost its matches");
+			paneOf(other).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			expect(layout.activeView === other, "the other pane did not take focus");
+			layout.activeView.find?.();
+			const otherInput = other.el.querySelector<HTMLInputElement>(".find-input");
+			expect(otherInput && document.activeElement === otherInput, "Cmd+F in the other pane did not open its own find bar");
+			const elsewhere = await other.finder.search("tf42q");
+			expect(elsewhere === 0, `the other terminal found ${elsewhere} matches for text only the first printed`);
+			expect(other.el.querySelector(".find-count")?.textContent === "0 件", "no matches is not reported as 0 件");
+			expect(counter() === "1 / 3" && !bar.hidden, `the first terminal's search changed when the other searched (${counter()})`);
+			paneOf(terminal).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			layout.activeView?.find?.();
+			expect(document.activeElement === input, "Cmd+F back in the first pane did not focus its find bar");
+			await until("search again on reopening", () => counter() === "1 / 3", 3000);
+		} finally {
+			if (other && other !== terminal) layout.closeView(other);
+			terminal.finder.close();
+		}
+		expect(layout.paneCount === panes, `closing the split left ${layout.paneCount} panes`);
+
+		// A full scrollback: every keystroke in the box reads all of it again.
+		const lines = boot.config.terminal.scrollback + 200;
+		terminal.send(isWindows ? `1..${lines}; echo "tfull$(6*7)"\r` : `seq 1 ${lines}; echo tfull$((6*7))\r`);
+		await until("scrollback filled", () => terminal.output().includes("tfull42"), 60_000);
+		await sleep(300);
+		const started = performance.now();
+		const none = await terminal.finder.search("no-such-text-here");
+		const fullMs = Math.round(performance.now() - started);
+		terminal.finder.close();
+		expect(none === 0, `found ${none} matches for text that was never printed`);
+		// ghostty-web keeps a few hundred lines with the default setting (it is a
+		// size, not a line count). Generous ceiling: this guards against regressions.
+		const scanned = terminal.finder.scanned();
+		expect(scanned >= 300, `only ${scanned} lines were searched after printing ${lines}`);
+		expect(fullMs < 500, `searching ${scanned} lines took ${fullMs} ms`);
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
+	});
+
 	await check("encoding", async () => {
 		// 1. The shell must be told it is on a UTF-8 terminal even when the app
 		//    was started without LANG (from Finder), or Japanese turns into
@@ -1277,7 +1444,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(JSON.stringify(read) === '{"keys":{"closeTab":["cmd+e"]}}', `config file filter kept ${JSON.stringify(read)}`);
 		expect(boot.configError === null, `smoke run reports a config problem: ${boot.configError}`);
 		// Smoke runs show sample data: they never report (or touch) the user's Claude Code settings.
-		expect((await api.agentHooks()).claude === false, "agent hooks report the user's Claude Code settings in a smoke run");
+		const hooks = await api.agentHooks();
+		expect(hooks.claude === false && hooks.codex === false, `agent hooks report the user's own Claude Code / Codex settings in a smoke run: ${JSON.stringify(hooks)}`);
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
 		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
@@ -1710,9 +1878,108 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
 	});
 
+	await check("codex-state", async () => {
+		expect(second, "no second workspace");
+		// The hook script is POSIX only, and nothing is registered on Windows (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (the agent hook is a shell script)";
+		const { workspace } = second;
+		// Registration, into the made-up $CODEX_HOME of scripts/smoke.mjs (twice: the second changes nothing).
+		const result = await api.smokeCodexHooks();
+		expect(result.written[0]?.length === 2 && result.written[1]?.length === 0, `registration wrote ${JSON.stringify(result.written)}`);
+		expect(result.registered, "registered hooks are not recognised as registered");
+		for (const kept of ["# my Codex settings (keep this comment)", 'model = "gpt-5.5"', "notifications = true # inline comment", '[hooks.state."/somewhere/hooks.json:stop:0:0"]', 'trusted_hash = "sha256:0123"', '[profiles.fast]\nmodel = "gpt-5.5-mini"']) {
+			expect(result.config.includes(kept), `config.toml lost ${JSON.stringify(kept)}:\n${result.config}`);
+		}
+		const argv = result.notify as string[];
+		expect(
+			Array.isArray(argv) && argv.length === 5 && argv[0]!.endsWith("/agent-hook.sh") && argv[1] === "codex" && argv[2] === "notify" && argv[3]!.endsWith("/prev-notify.sh") && argv[4] === "--from-codex",
+			`notify is ${JSON.stringify(argv)}`,
+		);
+		const events = result.hooks.hooks ?? {};
+		for (const event of ["UserPromptSubmit", "PostToolUse", "PermissionRequest", "Stop", "SessionEnd"]) {
+			expect(events[event]?.some((entry) => entry.hooks?.some((hook) => /agent-hook\.sh'? codex \w+$/.test(hook.command ?? ""))), `hooks.json has no hook for ${event}`);
+		}
+		expect(events.Stop?.[0]?.hooks?.[0]?.command === "echo user-hook", "the user's own Stop hook was not kept first");
+		// Codex just installed: no folder, no config.toml, no hooks.json yet.
+		const fresh = await api.smokeCodexHooks(true);
+		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
+		const freshNotify = fresh.notify as string[];
+		expect(Array.isArray(freshNotify) && freshNotify.length === 3 && freshNotify[2] === "notify", `notify in a new config.toml is ${JSON.stringify(freshNotify)}`);
+
+		// Two panes in the background workspace: only the one Codex reports from changes.
+		workspaces.switchTo(workspace);
+		workspace.layout.split("row");
+		const paneA = second.terminal;
+		const paneB = await until("a second terminal", () => workspaces.terminals(workspace).find((view) => view !== paneA));
+		let row = "";
+		let setsidChecked = "a hook without a terminal (setsid) -> only pane B";
+		try {
+			await withTimeout(paneB.whenReady, 30_000, "second pane ready");
+			workspaces.switchTo(first);
+			await sleep(300);
+			const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+			const tail = (pane: TerminalTab) => JSON.stringify(pane.output().slice(-300));
+			// What Codex runs after a turn: the notify command, with its JSON appended (in the terminal Codex runs in).
+			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": "t1", "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
+			// Two turns, 4 s apart (with notify alone nothing comes between them): each is a notice.
+			const notify = [...argv, payload].map(quote).join(" ");
+			const noticesFrom = (pane: TerminalTab) => workspaces.notifications.notices.filter((each) => each.view === pane).length;
+			const earlier = noticesFrom(paneA); // the Claude Code checks above report from this terminal too
+			paneA.send(`${notify}; sleep 4; ${notify}; sleep 10\r`);
+			await until("pane A reports done", () => paneA.status?.agentState?.agent === "codex" && paneA.status.agentState.state === "done");
+			await sleep(500);
+			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
+			await until("the user's own notify command ran", () => paneA.output().includes('PREV-NOTIFY[--from-codex {"type":"agent-turn-complete"'));
+			const attention = workspace.layout.attentionViews();
+			expect(attention.includes(paneA) && !attention.includes(paneB), "the reporting pane is not the only one marked");
+			const notice = workspaces.notifications.latestUnread(workspace);
+			expect(notice?.view === paneA && notice.body === "Codex の応答が終わりました", `notice: ${JSON.stringify(notice && { body: notice.body, fromA: notice.view === paneA })}`);
+			row = await until("the sidebar shows Codex's state", () => {
+				const text = [...document.querySelectorAll(".workspace")].find((each) => !each.classList.contains("active"))?.querySelector(".workspace-meta.status")?.textContent ?? "";
+				return text.includes("Codex · 完了") ? text : null;
+			});
+			await until("the second turn is a notice too", () => noticesFrom(paneA) === earlier + 2, 10_000).catch((error: Error) => {
+				throw new Error(`${error.message} (${noticesFrom(paneA) - earlier} notices, state ${JSON.stringify(paneA.status?.agentState)}, pane A: ${tail(paneA)})`);
+			});
+			expect(noticesFrom(paneB) === 0, "pane B has a notice of pane A's");
+			// What a Codex hook runs: in a session of its own, without a terminal (Codex
+			// starts hooks with setsid), with the hook's JSON on stdin. It must still reach pane B.
+			const setsid =
+				"import os,subprocess,sys; pid=os.fork(); " +
+				'(os.setsid(), os._exit(subprocess.run(sys.argv[1:], input=b"{}").returncode)) if pid==0 else os.waitpid(pid,0)';
+			// python3 stands in for setsid (not on macOS); without it this part is skipped.
+			paneB.send(`if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(argv[0]!)} codex waiting; echo hook-''ran; sleep 8; else echo no-''python3; fi\r`);
+			const python = await until("the hook ran or python3 is missing", () => (tail(paneB).includes("hook-ran") ? "yes" : tail(paneB).includes("no-python3") ? "no" : null));
+			if (python === "no") setsidChecked = "a hook without a terminal not checked (no python3)";
+			else {
+				try {
+					await until("pane B reports waiting", () => paneB.status?.agentState?.agent === "codex" && paneB.status.agentState.state === "waiting");
+				} catch (error) {
+					throw new Error(`${(error as Error).message}; pane B: ${tail(paneB)}`);
+				}
+			}
+			expect(paneA.status?.agentState?.state === "done", `pane A changed to ${JSON.stringify(paneA.status?.agentState)}`);
+			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
+			workspaces.notifications.forget((each) => each.owner === workspace);
+			workspaces.switchTo(workspace);
+			await until("the row leads with Codex's state", () =>
+				document.querySelector(".workspace.active .workspace-line")?.querySelector(".workspace-meta.status")?.textContent?.includes("Codex · 入力待ち"),
+			);
+			await shot("sidebar-codex");
+			workspaces.switchTo(first);
+			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
+		} finally {
+			paneB.send("\x03exit\r");
+			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
+		}
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+	});
+
 	await check("notifications", async () => {
 		expect(second, "no second workspace");
 		const { workspace, terminal: shell } = second;
+		// The agent checks above leave notices of their own: start from none.
+		workspaces.notifications.forget(() => true);
 		workspaces.switchTo(first); // the notifying terminal is now in the background
 		await sleep(300);
 		shell.send(
