@@ -1130,7 +1130,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect((await api.agentHooks()).claude === false, "agent hooks report the user's Claude Code settings in a smoke run");
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
-		panel.querySelector<HTMLElement>('.settings-tab[data-page="browser"]')?.click();
+		const browserTab = panel.querySelector<HTMLElement>('.settings-tab[data-page="browser"]');
+		expect(browserTab, "settings have no ブラウザー page");
+		browserTab.click();
+		expect(
+			panel.querySelector<HTMLInputElement>('input[aria-label="ショートカット"]')?.value === boot.config.browser.shortcuts.join(", "),
+			"the ブラウザー page does not show the shortcuts",
+		);
 		await shot("settings-browser");
 		panel.querySelector<HTMLElement>(".settings-tab")?.click();
 		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
@@ -1585,6 +1591,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await shot("browser-start");
 		expect(!blank.el.querySelector("electrobun-webview, iframe"), "a native page was created for an empty tab");
 		closeFront();
+		// The cards follow the setting: one site gives one card, named after it.
+		const savedShortcuts = boot.config.browser.shortcuts;
+		boot.config.browser.shortcuts = ["example.com/docs"];
+		try {
+			const single = workspaces.openBrowser(first);
+			await sleep(100);
+			const names = [...single.el.querySelectorAll(".browser-start-card-title")].map((card) => card.textContent);
+			expect(names.length === 1 && names[0] === "example.com", `start page cards after changing the setting: ${JSON.stringify(names)}`);
+			closeFront();
+		} finally {
+			boot.config.browser.shortcuts = savedShortcuts;
+		}
 		// The page is opened with an overlay already up: it must stay hidden once
 		// Electrobun has created the native view, and come back when it closes.
 		overlayOpened();
@@ -1601,6 +1619,26 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			}
 		} finally {
 			overlayClosed();
+		}
+		// Likewise a tab put behind another before its page has started.
+		const behind = workspaces.openBrowser(first, `${location.origin}/index.css`);
+		// A new tab opens in the same pane, in front of it.
+		const cover = workspaces.openBrowser(first);
+		try {
+			expect(behind.el.offsetWidth === 0, "the new tab did not cover the starting one");
+			await withTimeout(behind.loaded, 25_000, "background browser navigation");
+			const native = behind.el.querySelector("electrobun-webview") as (HTMLElement & { hidden: boolean; webviewId: number | null }) | null;
+			if (native) {
+				await until("native view created", () => native.webviewId !== null, 10_000);
+				await sleep(100);
+				expect(native.hidden === true, "a page hidden behind another tab while it started was shown");
+			}
+		} finally {
+			first.layout.revealView(cover);
+			closeFront();
+			first.layout.revealView(behind);
+			closeFront();
+			first.layout.revealView(view!);
 		}
 		expect(/^https?:\/\//.test(url), `navigation reported "${url}" instead of a URL`);
 		const address = view.el.querySelector<HTMLInputElement>(".address")?.value ?? "";
@@ -1622,7 +1660,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(sandboxed === true, `the page is not sandboxed (sandbox=${sandboxed})`);
 		}
 		closeFront();
-		return `start page with ${cards.length} shortcut cards; ${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed, hidden under an overlay opened during start-up" : ""}`;
+		return `start page with ${cards.length} shortcut cards; ${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed, hidden under an overlay and behind another tab during start-up" : ""}`;
 	});
 
 	await check("terminal-hidden", async () => {
