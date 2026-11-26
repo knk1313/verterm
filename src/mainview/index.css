@@ -99,6 +99,11 @@ body.mac .titlebar { height: 38px; }
 .workspace-title { display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--text); }
 .workspace-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-meta { display: flex; align-items: center; gap: 4px; margin-top: 2px; font: 11.5px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The two lines under the title: fixed height, each item cut with an ellipsis when it does not fit. */
+.workspace-line { display: flex; align-items: center; gap: 8px; height: 17px; margin-top: 2px; font: 11.5px/17px var(--mono); white-space: pre; overflow: hidden; }
+.workspace-line > * { flex: 0 1 auto; min-width: 0; margin-top: 0; }
+.workspace-line > .chip { flex: none; }
+.workspace-line > .cwd { display: block; }
 .workspace-icon { display: grid; place-items: center; flex: none; }
 .workspace-icon svg { width: 11px; height: 11px; }
 .workspace-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
@@ -111,10 +116,9 @@ body.mac .titlebar { height: 38px; }
 .workspace-meta.status.busy .workspace-icon { animation: pulse 1.2s ease-in-out infinite; }
 .workspace:not(.active) .workspace-meta.status.busy { color: var(--accent); }
 @keyframes pulse { 50% { opacity: 0.35; } }
-.workspace-notice { margin-top: 3px; font-size: 12px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.workspace-notice { font: 12px/17px var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace.active .workspace-notice { color: var(--on-accent); }
 .workspace.active .workspace-dot { background: var(--on-accent); }
-.workspace-meta.ports { flex-wrap: wrap; overflow: visible; }
 
 /* What an agent reports through its hooks. */
 .workspace-meta.status.agent-waiting { color: var(--accent); font-weight: 600; }

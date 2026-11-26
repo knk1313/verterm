@@ -45,6 +45,31 @@ function workspaceRow(
 	const state = reported ? REPORTED[reported.state] : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
 	const statusClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : activity.busy ? ".busy" : "";
 
+	const status = running
+		? h(`span.workspace-meta.status${statusClass}`, null, h("span.workspace-icon", { html: icons.bolt }), `${running} · ${state}`)
+		: null;
+	const notice = unread ? h("span.workspace-notice", null, unread.body || unread.title) : null;
+	const branch = workspace.root.branch
+		? h("span.workspace-meta", null, h("span.workspace-icon", { html: icons.branch }), `${workspace.root.branch}${workspace.git?.files.length ? "*" : ""}`)
+		: null;
+	const present = (...parts: (HTMLElement | null)[]) => parts.filter((part): part is HTMLElement => part !== null);
+	const headline = present(notice ?? status ?? branch);
+	const rest = present(
+		notice ? status : null,
+		notice || status ? branch : null,
+		h("span.workspace-meta.cwd", null, activity.cwd ?? workspace.root.display),
+		...activity.ports.map((port) =>
+			h("button.chip", { title: `http://localhost:${port} を内蔵ブラウザーで開く`, onClick: stop(() => hooks.openBrowser(`http://localhost:${port}`)) }, `:${port}`),
+		),
+		pr
+			? h(
+					"button.chip",
+					{ title: `${pr.title}（${pr.draft ? "下書き" : pr.state === "OPEN" ? "オープン" : pr.state === "MERGED" ? "マージ済み" : "クローズ"}）`, onClick: stop(() => hooks.openBrowser(pr.url)) },
+					`PR #${pr.number}`,
+				)
+			: null,
+	);
+
 	const row = h(
 		`div.workspace${active ? ".active" : ""}`,
 		{ title: `${workspace.root.path}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}` },
@@ -54,45 +79,11 @@ function workspaceRow(
 			unread ? h("span.workspace-dot") : null,
 			h("span", null, workspace.layout.activeView?.title ?? workspace.root.display),
 		),
-		running
-			? h(
-					`div.workspace-meta.status${statusClass}`,
-					null,
-					h("span.workspace-icon", { html: icons.bolt }),
-					`${running} · ${state}`,
-				)
-			: null,
-		unread ? h("div.workspace-notice", null, unread.body || unread.title) : null,
-		workspace.root.branch
-			? h(
-					"div.workspace-meta",
-					null,
-					h("span.workspace-icon", { html: icons.branch }),
-					`${workspace.root.branch}${workspace.git?.files.length ? "*" : ""}`,
-				)
-			: null,
-		h("div.workspace-meta", null, activity.cwd ?? workspace.root.display),
-		pr
-			? h(
-					"div.workspace-meta",
-					null,
-					h("button.chip", { title: pr.title, onClick: stop(() => hooks.openBrowser(pr.url)) }, `PR #${pr.number}`),
-					pr.draft ? "下書き" : pr.state === "OPEN" ? "オープン" : pr.state === "MERGED" ? "マージ済み" : "クローズ",
-				)
-			: null,
-		activity.ports.length
-			? h(
-					"div.workspace-meta.ports",
-					null,
-					...activity.ports.map((port) =>
-						h(
-							"button.chip",
-							{ title: `http://localhost:${port} を内蔵ブラウザーで開く`, onClick: stop(() => hooks.openBrowser(`http://localhost:${port}`)) },
-							`:${port}`,
-						),
-					),
-				)
-			: null,
+		// Every row is three lines tall, whatever it has to say: the title, the
+		// most pressing thing (a notice, else what is running, else the branch),
+		// and the rest on one line.
+		h("div.workspace-line", null, ...(headline.length > 0 ? headline : [" "])),
+		h("div.workspace-line", null, ...rest),
 		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.close(workspace)) }),
 	);
 	row.addEventListener("click", () => manager.switchTo(workspace));
