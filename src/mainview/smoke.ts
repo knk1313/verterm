@@ -667,6 +667,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 		expect(bar.hidden && finder.current() === null, "Escape did not close the bar and drop the match");
 		expect(document.activeElement === terminal.inputElement(), "closing the bar did not give the keyboard back to the terminal");
+		// Typed, then closed at once: the pending search must not run and select a match afterwards.
+		terminal.find?.();
+		input.value = "tf42q";
+		input.dispatchEvent(new Event("input"));
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		await sleep(400);
+		expect(bar.hidden && finder.current() === null, "a search typed just before closing ran after the bar closed");
 
 		// Each pane's terminal has its own search; Cmd+F follows the focused pane.
 		const panes = layout.paneCount;
@@ -708,9 +715,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const fullMs = Math.round(performance.now() - started);
 		terminal.finder.close();
 		expect(none === 0, `found ${none} matches for text that was never printed`);
-		// Generous ceiling: this guards against regressions, not jitter on CI.
+		// ghostty-web keeps a few hundred lines with the default setting (it is a
+		// size, not a line count). Generous ceiling: this guards against regressions.
 		const scanned = terminal.finder.scanned();
-		expect(fullMs < 3000, `searching ${scanned} lines took ${fullMs} ms`);
+		expect(scanned >= 300, `only ${scanned} lines were searched after printing ${lines}`);
+		expect(fullMs < 500, `searching ${scanned} lines took ${fullMs} ms`);
 		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
 	});
 

@@ -74,6 +74,7 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 	let current = -1;
 	let generation = 0;
 	let query = "";
+	let timer = 0;
 
 	const go = (delta: number) => {
 		if (query && engine.stale?.()) {
@@ -106,6 +107,7 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 	};
 
 	const close = () => {
+		clearTimeout(timer); // a search typed just before closing must not run afterwards
 		generation++;
 		total = 0;
 		query = "";
@@ -114,7 +116,6 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		options.onClose?.();
 	};
 
-	let timer = 0;
 	input.addEventListener("input", () => {
 		clearTimeout(timer);
 		timer = window.setTimeout(() => void search(input.value), 120);
