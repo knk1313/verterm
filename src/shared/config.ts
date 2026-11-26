@@ -235,6 +235,22 @@ export interface TerminalStatus {
 	ports: number[];
 }
 
+/**
+ * JSON text frames on a terminal's WebSocket, server -> view. (The shell's
+ * output itself travels as binary frames.)
+ */
+export type TerminalServerMessage =
+	| { type: "ready"; backend: string }
+	| { type: "exit"; code: number | null }
+	| { type: "error"; message: string }
+	| { type: "notify"; title: string; body: string }
+	| { type: "status"; status: TerminalStatus };
+
+/** JSON text frames on a terminal's WebSocket, view -> server. */
+export type TerminalClientMessage =
+	| { type: "input"; data: string }
+	| { type: "resize"; cols: number; rows: number };
+
 export interface GitFileStatus {
 	path: string;
 	/** M modified, A added, D deleted, R renamed, U conflict, ? untracked. */

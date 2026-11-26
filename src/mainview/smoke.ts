@@ -6,6 +6,7 @@
 // starting with "smoke-" and removed at the end.
 
 import { configOverrides, type ClientBootstrap, type SmokeReport } from "../shared/config";
+import { hexChannels } from "../shared/color";
 import { api, ConflictError } from "./api";
 import { rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
@@ -101,7 +102,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await until("shell output", () => terminal.output().includes("GREEN_42"), 30_000);
 		const canvas = terminal.el.querySelector("canvas");
 		expect(canvas && canvas.width > 0, "terminal canvas was not created");
-		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height})`;
+		// These patches fall back silently to ghostty-web's own behaviour if its
+		// private fields change (an upgrade); only this check would notice.
+		const hooked = terminal.hooked();
+		expect(hooked.render && hooked.recolor && hooked.copy, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
+		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place`;
 	});
 
 	await check("terminal-input", async () => {
@@ -689,14 +694,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const other = formatChord("cmd+shift+d", false);
 		expect(mac === "⇧⌘D" && other === "Ctrl+Shift+Alt+D", `shortcut labels are "${mac}" / "${other}"`);
 		const before = textScale();
-		const columns = () => terminal.el.querySelector("canvas")!.width;
 		workspaces.switchTo(first);
 		zoomText(1);
 		const scaled = getComputedStyle(document.documentElement).getPropertyValue("--zoom").trim();
 		expect(textScale() > before && Number(scaled) === textScale(), `text scale is ${textScale()} (css ${scaled})`);
 		zoomText(0);
 		expect(textScale() === 1, "text scale did not reset");
-		void columns;
 		return `shortcut labels ${mac} / ${other}; text zoom ${before} -> ${scaled} -> 1`;
 	});
 
@@ -820,7 +823,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const row = sidebar.search.el.querySelector<HTMLElement>(".search-match");
 		expect(row, "result row was not rendered");
 		row.click();
-		const view = await until("result opens in the editor", () => {
+		await until("result opens in the editor", () => {
 			const front = layout.activeView;
 			return front?.path === "smoke-dir/smoke-renamed.md" ? front : null;
 		});
@@ -829,7 +832,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(selected === marker, `the match is not selected (selection="${selected}")`);
 		closeFront();
 		sidebar.show("files");
-		void view;
 		return `1 match in ${result.files[0]!.path}:${result.files[0]!.matches[0]!.line}, opened at the match (selection="${selected}")`;
 	});
 
@@ -867,8 +869,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const shell = second.terminal;
 		await withTimeout(shell.whenReady, 30_000, "second pty ready");
 		if (isWindows) {
-			// See src/bun/process-info.ts: no process inspection on Windows.
-			return "skipped on Windows (working directory needs OSC 7 / 9;9 from the shell)";
+			// See src/bun/process-info.ts: no process inspection on Windows, so
+			// the shell's own OSC 9;9 (Windows Terminal style) is the only way the
+			// working directory reaches Green. (On macOS the next `ps`/`lsof` poll
+			// overrides a reported directory, so this is only checked here.)
+			const report = (path: string) => `Write-Host -NoNewline "$([char]27)]9;9;${path}$([char]7)"\r`;
+			await sleep(400);
+			shell.send(report(`${boot.root.path}\\docs`));
+			await until("cwd follows OSC 9;9", () => /[\\/]docs$/.test(shell.status?.cwdPath ?? ""));
+			shell.send(report(boot.root.path));
+			return "working directory follows OSC 9;9 from the shell (no `cd` tracking on Windows)";
 		}
 		await sleep(400);
 		shell.send("cd docs\r");
@@ -908,22 +918,26 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(second, "no second workspace");
 		const shell = second.terminal;
 		// What ~/.green/agent-hook.sh prints from an agent's hook; `sleep` stands in for the agent.
-		const report = (state: string) =>
+		// The valid report is followed by malformed ones (a name with a space, an
+		// unknown state), which must change nothing.
+		const reports = ["claude;waiting", "x y;running", "claude;bogus"];
+		const report =
 			isWindows
-				? `Write-Host -NoNewline "$([char]27)]7777;green-agent;claude;${state}$([char]7)"; Start-Sleep 4\r`
-				: `printf '\\033]7777;green-agent;claude;${state}\\007'; sleep 4\r`;
+				? `Write-Host -NoNewline "${reports.map((each) => `$([char]27)]7777;green-agent;${each}$([char]7)`).join("")}"; Start-Sleep 4\r`
+				: `printf '${reports.map((each) => `\\033]7777;green-agent;${each}\\007`).join("")}'; sleep 4\r`;
 		workspaces.switchTo(second.workspace);
-		shell.send(report("waiting"));
+		shell.send(report);
 		await until("agent state reaches the terminal", () => shell.status?.agentState?.state === "waiting");
+		await sleep(500);
+		const state = shell.status?.agentState;
+		expect(state?.agent === "claude" && state.state === "waiting", `malformed reports changed the state to ${JSON.stringify(state)}`);
 		const row = await until("sidebar shows the state", () => {
 			const text = document.querySelector(".workspace.active .workspace-meta.status")?.textContent ?? "";
 			return text.includes("入力待ち") ? text : null;
 		});
-		// Malformed or unknown reports change nothing.
 		await sleep(4500);
-		shell.send(isWindows ? `Write-Host -NoNewline "$([char]27)]7777;green-agent;x y;running$([char]7)"\r` : "printf '\\033]7777;green-agent;x y;running\\007'\r");
 		if (!isWindows) await until("state is dropped back at the prompt", () => shell.status?.agentState === null, 12_000);
-		return `sidebar row "${row}"${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
+		return `sidebar row "${row}"; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
 	await check("notifications", async () => {
@@ -945,11 +959,25 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(workspaces.notifications.jumpToUnread(), "nothing to jump to");
 		expect(workspaces.current === workspace, "jump did not switch workspace");
 		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);
+		// The other notification forms: a ConEmu progress report (not a message),
+		// OSC 777 with a title (ended by ESC \ instead of BEL), and kitty's OSC 99.
+		const sequences = ["\x1b]9;4;1;50\x07", "\x1b]777;notify;T;smoke-777\x1b\\", "\x1b]99;i=1;smoke-99\x07"];
+		shell.send(
+			isWindows
+				? `Write-Host -NoNewline "${sequences.map((each) => [...each].map((ch) => (ch < " " ? `$([char]${ch.charCodeAt(0)})` : ch)).join("")).join("")}"\r`
+				: `printf '${sequences.map((each) => each.replace(/\x1b/g, "\\033").replace(/\x07/g, "\\007").replace(/\\$/, "\\\\")).join("")}'\r`,
+		);
+		const notices = () => workspaces.notifications.notices.filter((notice) => notice.owner === workspace);
+		await until("OSC 99 notification", () => notices().some((notice) => notice.body === "smoke-99"));
+		const titled = notices().find((notice) => notice.body === "smoke-777");
+		expect(titled?.title === "T", `OSC 777 gave ${JSON.stringify(titled && { title: titled.title, body: titled.body })}`);
+		const progress = notices().filter((notice) => notice.body.includes("4;1;50"));
+		expect(progress.length === 0, "a progress report (OSC 9;4) became a notification");
 		// Leaving the shell closes its tab, like cmux.
 		shell.send("exit\r");
 		await until("tab closes when the shell exits", () => workspaces.terminals(workspace).length === 0, 8000);
 		workspaces.close(workspace);
-		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; `exit` closed the tab";
+		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; OSC 777 (title + body) and OSC 99 notify, OSC 9;4 progress does not; `exit` closed the tab";
 	});
 
 	await check("browser", async () => {
@@ -975,6 +1003,91 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}
 		closeFront();
 		return `${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed" : ""}`;
+	});
+
+	await check("terminal-hidden", async () => {
+		// A hidden terminal draws nothing (src/mainview/terminal-render.ts), but
+		// everything it printed meanwhile must be on screen once it is shown.
+		const background = hexChannels(boot.config.theme.background);
+		/** Share of the canvas that is not the background colour (sampled). */
+		const ink = () => {
+			const canvas = terminal.el.querySelector("canvas")!;
+			const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+			let inked = 0;
+			let total = 0;
+			for (let at = 0; at < data.length; at += 64) {
+				total++;
+				if (Math.abs(data[at]! - background[0]) + Math.abs(data[at + 1]! - background[1]) + Math.abs(data[at + 2]! - background[2]) > 48) inked++;
+			}
+			return inked / Math.max(1, total);
+		};
+		const percent = (share: number) => `${Math.round(share * 100)}%`;
+		const clear = isWindows ? "Clear-Host\r" : "printf '\\033[H\\033[2J'\r";
+		workspaces.switchTo(first);
+		first.layout.revealView(terminal);
+		terminal.send(clear);
+		await sleep(600);
+		// Showing the workspace repaints it whole, even if the window itself is
+		// hidden or covered at the moment (then nothing else draws).
+		workspaces.switchTo(first);
+		const cleared = ink();
+		expect(cleared < 0.15, `the cleared screen is ${percent(cleared)} inked`);
+		const extra = workspaces.create(boot.root); // the first workspace, and its terminal, are now hidden
+		expect(terminal.el.offsetWidth === 0, "the first workspace's terminal is still visible");
+		// A screenful and more of reverse-video blanks, then a marker.
+		terminal.send(
+			isWindows
+				? 'Write-Host ("$([char]27)[7m" + (" " * 20000) + "$([char]27)[0m"); echo "hidden-$(6*7)"\r'
+				: "printf '\\033[7m%20000s\\033[0m\\n' ''; echo hidden-$((6*7))\r",
+		);
+		await until("output while hidden", () => terminal.output().includes("hidden-42"), 15_000);
+		await sleep(600);
+		const whileHidden = ink();
+		workspaces.switchTo(first);
+		workspaces.close(extra.workspace);
+		const shown = await until("drawn when shown again", () => {
+			const share = ink();
+			return share > 0.5 ? share : 0;
+		}, 5000).catch(() => ink());
+		const screen = terminal.screenText();
+		terminal.send(clear);
+		expect(whileHidden < 0.15, `the hidden terminal was drawn (${percent(whileHidden)} of the canvas inked)`);
+		expect(shown > 0.5, `output from while it was hidden is not drawn (${percent(shown)} of the canvas inked)`);
+		expect(screen.includes("hidden-42"), "the output is not on the screen");
+		return `nothing drawn while hidden (${percent(whileHidden)}); all of it drawn when shown (${percent(shown)})`;
+	});
+
+	await check("terminal-cleanup", async () => {
+		// Closing a terminal tab, or its whole workspace, must end the shell.
+		// Not on Windows: `kill -0` and `$$` are POSIX shell (see docs/platforms.md).
+		if (isWindows) return "skipped on Windows (checked with POSIX shell commands)";
+		const extra = workspaces.create(boot.root);
+		extra.workspace.layout.newTerminal();
+		const [kept, closed] = workspaces.terminals(extra.workspace);
+		expect(kept && closed, "the second terminal tab did not open");
+		const pidOf = async (shell: TerminalTab) => {
+			await withTimeout(shell.whenReady, 30_000, "pty ready");
+			await sleep(300);
+			shell.send("echo pid=$$\r");
+			return Number(await until("shell pid", () => /pid=(\d+)/.exec(shell.output())?.[1]));
+		};
+		/** Asked from the first workspace's shell; waits up to 10 s for the process to go. */
+		let probes = 0;
+		const running = async (pid: number, wait: boolean) => {
+			const tag = `probe${++probes}-${pid}`;
+			const loop = wait ? `for i in $(seq 1 50); do kill -0 ${pid} 2>/dev/null || break; sleep 0.2; done; ` : "";
+			terminal.send(`${loop}kill -0 ${pid} 2>/dev/null; echo "${tag}=$((100+$?))"\r`);
+			const status = await until(`process ${pid}`, () => new RegExp(`${tag}=(\\d+)`).exec(terminal.output())?.[1], 20_000);
+			return status === "100";
+		};
+		const [keptPid, closedPid] = [await pidOf(kept), await pidOf(closed)];
+		expect(await running(closedPid, false), `the probe does not see the running shell ${closedPid}`);
+		extra.workspace.layout.closeView(closed);
+		expect(!(await running(closedPid, true)), `the shell of a closed tab is still running (pid ${closedPid})`);
+		workspaces.switchTo(first);
+		workspaces.close(extra.workspace);
+		expect(!(await running(keptPid, true)), `the shell of a closed workspace is still running (pid ${keptPid})`);
+		return `closing a tab ended its shell (pid ${closedPid}); closing the workspace ended the other (pid ${keptPid})`;
 	});
 
 	await check("panes", async () => {

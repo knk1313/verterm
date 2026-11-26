@@ -2,12 +2,14 @@
 //   server -> view : binary frames (raw PTY output)
 //                    JSON text frames: ready / exit / error / notify / status
 //   view -> server : JSON text frames: input / resize
+// (The JSON shapes are TerminalServerMessage / TerminalClientMessage in
+// src/shared/config.ts, shared with src/mainview/terminal.ts.)
 //
 // Besides relaying bytes, this keeps a live picture of each terminal (working
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import type { GreenConfig, TerminalStatus } from "../shared/config";
+import type { GreenConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import { inspectShells, processInfoSupported } from "./process-info";
@@ -20,9 +22,15 @@ export interface TerminalSocketData {
 	cwd: string;
 	session: PtySession | null;
 	closed: boolean;
+	/** Frames held back while the socket's send buffer is full (see deliver). */
+	backlog: (string | Uint8Array)[];
+	backlogBytes: number;
 }
 
 type Socket = ServerWebSocket<TerminalSocketData>;
+
+/** A message from the view before validation: any field of any of its kinds, each possibly missing or of another type. */
+type Unchecked<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
 
 interface Terminal {
 	socket: Socket;
@@ -44,6 +52,8 @@ const IDLE_AFTER_MS = 8000;
 const PORTS_EVERY = 2;
 /** A foreground command counts as busy for this long after its last output. */
 const BUSY_WINDOW_MS = 2500;
+/** Most output kept back for a view that is not reading (on top of Bun's own send buffer). */
+const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
 
 const clamp = (value: number, min: number, max: number, fallback: number) =>
 	Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback;
@@ -51,7 +61,7 @@ const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
 export function terminalSocketData(cwd: string, cols: unknown, rows: unknown): TerminalSocketData {
-	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false };
+	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0 };
 }
 
 function chooseShell(config: GreenConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -86,9 +96,34 @@ export function terminalSocketHandler(
 	let lastActivityAt = Date.now();
 	let lastPollAt = 0;
 
-	const send = (socket: Socket, message: unknown) => {
-		if (!socket.data.closed) socket.send(JSON.stringify(message));
+	// Bun's send() drops a frame (and returns 0) once more than the socket's
+	// backpressureLimit (16 MB by default) is waiting to go out. The PTY cannot
+	// be paused, so rather than lose output, a refused frame and everything
+	// after it (to keep the order) wait here until the socket drains.
+	const flush = (socket: Socket) => {
+		const { data } = socket;
+		while (data.backlog.length > 0 && !data.closed) {
+			const frame = data.backlog[0]!;
+			if (socket.send(frame) === 0) return; // still full: wait for the next drain
+			data.backlog.shift();
+			data.backlogBytes -= frame.length;
+		}
 	};
+	const deliver = (socket: Socket, frame: string | Uint8Array) => {
+		const { data } = socket;
+		if (data.closed) return;
+		if (data.backlog.length === 0 && socket.send(frame) !== 0) return;
+		if (data.backlogBytes + frame.length > MAX_BACKLOG_BYTES) {
+			// The view has stopped reading altogether; do not grow without bound.
+			console.error("[green] terminal output dropped: the view is not reading it");
+			return;
+		}
+		data.backlog.push(frame);
+		data.backlogBytes += frame.length;
+		flush(socket);
+	};
+
+	const send = (socket: Socket, message: TerminalServerMessage) => deliver(socket, JSON.stringify(message));
 
 	const setCwd = (terminal: Terminal, path: string | null) => {
 		if (!path) return;
@@ -175,7 +210,7 @@ export function terminalSocketHandler(
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
-				send(socket, { type: "ready", backend: session.backend, shell: shell.shell });
+				send(socket, { type: "ready", backend: session.backend });
 				pushStatus(terminal);
 
 				const whole = new Utf8Chunker();
@@ -184,7 +219,7 @@ export function terminalSocketHandler(
 					// Never send half of a multi-byte character (see Utf8Chunker).
 					const chunk = whole.push(raw);
 					if (chunk.length === 0) return;
-					socket.send(chunk);
+					deliver(socket, chunk);
 					terminal.lastOutputAt = Date.now();
 					lastActivityAt = terminal.lastOutputAt;
 					for (const event of terminal.scanner.feed(chunk)) {
@@ -212,7 +247,7 @@ export function terminalSocketHandler(
 		message(socket, message) {
 			const session = socket.data.session;
 			if (typeof message !== "string" || !session) return;
-			let parsed: { type?: string; data?: string; cols?: number; rows?: number };
+			let parsed: Unchecked<TerminalClientMessage>;
 			try {
 				parsed = JSON.parse(message);
 			} catch {
@@ -225,8 +260,13 @@ export function terminalSocketHandler(
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
 			}
 		},
+		drain(socket) {
+			flush(socket);
+		},
 		close(socket) {
 			socket.data.closed = true;
+			socket.data.backlog = [];
+			socket.data.backlogBytes = 0;
 			socket.data.session?.kill();
 			untrack(socket);
 		},

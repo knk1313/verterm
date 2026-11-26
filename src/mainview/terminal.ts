@@ -8,7 +8,7 @@
 
 import { init, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
-import type { ClientBootstrap, TerminalStatus } from "../shared/config";
+import type { ClientBootstrap, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
@@ -28,6 +28,12 @@ export interface TerminalTab extends TabView {
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
+	/**
+	 * Which of our patches into ghostty-web's private fields took effect (for
+	 * tests): the on-demand drawing, re-theming a running terminal, the copy
+	 * correction. Each silently falls back to the library's behaviour otherwise.
+	 */
+	hooked(): { render: boolean; recolor: boolean; copy: boolean };
 	whenReady: Promise<string>;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
@@ -82,7 +88,7 @@ export function createTerminalTab(
 	});
 	whenReady.catch(() => {});
 
-	const send = (message: unknown) => {
+	const send = (message: TerminalClientMessage) => {
 		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
 
@@ -164,34 +170,28 @@ export function createTerminalTab(
 		socket = files.ptySocket(term.cols, term.rows, startDirectory);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
-				const message = JSON.parse(event.data) as {
-					type: string;
-					backend?: string;
-					code?: number;
-					message?: string;
-					title?: string;
-					body?: string;
-					status?: TerminalStatus;
-				};
-				if (message.type === "status" && message.status) {
-					view.status = message.status;
-					hooks.onStatus(view, message.status);
-					return;
-				}
-				if (message.type === "notify") {
-					hooks.onNotify(view, message.title ?? "", message.body ?? "");
-					return;
-				}
-				if (message.type === "ready") {
-					resolveReady(message.backend ?? "");
-					// The grid may have been resized while the socket was connecting.
-					if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
-				} else if (message.type === "exit") {
-					exited = true;
-					hooks.onExit(view, message.code ?? null);
-				} else if (message.type === "error") {
-					term?.write(`\r\n\x1b[31m[Green] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
-					rejectReady(new Error(message.message));
+				const message = JSON.parse(event.data) as TerminalServerMessage;
+				switch (message.type) {
+					case "status":
+						view.status = message.status;
+						hooks.onStatus(view, message.status);
+						break;
+					case "notify":
+						hooks.onNotify(view, message.title, message.body);
+						break;
+					case "ready":
+						resolveReady(message.backend);
+						// The grid may have been resized while the socket was connecting.
+						if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
+						break;
+					case "exit":
+						exited = true;
+						hooks.onExit(view, message.code);
+						break;
+					case "error":
+						term?.write(`\r\n\x1b[31m[Green] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
+						rejectReady(new Error(message.message));
+						break;
 				}
 				return;
 			}
@@ -236,6 +236,11 @@ export function createTerminalTab(
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
+		hooked: () => ({
+			render: renderer !== null,
+			recolor: typeof (term?.renderer as unknown as { rgbToCSS?: unknown } | undefined)?.rgbToCSS === "function",
+			copy: input?.copyHooked ?? false,
+		}),
 		screenText() {
 			if (!term) return "";
 			const buffer = term.buffer.active;
@@ -277,7 +282,8 @@ export function createTerminalTab(
 				});
 			} else {
 				refit();
-				renderer?.poke();
+				// Nothing is drawn while a terminal is hidden (see terminal-render.ts).
+				renderer?.redraw();
 			}
 		},
 		focus() {

@@ -8,7 +8,11 @@
 // This replaces that loop with a demand-driven one: full frame rate for a
 // short while after any activity (output, typing, mouse, scrolling), a slow
 // heartbeat for the cursor blink while visible, and nothing at all while the
-// terminal is hidden.
+// terminal is hidden (a background tab or workspace, or a hidden window).
+// Output that arrives meanwhile only updates the terminal's state; the WASM
+// side keeps the changed rows marked until they are drawn, and the whole
+// screen is repainted when the terminal is shown again (redraw() from the
+// tab's onShow, and here when the window comes back).
 //
 // It reaches into ghostty-web's private fields, which is why the package is
 // pinned to an exact version. If those fields are not there (a different
@@ -29,7 +33,7 @@ interface Internals {
 export interface RenderDriver {
 	/** Something changed: draw at full rate for a moment. */
 	poke(): void;
-	/** Repaint every cell (the colours changed), not just the rows that changed. */
+	/** Repaint every cell (the colours changed, or it is back on screen), not just the rows that changed. */
 	redraw(): void;
 	dispose(): void;
 }
@@ -62,9 +66,10 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 			internals.cursorMoveEmitter?.fire();
 		}
 	};
+	const hidden = () => host.offsetWidth === 0 || document.hidden;
 	const loop = () => {
 		frame = 0;
-		if (disposed) return;
+		if (disposed || hidden()) return;
 		draw();
 		if (performance.now() < activeUntil) frame = requestAnimationFrame(loop);
 	};
@@ -77,8 +82,18 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 	};
 
 	const heartbeat = setInterval(() => {
-		if (host.offsetWidth > 0 && !document.hidden) schedule();
+		if (!hidden()) schedule();
 	}, HEARTBEAT_MS);
+	const redraw = () => {
+		const { renderer, wasmTerm } = internals;
+		if (renderer && wasmTerm) renderer.render(wasmTerm, true, internals.viewportY, term, internals.scrollbarOpacity ?? 1);
+		poke();
+	};
+	// The window was minimised or covered: nothing was drawn meanwhile.
+	const onVisibility = () => {
+		if (!hidden()) redraw();
+	};
+	document.addEventListener("visibilitychange", onVisibility);
 
 	// Anything the user does over the terminal can change what it shows
 	// (selection, link hover, scrollbar, typing).
@@ -89,14 +104,11 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 
 	return {
 		poke,
-		redraw() {
-			const { renderer, wasmTerm } = internals;
-			if (renderer && wasmTerm) renderer.render(wasmTerm, true, internals.viewportY, term, internals.scrollbarOpacity ?? 1);
-			poke();
-		},
+		redraw,
 		dispose() {
 			disposed = true;
 			clearInterval(heartbeat);
+			document.removeEventListener("visibilitychange", onVisibility);
 			cancelAnimationFrame(frame);
 			for (const name of events) host.removeEventListener(name, poke);
 			for (const subscription of subscriptions) subscription.dispose();

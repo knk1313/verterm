@@ -12,6 +12,8 @@ import type { Terminal } from "ghostty-web";
 export interface TerminalInput {
 	focus(): void;
 	dispose(): void;
+	/** ghostty-web's own copy-on-select goes through fixWideSpacing (private API; for tests). */
+	copyHooked: boolean;
 }
 
 // Characters that occupy two terminal cells: CJK, kana, Hangul, full-width
@@ -28,7 +30,7 @@ export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$
 
 export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: { background: string; text: string }): TerminalInput {
 	const input = term.textarea;
-	if (!input) return { focus: () => term.focus(), dispose: () => {} };
+	if (!input) return { focus: () => term.focus(), dispose: () => {}, copyHooked: false };
 
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
@@ -131,6 +133,7 @@ export function attachTerminalInput(term: Terminal, host: HTMLElement, colors: {
 
 	return {
 		focus: () => input.focus({ preventScroll: true }),
+		copyHooked: Boolean(selection && copyToClipboard),
 		dispose() {
 			cursorMoved.dispose();
 			input.removeEventListener("compositionstart", onStart);
