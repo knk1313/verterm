@@ -139,7 +139,12 @@ function inputControl(editor: SettingsEditor, field: ValueField, value: unknown,
 	if (field.kind === "list" || (field.kind === "text" && field.at[1] === "fontFamily")) input.classList.add("wide");
 	input.addEventListener("change", () => {
 		const raw = input.value.trim();
-		if (field.kind === "list") return set(raw.split(",").map((item) => item.trim()).filter(Boolean));
+		if (field.kind === "list") {
+			const items = raw.split(",").map((item) => item.trim()).filter(Boolean);
+			// Too many: keep the first ones, and say so (the box shows them after the redraw).
+			if (field.maxItems !== undefined && items.length > field.maxItems) toast(`「${field.label}」は ${field.maxItems} つまでです。先頭の ${field.maxItems} つにしました`);
+			return set(items.slice(0, field.maxItems));
+		}
 		if (field.kind === "number" || field.kind === "delay") {
 			const number = Math.round(Number(raw));
 			const range = field.min !== undefined && field.max !== undefined ? `${field.min}〜${field.max} の数` : "数";

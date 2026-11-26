@@ -39,6 +39,8 @@ export interface TerminalTab extends TabView {
 	 * correction. Each silently falls back to the library's behaviour otherwise.
 	 */
 	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
+	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
+	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
 	/** Find in the screen and scrollback (⌘F). */
 	finder: TerminalFind;
@@ -297,6 +299,11 @@ export function createTerminalTab(
 			copy: input?.copyHooked ?? false,
 			wideGlyphs: glyphsCentred,
 		}),
+		selectionColors: () => {
+			// Read from the renderer's private theme: the colours really used for drawing.
+			const drawn = (term?.renderer as unknown as { theme?: { selectionBackground?: string; selectionForeground?: string } } | undefined)?.theme;
+			return drawn?.selectionBackground && drawn.selectionForeground ? { background: drawn.selectionBackground, foreground: drawn.selectionForeground } : null;
+		},
 		screenText() {
 			if (!term) return "";
 			const buffer = term.buffer.active;
