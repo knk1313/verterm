@@ -564,6 +564,99 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}
 	});
 
+	await check("terminal-find", async () => {
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		// Three matching lines, then enough lines to push them into the scrollback.
+		// The command line itself must not match: the shell computes "42" and
+		// appends the last full-width character from a variable.
+		terminal.send(
+			isWindows
+				? `$z='索'; 1..3 | % { "tf$(6*7)q $_ 全角検$z" }; 1..200; echo "tfend$(6*7)"\r`
+				: `z=索; for i in 1 2 3; do echo "tf$((6*7))q $i 全角検$z"; done; seq 1 200; echo tfend$((6*7))\r`,
+		);
+		await until("search lines printed", () => terminal.output().includes("tfend42"), 15_000);
+		await sleep(300);
+		// Cmd+F reaches the focused tab the same way as in a file.
+		expect(layout.activeView === terminal, "the terminal is not the focused tab");
+		layout.activeView.find?.();
+		const bar = terminal.el.querySelector<HTMLElement>(".find-bar");
+		const input = terminal.el.querySelector<HTMLInputElement>(".find-input");
+		expect(bar && input && !bar.hidden, "the terminal find bar did not open");
+		expect(document.activeElement === input, "the find box did not take the keyboard");
+		const finder = terminal.finder;
+		const counter = () => bar.querySelector(".find-count")?.textContent ?? "";
+		/** The current match is the selection, and its row is on screen. */
+		const shown = (index: number, text: string) => {
+			const current = finder.current();
+			expect(current, `no current match (${counter()})`);
+			expect(current.match === finder.matches()[index], `match ${index + 1} is not the current one (${counter()})`);
+			expect(current.selected === text, `the selection is ${JSON.stringify(current.selected)}, not ${JSON.stringify(text)}`);
+			expect(current.viewRow >= 0 && current.viewRow < current.rows, `match ${index + 1} is not scrolled into view (row ${current.viewRow} of ${current.rows})`);
+			return current;
+		};
+
+		// Several matches, case-insensitive, all in the scrollback; next and previous wrap around.
+		const many = await finder.search("TF42Q");
+		expect(many === 3, `expected 3 matches for "TF42Q", got ${many}`);
+		const rows = finder.matches().map((match) => match.row);
+		expect(rows[0]! < rows[1]! && rows[1]! < rows[2]!, `matches are not in order: rows ${rows.join(", ")}`);
+		expect(counter() === "1 / 3", `the counter reads "${counter()}"`);
+		shown(0, "tf42q");
+		finder.step(1);
+		expect(counter() === "2 / 3", `after next the counter reads "${counter()}"`);
+		shown(1, "tf42q");
+		finder.step(-1);
+		finder.step(-1);
+		expect(counter() === "3 / 3", `previous from the first match did not wrap (${counter()})`);
+		shown(2, "tf42q");
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+		expect(counter() === "1 / 3", `Enter on the last match did not wrap to the first (${counter()})`);
+		shown(0, "tf42q");
+
+		// Full-width text: each character takes two cells, and the second reads as empty.
+		const wide = await finder.search("角検索");
+		expect(wide === 3, `expected 3 matches for "角検索", got ${wide}`);
+		const firstWide = shown(0, "角検索");
+		expect(firstWide.match.end - firstWide.match.start === 5, `"角検索" covers cells ${firstWide.match.start}-${firstWide.match.end}, not six cells`);
+		workspaces.switchTo(first);
+		await shot("terminal-find");
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		expect(bar.hidden && finder.current() === null, "Escape did not close the bar and drop the match");
+		expect(document.activeElement === terminal.inputElement(), "closing the bar did not give the keyboard back to the terminal");
+
+		// Each pane's terminal has its own search; Cmd+F follows the focused pane.
+		const panes = layout.paneCount;
+		const paneOf = (view: TerminalTab) => view.el.closest<HTMLElement>(".pane")!;
+		layout.split("row");
+		const other = layout.activeView as TerminalTab | null;
+		try {
+			expect(other && other !== terminal && other.kind === "terminal", "splitting did not open a second terminal");
+			await withTimeout(other.whenReady, 30_000, "split terminal ready");
+			paneOf(terminal).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			layout.activeView?.find?.();
+			expect((await terminal.finder.search("tf42q")) === 3, "the first terminal lost its matches");
+			paneOf(other).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			expect(layout.activeView === other, "the other pane did not take focus");
+			layout.activeView.find?.();
+			const otherInput = other.el.querySelector<HTMLInputElement>(".find-input");
+			expect(otherInput && document.activeElement === otherInput, "Cmd+F in the other pane did not open its own find bar");
+			const elsewhere = await other.finder.search("tf42q");
+			expect(elsewhere === 0, `the other terminal found ${elsewhere} matches for text only the first printed`);
+			expect(other.el.querySelector(".find-count")?.textContent === "0 件", "no matches is not reported as 0 件");
+			expect(counter() === "1 / 3" && !bar.hidden, `the first terminal's search changed when the other searched (${counter()})`);
+			paneOf(terminal).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			layout.activeView?.find?.();
+			expect(document.activeElement === input, "Cmd+F back in the first pane did not focus its find bar");
+			await until("search again on reopening", () => counter() === "1 / 3", 3000);
+		} finally {
+			if (other && other !== terminal) layout.closeView(other);
+			terminal.finder.close();
+		}
+		expect(layout.paneCount === panes, `closing the split left ${layout.paneCount} panes`);
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; each pane searches its own terminal`;
+	});
+
 	await check("encoding", async () => {
 		// 1. The shell must be told it is on a UTF-8 terminal even when the app
 		//    was started without LANG (from Finder), or Japanese turns into

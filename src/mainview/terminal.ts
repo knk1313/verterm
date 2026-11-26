@@ -18,6 +18,7 @@ import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
+import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { onTextScale, textScale } from "./zoom";
 
 let wasmReady: Promise<void> | null = null;
@@ -39,6 +40,8 @@ export interface TerminalTab extends TabView {
 	 */
 	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
 	whenReady: Promise<string>;
+	/** Find in the screen and scrollback (⌘F). */
+	finder: TerminalFind;
 	/** Latest working directory / process / ports reported by the server. */
 	status: TerminalStatus | null;
 }
@@ -85,6 +88,8 @@ export function createTerminalTab(
 	let exited = false;
 	let paneFocused = false;
 	let log = "";
+	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
+	let written = 0;
 	const decoder = new TextDecoder();
 	let resolveReady!: (backend: string) => void;
 	let rejectReady!: (error: Error) => void;
@@ -224,6 +229,7 @@ export function createTerminalTab(
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
 			term?.write(bytes);
+			written++;
 			renderer?.poke();
 			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
 		});
@@ -252,12 +258,22 @@ export function createTerminalTab(
 		if (paneFocused) input.focus();
 	};
 
+	const finder = createTerminalFind(
+		el,
+		() => term,
+		() => written,
+		() => renderer?.redraw(),
+		{ onClose: () => input?.focus() },
+	);
+
 	const view: TerminalTab = {
 		kind: "terminal",
 		title,
 		icon: icons.terminal,
 		el,
 		whenReady,
+		finder,
+		find: () => finder.open(),
 		status: null,
 		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory }),
 		// Closing the tab ends whatever runs in the foreground (an agent, a dev
@@ -308,6 +324,7 @@ export function createTerminalTab(
 		// scrollback is dropped on our side.
 		clear() {
 			term?.clear();
+			written++;
 			renderer?.poke();
 			send({ type: "input", data: "\x0c" });
 		},
