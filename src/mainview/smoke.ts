@@ -202,6 +202,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// terminal.ts). Print more lines than the setting: a line well back must still be there.
 		const setting = boot.config.terminal.scrollback;
 		const printed = setting + 100;
+		// historyText() reads at most MAX_SCROLLBACK_LINES (the restore cap), so look no further back.
 		const back = Math.min(setting, MAX_SCROLLBACK_LINES) - 500;
 		terminal.send(isWindows ? `1..${printed} | % { "sbl-$_" }\r` : `seq -f 'sbl-%g' 1 ${printed}\r`);
 		await until("lines printed", () => terminal.historyText()?.includes(`sbl-${printed}`), 60_000);

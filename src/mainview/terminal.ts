@@ -29,14 +29,16 @@ const SCROLLBACK_SAVE_MS = 5000;
 /**
  * ghostty-web's `scrollback` is not a line count but a size in bytes (Ghostty's
  * scrollback-limit): the default 10000 kept only about 1100 lines at 80
- * columns. A kept line takes about 13 bytes per column (measured with
- * ghostty-web 0.4.0; a little more for small sizes, which are kept in whole
- * pages), so the setting's lines become the bytes they need 200 columns wide:
+ * columns. A kept line takes about 13 bytes per column with large sizes and
+ * up to 20 with small ones, which are kept in whole pages (measured with
+ * ghostty-web 0.4.0: at 200 columns, 14 bytes kept 766 of 1000 lines, 18 kept
+ * 1240). So the setting's lines become 18 bytes per column, 200 columns wide:
  * narrower terminals keep more lines than asked, none up to 200 columns keeps
- * fewer. Capped at 256 MiB per terminal, so a huge setting cannot exhaust the
- * WebView's memory.
+ * fewer. Capped at 256 MiB per terminal (about 74,000 lines at 200 columns),
+ * so a huge setting cannot exhaust the WebView's memory. (Unrelated to
+ * MAX_SCROLLBACK_LINES, which caps the text kept across restarts.)
  */
-const SCROLLBACK_BYTES_PER_LINE = 200 * 14;
+const SCROLLBACK_BYTES_PER_LINE = 200 * 18;
 const SCROLLBACK_MAX_BYTES = 256 * 1024 * 1024;
 const scrollbackBytes = (lines: number) => Math.min(Math.max(0, Math.round(lines)) * SCROLLBACK_BYTES_PER_LINE, SCROLLBACK_MAX_BYTES);
 
