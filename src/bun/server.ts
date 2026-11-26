@@ -97,7 +97,13 @@ const PAGE_CSP = [
 
 async function serveStatic(viewsDir: string, pathname: string): Promise<Response> {
 	const base = resolve(viewsDir);
-	const target = resolve(base, pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1)));
+	let name: string;
+	try {
+		name = pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1));
+	} catch {
+		return fail(400, "bad path"); // a stray "%" (e.g. a relative image in a Markdown preview)
+	}
+	const target = resolve(base, name);
 	if (!target.startsWith(base + sep)) return fail(403, "forbidden");
 	const file = Bun.file(target);
 	if (!(await file.exists())) return fail(404, "not found");

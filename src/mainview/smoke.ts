@@ -288,13 +288,21 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await until("zoom reset", () => Math.abs(widthOf() - fitted) < 2, 5000);
 		await until("page redrawn after zoom", () => view.el.querySelector('.pdf-page[data-page="1"] canvas'), 10_000);
 		// A page far out of view gives its canvas back, and gets it again on return.
-		while (widthOf() < fitted * 4) {
+		// "Far" is past the observer's 600 px margin (viewers/pdf.ts), so zoom in
+		// until a page is taller than the view plus that margin: in a small
+		// window (CI) the fitted page is small, and a fixed factor is not enough.
+		const scroller = view.el.querySelector<HTMLElement>(".pdf-page")!.parentElement!;
+		const pageOne = () => view.el.querySelector<HTMLElement>('.pdf-page[data-page="1"]');
+		while (pageOne()!.offsetHeight < scroller.clientHeight + 800) {
 			const before = widthOf();
 			view.zoom?.(1);
-			await until("zoom in further", () => widthOf() > before, 5000);
+			const grew = await until("zoom in further", () => widthOf() > before, 5000).then(() => true, () => false);
+			if (!grew) break; // at the largest zoom
 		}
-		const scroller = view.el.querySelector<HTMLElement>(".pdf-page")!.parentElement!;
-		const pageOne = () => view.el.querySelector('.pdf-page[data-page="1"]');
+		expect(
+			pageOne()!.offsetHeight >= scroller.clientHeight + 800,
+			`a page (${pageOne()!.offsetHeight}px) cannot be zoomed past the ${scroller.clientHeight}px view and its margin`,
+		);
 		scroller.scrollTop = 0;
 		await until("page 1 text layer", () => pageOne()?.querySelector("canvas") && pageOne()?.querySelector(".textLayer"), 10_000);
 		scroller.scrollTop = scroller.scrollHeight;
