@@ -140,11 +140,64 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.send("echo  ime=");
 		await sleep(400);
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-		input.value = "にほんご";
-		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "にほんご", bubbles: true }));
-		await sleep(50);
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
+		input.value = "あ「A」さ";
+		input.setSelectionRange(input.value.length, input.value.length);
+		const metrics = terminal.fontMetrics();
+		expect(metrics, "terminal renderer has no font metrics");
+		input.style.left = `${host.clientWidth - metrics.charWidth * 3}px`;
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
+		await sleep(50);
+		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
+		const inputStyle = getComputedStyle(input);
+		const compositionStyle = composition && getComputedStyle(composition);
+		// Computed styles quote family names and add spaces after commas; compare the names alone.
+		const family = (value: string) => value.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")).join(",");
+		expect(
+			compositionStyle?.display === "flex" &&
+				family(compositionStyle.fontFamily) === family(inputStyle.fontFamily) &&
+				family(inputStyle.fontFamily) === family(metrics.fontFamily) &&
+				inputStyle.fontSize === `${metrics.fontSize}px` &&
+				compositionStyle.fontSize === `${metrics.fontSize}px` &&
+				inputStyle.lineHeight === `${metrics.charHeight}px` &&
+				compositionStyle.lineHeight === `${metrics.charHeight}px`,
+			`composition text does not match the terminal input font metrics (${compositionStyle?.fontFamily} / ${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize}, line ${inputStyle.lineHeight}/${compositionStyle?.lineHeight} vs ${metrics.charHeight}px)`,
+		);
+		const spans = [...(composition?.querySelectorAll(":scope > span:not(.terminal-ime-caret)") ?? [])] as HTMLElement[];
+		const widths = spans.map((span) => span.getBoundingClientRect().width);
+		expect(
+			spans.length === 5 &&
+				widths.every((width, index) => Math.abs(width - metrics.charWidth * (index === 2 ? 1 : 2)) < 1),
+			`composition advances do not match renderer cells (${widths.join(", ")}px; cell=${metrics.charWidth}px)`,
+		);
+		expect(spans.every((span) => getComputedStyle(span).textDecorationLine.includes("underline")), "composition underline is missing");
+		expect(
+			composition &&
+				composition.getBoundingClientRect().right <= host.getBoundingClientRect().right + 1 &&
+				composition.scrollWidth > composition.clientWidth,
+			"composition did not stay within the right terminal edge or expose horizontal overflow",
+		);
+		input.dispatchEvent(new Event("scroll"));
+		await sleep(20);
+		const caret = composition?.querySelector<HTMLElement>(".terminal-ime-caret");
+		expect(
+			composition &&
+				composition.scrollLeft > 0 &&
+				Math.abs(composition.scrollLeft - (composition.scrollWidth - composition.clientWidth)) < 1,
+			`composition did not scroll to its end (${composition?.scrollLeft}/${(composition?.scrollWidth ?? 0) - (composition?.clientWidth ?? 0)})`,
+		);
+		const caretBox = caret?.getBoundingClientRect();
+		const compositionBox = composition?.getBoundingClientRect();
+		expect(
+			caret &&
+				Math.abs(Number.parseFloat(caret.style.left) - 9 * metrics.charWidth) < 0.5 &&
+				caretBox &&
+				compositionBox &&
+				caretBox.left >= compositionBox.left &&
+				caretBox.right <= compositionBox.right + 1,
+			"composition caret is not visible at the input selection",
+		);
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語", bubbles: true }));
@@ -243,7 +296,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition matches renderer cells and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
