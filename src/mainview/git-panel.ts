@@ -1,19 +1,10 @@
 // Sidebar panel: files changed against HEAD. Click a file (or Enter) to see
 // its diff; double-click (or Shift+Enter) opens the file itself.
 
-import type { GitFileStatus, GitStatus } from "../shared/config";
+import { type GitStatus, gitStatusLabel } from "../shared/config";
 import { h } from "./dom";
 import { iconFor } from "./icons";
 import { baseName, dirName } from "./paths";
-
-const LABELS: Record<GitFileStatus["status"], string> = {
-	M: "変更",
-	A: "追加",
-	D: "削除",
-	R: "名前変更",
-	U: "競合",
-	"?": "未追跡",
-};
 
 export interface GitHost {
 	openDiff(path: string): void;
@@ -61,7 +52,7 @@ export class GitPanel {
 			...status.files.map((file) => {
 				const row = h(
 					"button.git-row",
-					{ type: "button", "data-path": file.path, title: `${file.path} — ${LABELS[file.status]}${file.staged ? "（ステージ済み）" : ""}` },
+					{ type: "button", "data-path": file.path, title: `${file.path} — ${gitStatusLabel(file.status)}${file.staged ? "（ステージ済み）" : ""}` },
 					h("span.tree-icon", { html: iconFor(file.path) }),
 					h("span.git-name", null, baseName(file.path)),
 					h("span.git-dir", null, dirName(file.path)),
