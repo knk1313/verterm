@@ -155,6 +155,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
 
+		// Shift+Enter sends ESC CR (a new line in Claude Code), not a bare CR.
+		// `cat -v` shows the ESC as "^[". Not on Windows (see terminal.ts).
+		let shiftEnter = "skipped on Windows";
+		if (!isWindows) {
+			terminal.send("cat -v\r");
+			await sleep(400);
+			terminal.send("shift-enter=");
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), 10_000);
+			terminal.send("\x03");
+			shiftEnter = "Shift+Enter sends ESC CR";
+		}
+
 		// Copy takes the text selected on the canvas (without the padding cell
 		// after each full-width character); paste types into the shell.
 		// Select by dragging across the visible screen, as a user would (there is
@@ -228,7 +241,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at}), "日本語" reached the shell; copy (${copied.length} chars), paste event handled; bracketed paste reaches PTY on POSIX; ${shiftEnter}`;
 	});
 
 	await check("encoding", async () => {
@@ -1429,7 +1442,52 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(layout.paneCount === before + 2, `expected ${before + 2} panes, got ${layout.paneCount}`);
 		const canvases = layout.el.querySelectorAll(".pane .terminal-host canvas").length;
 		expect(canvases >= 3, `expected 3 terminals, got ${canvases}`);
-		return `split right + down -> ${layout.paneCount} panes, ${layout.tabCount} tabs`;
+		const terminals = layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		await Promise.all(terminals.map((view) => withTimeout(view.whenReady, 30_000, "split terminal ready")));
+		const previousCursorBlink = boot.config.terminal.cursorBlink;
+		boot.config.terminal.cursorBlink = true;
+		const updateCursorBlink = () => {
+			for (const workspace of workspaces.list) {
+				for (const view of workspace.layout.views()) view.configChanged?.();
+			}
+		};
+		updateCursorBlink();
+		const paneFor = (view: TerminalTab) => view.el.closest<HTMLElement>(".pane");
+		let extra: { workspace: Workspace; terminal: TerminalTab } | null = null;
+		try {
+			const focusedTerminal = terminals.find((view) => paneFor(view)?.classList.contains("focused"));
+			const other = terminals.find((view) => paneFor(view) && paneFor(view) !== paneFor(focusedTerminal!));
+			expect(focusedTerminal && other, "expected terminals in separate panes");
+			expect(focusedTerminal.hooked().cursorBlink, "focused terminal cursor is not blinking");
+			paneFor(other)!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+			await sleep(50);
+			expect(other.hooked().cursorBlink, "focused pane cursor is not blinking after switching panes");
+			expect(terminals.every((view) => view === other || !view.hooked().cursorBlink), "an unfocused terminal cursor is blinking");
+
+			paneFor(other)!.querySelector<HTMLElement>('.pane-actions [title="新しいブラウザーのタブ"]')!.click();
+			expect(layout.activeView?.kind === "browser", "the browser tab did not become active");
+			expect(!other.hooked().cursorBlink, "the terminal cursor is blinking while another tab is active");
+			layout.closeActive();
+			expect(layout.activeView === other && other.hooked().cursorBlink, "activating the terminal tab did not restore its cursor blink");
+
+			extra = workspaces.create(boot.root);
+			workspaces.switchTo(first);
+			await withTimeout(extra.terminal.whenReady, 30_000, "background terminal ready");
+			expect(!extra.terminal.hooked().cursorBlink, "an inactive workspace terminal cursor is blinking after startup");
+			expect(document.activeElement !== extra.terminal.inputElement(), "an inactive workspace terminal stole input focus after startup");
+			workspaces.switchTo(extra.workspace);
+			expect(extra.terminal.hooked().cursorBlink, "showing a workspace did not start its terminal cursor blink");
+			workspaces.switchTo(first);
+			expect(!extra.terminal.hooked().cursorBlink, "hiding a workspace did not stop its terminal cursor blink");
+			return `split right + down -> ${layout.paneCount} panes; pane, tab, and workspace focus changes blink only the active terminal`;
+		} finally {
+			if (extra && workspaces.list.includes(extra.workspace)) {
+				workspaces.switchTo(first);
+				workspaces.close(extra.workspace);
+			}
+			boot.config.terminal.cursorBlink = previousCursorBlink;
+			updateCursorBlink();
+		}
 	});
 
 	await check("layout", async () => {
