@@ -1,5 +1,11 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ElectrobunConfig } from "electrobun";
+
+// The build does not load this file with the project as the working
+// directory: anything read here is located from the file itself.
+const PROJECT = dirname(fileURLToPath(import.meta.url));
 
 // pdf.js needs its worker plus CMaps / standard fonts / wasm decoders at
 // runtime (CMaps matter for Japanese PDFs). They are copied from node_modules
@@ -7,11 +13,15 @@ import type { ElectrobunConfig } from "electrobun";
 const PDFJS = "node_modules/pdfjs-dist";
 const VENDOR = "views/mainview/vendor/pdfjs";
 
-/** Copy every file of `from` (project-relative) into `to` (bundle-relative). */
+/**
+ * Copy every file of `from` (project-relative) into `to` (bundle-relative).
+ * A missing folder fails the build: after a dependency update moves it, the
+ * app would otherwise ship without it and only break at runtime.
+ */
 function copyDir(from: string, to: string): Record<string, string> {
 	const out: Record<string, string> = {};
-	if (!existsSync(from)) return out;
-	for (const name of readdirSync(from)) out[`${from}/${name}`] = `${to}/${name}`;
+	if (!existsSync(join(PROJECT, from))) throw new Error(`electrobun.config.ts: ${from} does not exist (run npm install, or update the path)`);
+	for (const name of readdirSync(join(PROJECT, from))) out[`${from}/${name}`] = `${to}/${name}`;
 	return out;
 }
 
@@ -19,11 +29,14 @@ function copyDir(from: string, to: string): Record<string, string> {
 const KATEX = "node_modules/katex/dist";
 const KATEX_VENDOR = "views/mainview/vendor/katex";
 
+// The version lives in package.json only (the app also logs it, src/bun/index.ts).
+const { version } = JSON.parse(readFileSync(join(PROJECT, "package.json"), "utf8")) as { version: string };
+
 export default {
 	app: {
 		name: "Green",
 		identifier: "dev.green.app",
-		version: "0.1.0",
+		version,
 	},
 	build: {
 		mainProcess: "bun",
