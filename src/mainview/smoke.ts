@@ -189,7 +189,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
+				`stty raw -echo min 0 time 30; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'\r`,
 			);
 			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
 			clipboard.setData("text/plain", pasted);
@@ -203,7 +203,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				terminal.send(
-					`stty raw -echo; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane\r`,
+					`stty raw -echo min 0 time 30; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane\r`,
 				);
 				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
 				const ctrlV = new KeyboardEvent("keydown", {
