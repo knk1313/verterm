@@ -605,7 +605,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(rows[0]! < rows[1]! && rows[1]! < rows[2]!, `matches are not in order: rows ${rows.join(", ")}`);
 		expect(counter() === "1 / 3", `the counter reads "${counter()}"`);
 		shown(0, "tf42q");
-		finder.step(1);
+		// The button, clicked as a user does: the click bubbles to the document,
+		// where ghostty-web drops the selection unless the bar keeps it.
+		bar.querySelector<HTMLElement>('[title^="次へ"]')!.click();
 		expect(counter() === "2 / 3", `after next the counter reads "${counter()}"`);
 		shown(1, "tf42q");
 		finder.step(-1);
@@ -615,6 +617,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
 		expect(counter() === "1 / 3", `Enter on the last match did not wrap to the first (${counter()})`);
 		shown(0, "tf42q");
+		// Enter that confirms an IME conversion does not move: flagged as composing,
+		// or (WebKit, after compositionend) only marked with keyCode 229.
+		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true }));
+		const confirm = new KeyboardEvent("keydown", { key: "Enter" });
+		Object.defineProperty(confirm, "keyCode", { value: 229 });
+		input.dispatchEvent(confirm);
+		expect(counter() === "1 / 3", `the Enter that confirms a conversion moved to another match (${counter()})`);
+
+		// What is typed or pasted in the box stays there: none of it reaches the shell.
+		const typed = "tfbox" + "typed";
+		for (const key of typed) input.dispatchEvent(new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true }));
+		const pasteData = new DataTransfer();
+		pasteData.setData("text/plain", typed);
+		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasteData, bubbles: true, cancelable: true }));
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: typed, bubbles: true }));
+		terminal.send(isWindows ? 'echo "tfprobe$(1+1)"\r' : "echo tfprobe$((1+1))\r");
+		await until("probe after typing in the box", () => terminal.output().includes("tfprobe2"), 10_000);
+		expect(!terminal.output().includes(typed), "text typed or pasted in the find box reached the shell");
 
 		// Full-width text: each character takes two cells, and the second reads as empty.
 		const wide = await finder.search("角検索");
@@ -623,6 +643,25 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(firstWide.match.end - firstWide.match.start === 5, `"角検索" covers cells ${firstWide.match.start}-${firstWide.match.end}, not six cells`);
 		workspaces.switchTo(first);
 		await shot("terminal-find");
+
+		// The alternate screen (vim, less): only what it shows is searched, not
+		// the normal screen's scrollback. Not on Windows: the check switches with
+		// printf, and how ConPTY passes the alternate screen on is not verified
+		// (see docs/platforms.md).
+		let alternate = "alternate screen skipped on Windows";
+		if (!isWindows) {
+			terminal.send("printf '\\033[?1049h\\033[2J\\033[Htf%salt\\n' $((6*7))\r");
+			try {
+				await until("text on the alternate screen", () => terminal.screenText().includes("tf42alt"), 10_000);
+				const onAlternate = await finder.search("TF42");
+				expect(onAlternate === 1, `on the alternate screen "TF42" matched ${onAlternate} times, not just the line shown`);
+				shown(0, "tf42");
+				alternate = "the alternate screen searched alone";
+			} finally {
+				terminal.send("printf '\\033[?1049l'\r");
+			}
+			await sleep(300);
+		}
 		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
 		expect(bar.hidden && finder.current() === null, "Escape did not close the bar and drop the match");
 		expect(document.activeElement === terminal.inputElement(), "closing the bar did not give the keyboard back to the terminal");
@@ -670,7 +709,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Generous ceiling: this guards against regressions, not jitter on CI.
 		const scanned = terminal.finder.scanned();
 		expect(fullMs < 3000, `searching ${scanned} lines took ${fullMs} ms`);
-		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
 	});
 
 	await check("encoding", async () => {

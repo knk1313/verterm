@@ -145,6 +145,13 @@ export function createTerminalFind(
 	let shown: TerminalMatch | null = null;
 	let seen = -1;
 	let scanned = 0;
+	// ghostty-web clears the selection on any click outside the terminal (a
+	// document listener), which would drop the match just selected by the
+	// next / previous buttons. Clicks in the find bar stop at the host.
+	const keepSelection = (event: MouseEvent) => {
+		if ((event.target as Element | null)?.closest?.(".find-bar")) event.stopPropagation();
+	};
+	host.addEventListener("click", keepSelection);
 	const bar = createFindUi(
 		host,
 		{
