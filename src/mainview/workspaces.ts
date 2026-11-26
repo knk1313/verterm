@@ -50,6 +50,9 @@ export interface WorkspaceActivity {
 	ports: number[];
 }
 
+/** Reports of the same state closer together than this are one turn (see noticeAgentState). */
+const SAME_TURN_MS = 3000;
+
 const isInside = (path: string, folder: string) =>
 	path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`);
 
@@ -61,7 +64,7 @@ export class WorkspaceManager {
 	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
 	private closeWarned = new Set<Workspace>();
 	/** The last agent state each terminal reported (see noticeAgentState). */
-	private agentStates = new WeakMap<TerminalTab, AgentState["state"] | null>();
+	private agentStates = new WeakMap<TerminalTab, Pick<AgentState, "state" | "since"> | null>();
 
 	constructor(
 		private boot: ClientBootstrap,
@@ -430,12 +433,18 @@ export class WorkspaceManager {
 	 * waits for the user goes through the same path as an OSC 9 notification:
 	 * a notice, and the dot and ring on that terminal's tab and pane only (none
 	 * while the user is looking at it). Once per turn: "waiting" right after
-	 * "done" (Claude Code says so after sitting idle) adds nothing.
+	 * "done" (Claude Code says so after sitting idle) adds nothing, nor does the
+	 * same state reported twice in a moment (Codex's Stop hook and its notify
+	 * command both end a turn). The same state reported again later is a new
+	 * turn: with notify alone, Codex reports "done" after every turn and nothing
+	 * in between.
 	 */
 	private noticeAgentState(workspace: Workspace, terminal: TerminalTab, state: AgentState | null) {
 		const before = this.agentStates.get(terminal) ?? null;
-		this.agentStates.set(terminal, state?.state ?? null);
-		if (!state || state.state === before || state.state === "running" || before === "done") return;
+		this.agentStates.set(terminal, state && { state: state.state, since: state.since });
+		if (!state || state.state === "running" || state.since === before?.since) return;
+		if (before?.state === "done" && state.state === "waiting") return;
+		if (before?.state === state.state && state.since - before.since < SAME_TURN_MS) return;
 		const name = state.agent.replace(/^./, (first) => first.toUpperCase());
 		const body = state.state === "waiting" ? `${name} が入力を待っています` : `${name} の応答が終わりました`;
 		if (this.notifications.add(workspace, terminal, "", body)) workspace.layout.markAttention(terminal, workspace === this.active);

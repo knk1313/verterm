@@ -1581,7 +1581,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const tail = (pane: TerminalTab) => JSON.stringify(pane.output().slice(-300));
 			// What Codex runs after a turn: the notify command, with its JSON appended (in the terminal Codex runs in).
 			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": "t1", "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
-			paneA.send(`${[...argv, payload].map(quote).join(" ")}; sleep 10\r`);
+			// Two turns, 4 s apart (with notify alone nothing comes between them): each is a notice.
+			const notify = [...argv, payload].map(quote).join(" ");
+			const noticesFrom = (pane: TerminalTab) => workspaces.notifications.notices.filter((each) => each.view === pane).length;
+			const earlier = noticesFrom(paneA); // the Claude Code checks above report from this terminal too
+			paneA.send(`${notify}; sleep 4; ${notify}; sleep 10\r`);
 			await until("pane A reports done", () => paneA.status?.agentState?.agent === "codex" && paneA.status.agentState.state === "done");
 			await sleep(500);
 			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
@@ -1594,6 +1598,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				const text = [...document.querySelectorAll(".workspace")].find((each) => !each.classList.contains("active"))?.querySelector(".workspace-meta.status")?.textContent ?? "";
 				return text.includes("Codex · 完了") ? text : null;
 			});
+			await until("the second turn is a notice too", () => noticesFrom(paneA) === earlier + 2, 10_000).catch((error: Error) => {
+				throw new Error(`${error.message} (${noticesFrom(paneA) - earlier} notices, state ${JSON.stringify(paneA.status?.agentState)}, pane A: ${tail(paneA)})`);
+			});
+			expect(noticesFrom(paneB) === 0, "pane B has a notice of pane A's");
 			// What a Codex hook runs: in a session of its own, without a terminal (Codex
 			// starts hooks with setsid), with the hook's JSON on stdin. It must still reach pane B.
 			const setsid =
@@ -1619,7 +1627,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			paneB.send("\x03exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
-		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), the user's notify still ran; a hook without a terminal (setsid) -> only pane B`;
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; a hook without a terminal (setsid) -> only pane B`;
 	});
 
 	await check("notifications", async () => {
