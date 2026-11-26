@@ -132,8 +132,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			host.scrollLeft === 0 && host.scrollTop === 0 && drift < 1,
 			`terminal scrolled as an element (left=${host.scrollLeft}, top=${host.scrollTop}, canvas drift=${drift}px)`,
 		);
-		host.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
-		await sleep(200);
 
 		// IME: the composition box must sit on the cursor, not at the corner,
 		// and the committed text must reach the shell.
