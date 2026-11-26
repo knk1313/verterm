@@ -20,7 +20,7 @@ cmux と同じ割り当てを基本にしています。設定画面の「キー
 | フォルダーを開く | ⌘O | Ctrl+Shift+O |
 | クイックオープン | ⌘P | Ctrl+Shift+P |
 | 全文検索 | ⌘⇧F | Ctrl+Shift+Alt+F |
-| ファイル内検索 | ⌘F | Ctrl+Shift+F |
+| ファイル内検索（ターミナルではスクロールバックも検索） | ⌘F | Ctrl+Shift+F |
 | 保存（エディターの中） | ⌘S | Ctrl+S |
 | 通知の一覧 | ⌘I | Ctrl+Shift+I |
 | 最新の未読通知へ | ⌘⇧U | Ctrl+Shift+Alt+U |
