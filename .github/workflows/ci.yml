@@ -1,8 +1,13 @@
 name: smoke
 
 # Builds verTerm and runs the in-app smoke test (terminal, previews, editing,
-# search, git, notifications, browser, ...) in the real webview on macOS and
-# Windows.
+# search, git, notifications, browser, ...) in the real webview.
+#
+# To keep Actions cheap: types are checked first on Linux, and the smoke test
+# runs only after they pass. A pull request runs the smoke test on Windows only
+# (AGENTS.md has the author run `npm run smoke` on macOS before opening it);
+# macOS runs on pushes to main and on manual runs. Draft pull requests run
+# nothing until they are marked ready for review.
 
 on:
   push:
@@ -21,6 +26,7 @@ on:
       - ".github/workflows/pr-review.yml"
       - ".claude/**"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore:
       - "*.md"
       - "docs/**"
@@ -42,11 +48,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Types do not depend on the OS: check them once, on the cheapest runner.
+  typecheck:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Cache node_modules
+        id: modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'package-lock.json') }}
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
+      - name: Cache Electrobun toolchain
+        uses: actions/cache@v6
+        with:
+          path: ~/.hutch
+          key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hutch.config.ts', 'package-lock.json') }}
+      # Projects the SDK into .hutch/devkit (tsc reads its types).
+      - run: npx electrobun prepare
+      - run: npm run typecheck
+
   smoke:
+    needs: typecheck
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Pull requests: Windows only (macOS is run by hand before opening one).
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -73,11 +108,8 @@ jobs:
           path: ~/.hutch
           key: hutch-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hutch.config.ts', 'package-lock.json') }}
 
-      # Projects the SDK into .hutch/devkit (needed by both tsc and the build).
+      # Projects the SDK into .hutch/devkit (needed by the build).
       - run: npx electrobun prepare
-      # Types do not depend on the OS: check them once.
-      - if: runner.os == 'macOS'
-        run: npm run typecheck
       - name: Smoke test (launches the real app)
         run: node scripts/smoke.mjs
       # The release build (--env=stable, what README tells users to run) is not

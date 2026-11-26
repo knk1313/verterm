@@ -2,7 +2,7 @@
 
 ## 環境ごとの違い
 
-上のスモークテストは、手元の macOS（Apple Silicon）と、GitHub Actions の `macos-latest`・`windows-latest` ですべて通っています。Windows は CI での確認だけで、実機で人が操作しての確認はしていません。
+上のスモークテストは、手元の macOS（Apple Silicon）と、GitHub Actions の `macos-latest`・`windows-latest` ですべて通っています（プルリクエストの CI は `windows-latest` だけで、`macos-latest` は main への push と手動の実行で動きます）。Windows は CI での確認だけで、実機で人が操作しての確認はしていません。
 
 | 項目 | macOS | Windows |
 | --- | --- | --- |
