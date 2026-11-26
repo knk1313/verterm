@@ -130,10 +130,6 @@ export class PaneLayout {
 		return this.focused.active?.view ?? null;
 	}
 
-	get hasAttention(): boolean {
-		return this.panes().some((pane) => pane.tabs.some((tab) => tab.attention));
-	}
-
 	get paneCount(): number {
 		return this.panes().length;
 	}

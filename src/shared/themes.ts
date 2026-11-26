@@ -9,7 +9,6 @@ export interface ThemeColors {
 	/** Id of the preset these colours came from, or "custom" once edited by hand. */
 	preset: string;
 	accent: string;
-	accentSoft: string;
 	background: string;
 	surface: string;
 	surfaceRaised: string;
@@ -50,7 +49,6 @@ function preset(id: string, name: string, background: string, text: string, acce
 		colors: {
 			preset: id,
 			accent,
-			accentSoft: mix(accent, background, 0.25),
 			background,
 			surface: mix(background, "#000000", 0.12),
 			surfaceRaised,
@@ -69,7 +67,6 @@ const green: ThemePreset = {
 	colors: {
 		preset: "green",
 		accent: "#39FF14",
-		accentSoft: "#2FD411",
 		background: "#1e1e1e",
 		surface: "#1b1b1b",
 		surfaceRaised: "#2a2a2a",

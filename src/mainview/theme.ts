@@ -6,7 +6,6 @@ export function applyTheme(config: GreenConfig) {
 	const { theme } = config;
 	const variables: Record<string, string> = {
 		"--accent": theme.accent,
-		"--accent-soft": theme.accentSoft,
 		"--bg": theme.background,
 		"--surface": theme.surface,
 		"--surface-raised": theme.surfaceRaised,

@@ -24,8 +24,6 @@ export interface FileEditor {
 	 */
 	banner: HTMLElement;
 	readonly dirty: boolean;
-	/** False when the file could not be shown as text (binary, too large, unreadable). */
-	readonly editable: boolean;
 	text(): string;
 	/** Replace the whole buffer as an ordinary (undoable) edit. */
 	setText(text: string): void;
@@ -268,9 +266,6 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		banner,
 		get dirty() {
 			return dirty;
-		},
-		get editable() {
-			return view !== null;
 		},
 		text: () => view?.state.doc.toString() ?? "",
 		setText(text) {
