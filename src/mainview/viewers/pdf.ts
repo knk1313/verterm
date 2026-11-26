@@ -77,8 +77,22 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 
 	const scale = () => (zoom === "fit" ? Math.max(0.2, (scroller.clientWidth - 32) / base.width) : zoom);
 
+	// Text extraction in progress, per page: find runs it for every page, and
+	// typing again before it finishes must not start the same work twice.
+	const textJobs = new Map<HTMLElement, Promise<void>>();
+
 	/** Build the selectable text layer of a page (independent of its canvas). */
-	const renderText = async (slot: HTMLElement, pageNumber: number, mine: number) => {
+	const renderText = (slot: HTMLElement, pageNumber: number, mine: number): Promise<void> => {
+		const running = textJobs.get(slot);
+		if (running) return running;
+		const job = buildText(slot, pageNumber, mine).finally(() => {
+			if (textJobs.get(slot) === job) textJobs.delete(slot);
+		});
+		textJobs.set(slot, job);
+		return job;
+	};
+
+	const buildText = async (slot: HTMLElement, pageNumber: number, mine: number) => {
 		if (!doc || slot.querySelector(".textLayer")) return;
 		const page = await doc.getPage(pageNumber);
 		const viewport = page.getViewport({ scale: scale() });
@@ -109,9 +123,11 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
 		}).promise;
 		if (mine !== generation) return;
+		if (pageNumber === 1) resolveFirst({ pages: doc.numPages, ...inspectCanvas(canvas) });
+		// Scrolled away while drawing: drop the canvas (it is drawn again on return).
+		if (!near.has(slot)) return;
 		slot.querySelector("canvas")?.remove();
 		slot.prepend(canvas);
-		if (pageNumber === 1) resolveFirst({ pages: doc.numPages, ...inspectCanvas(canvas) });
 		await renderText(slot, pageNumber, mine);
 	};
 
@@ -138,6 +154,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	// long document adds and removes pages faster than they can be drawn, so
 	// drawing is queued and a page that has scrolled away again is skipped.
 	const wanted = new Set<HTMLElement>();
+	// Pages within reach of the viewport. Only these keep a canvas: a long
+	// document would otherwise hold one bitmap per page it has ever shown.
+	const near = new Set<HTMLElement>();
 	let rendering = 0;
 	const pump = (mine: number) => {
 		while (rendering < RENDER_CONCURRENCY && wanted.size > 0) {
@@ -168,13 +187,24 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		laidOutWidth = scroller.clientWidth;
 		observer?.disconnect();
 		wanted.clear();
+		near.clear();
+		textJobs.clear();
 		const current = scale();
 		observer = new IntersectionObserver(
 			(entries) => {
 				for (const entry of entries) {
 					const slot = entry.target as HTMLElement;
-					if (entry.isIntersecting) wanted.add(slot);
-					else wanted.delete(slot);
+					if (entry.isIntersecting) {
+						near.add(slot);
+						wanted.add(slot);
+					} else {
+						near.delete(slot);
+						wanted.delete(slot);
+						// Release the bitmap; the slot keeps its size (scroll position)
+						// and its text layer (find).
+						slot.querySelector("canvas")?.remove();
+						delete slot.dataset.rendered;
+					}
 				}
 				pump(mine);
 			},

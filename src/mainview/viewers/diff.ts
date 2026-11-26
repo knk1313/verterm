@@ -44,6 +44,8 @@ export function createDiffTab(path: string, ctx: ViewerContext): TabView {
 	const open = h("button.text-btn", { onClick: () => ctx.openFile(path) }, "ファイルを開く");
 	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, `${path}（HEAD との差分）`), open), body);
 	const find = createFindBar(el, () => body);
+	// The watcher re-reads the diff every few seconds; redraw only when it changed.
+	let shown: string | null = null;
 	return {
 		kind: "diff",
 		title: `${baseName(path)} (diff)`,
@@ -57,8 +59,11 @@ export function createDiffTab(path: string, ctx: ViewerContext): TabView {
 		async reload() {
 			try {
 				const diff = await ctx.files.gitDiff(path);
+				if (diff === shown) return;
+				shown = diff;
 				body.replaceChildren(diff.trim() ? renderDiff(diff) : h("div.viewer-empty", null, "HEAD との差分はありません"));
 			} catch (error) {
+				shown = null;
 				body.replaceChildren(errorBox(error));
 			}
 		},
