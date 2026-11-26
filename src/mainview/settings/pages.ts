@@ -75,6 +75,14 @@ export const PAGES: Page[] = [
 		],
 	},
 	{
+		id: "browser",
+		title: "ブラウザー",
+		note: "新しいブラウザーのタブには、時計と検索窓と、ここで決めたサイトのカードが出ます。検索には Google を使います。",
+		fields: [
+			{ label: "ショートカット", hint: "新しいタブにカードで出すサイト。カンマ区切りで3つまで（例: github.com, localhost:3000）", at: ["browser", "shortcuts"], kind: "list" },
+		],
+	},
+	{
 		id: "general",
 		title: "全般",
 		fields: [

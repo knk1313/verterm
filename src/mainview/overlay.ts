@@ -15,6 +15,9 @@ export function onOverlayChange(listener: (open: boolean) => void): () => void {
 	return () => overlayListeners.delete(listener);
 }
 
+/** Whether an overlay is up now (for a native surface created while one is showing). */
+export const overlayIsOpen = () => openOverlays > 0;
+
 export function overlayOpened() {
 	if (openOverlays++ === 0) for (const listener of overlayListeners) listener(true);
 }

@@ -30,6 +30,8 @@ lintとformatterは入れていない。`hutch`コマンドは直接使わず、
 
 「できた」と返答する前に、上の表の型の検査とテストを実行し、結果を返答に書く。画面を変えたときは、画面を開いて確かめる。実行できなかった検査は、実行できなかったと書く。
 
+画面を開いて確かめるには、`npm run smoke` が macOS で保存する `smoke-shots/` のスクリーンショットを、画像として開いて見る。数値の検査が通っても、字間・色・重なりの崩れは画像でしか分からない。変えた画面が撮られていなければ、`src/mainview/smoke.ts` の `shot()` で撮る場所を足してから見る。
+
 機能を足したら、`src/mainview/smoke.ts`にその機能の確認を足す。機能の説明は`docs/features.md`に、テストの項目は`docs/testing.md`に足す。Windowsで動かない部分は、コードのコメントと`docs/platforms.md`の「環境ごとの違い」に書く。
 
 PRを出す前に、差分を新しい文脈でレビューする（Claude Codeなら`/code-review`。認証や入力の扱いに触れる変更は`/security-review`も）。同じ指摘が繰り返し出るなら、[REVIEW.md](REVIEW.md)かこのファイルに決まりとして書き足す。

@@ -83,6 +83,10 @@ writeFileSync(outside, jsonl(prompt, toolUse));
 if (!isWindows) symlinkSync(outside, join(transcripts, "link.jsonl"));
 
 rmSync(resultFile, { force: true });
+// Screenshots of key screens (macOS): look at them after a change to the UI.
+const shotsDir = join(root, "smoke-shots");
+rmSync(shotsDir, { recursive: true, force: true });
+mkdirSync(shotsDir, { recursive: true });
 const child = spawn(launcher, [], {
 	cwd: dirname(launcher),
 	stdio: "inherit",
@@ -90,6 +94,7 @@ const child = spawn(launcher, [], {
 		...process.env,
 		VERTERM_SMOKE: "1",
 		VERTERM_SMOKE_OUT: resultFile,
+		VERTERM_SMOKE_SHOTS: shotsDir,
 		VERTERM_WORKSPACE: join(root, "samples"),
 		CLAUDE_CONFIG_DIR: claudeDir,
 		VERTERM_SMOKE_TRANSCRIPTS: transcripts,
@@ -129,6 +134,11 @@ const report = JSON.parse(readFileSync(resultFile, "utf8"));
 console.log(`\nverTerm smoke test — ${report.platform}, pty backend: ${report.ptyBackend}`);
 for (const check of report.checks) {
 	console.log(`  ${check.ok ? "✓" : "✗"} ${check.name.padEnd(11)} ${check.detail}`);
+}
+const shots = existsSync(shotsDir) ? readdirSync(shotsDir).filter((name) => name.endsWith(".png")).sort() : [];
+if (shots.length) {
+	console.log(`\nscreenshots (open them to check the screens by eye):`);
+	for (const name of shots) console.log(`  ${join(shotsDir, name)}`);
 }
 console.log(report.ok ? "\nPASS" : "\nFAIL");
 process.exit(report.ok ? 0 : 1);

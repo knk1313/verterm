@@ -75,6 +75,7 @@ const server = startServer({
 	},
 	onFolderOpened: (path) => rememberWorkspace(path, smoke),
 	onSmokeReport: finishSmoke,
+	onSmokeSnapshot: (name) => snapshotWindow(name),
 	// An explicit VERTERM_WORKSPACE (or GREEN_WORKSPACE) means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
 	loadSession: () => (smoke || workspaceFromEnv || !config.session.restore ? null : loadSession()),
@@ -94,7 +95,7 @@ if (!smoke) {
 	void installAgentHook();
 }
 
-new BrowserWindow({
+const mainWindow = new BrowserWindow({
 	title: "verTerm",
 	url: server.url,
 	frame: { width: 1360, height: 860, x: 120, y: 80 },
@@ -103,6 +104,24 @@ new BrowserWindow({
 	// minimize / maximize / close buttons entirely.
 	titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
 });
+
+/**
+ * Smoke runs save screenshots of the window to $VERTERM_SMOKE_SHOTS, so a
+ * person or an agent can look at what the checks only measure. macOS only
+ * (screencapture); elsewhere, and without the folder, nothing is saved.
+ */
+function snapshotWindow(name: string): string | null {
+	const dir = process.env.VERTERM_SMOKE_SHOTS;
+	if (!smoke || !dir || process.platform !== "darwin") return null;
+	// screencapture -R takes whatever is on screen there: bring the window to
+	// the front first, so a window covering it is not captured instead.
+	mainWindow.activate();
+	Bun.sleepSync(300);
+	const { x, y, width, height } = mainWindow.getFrame();
+	const file = join(dir, `${name}.png`);
+	const result = Bun.spawnSync(["screencapture", "-x", "-R", `${Math.round(x)},${Math.round(y)},${Math.round(width)},${Math.round(height)}`, file]);
+	return result.exitCode === 0 ? file : null;
+}
 
 console.log(`[verterm] workspace: ${workspace}`);
 console.log(`[verterm] ui: http://127.0.0.1:${server.port}/ (token required)`);
