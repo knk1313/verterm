@@ -7,16 +7,34 @@ name: smoke
 on:
   push:
     branches: [main]
-    # Documentation-only changes cannot break the app. Only the root's *.md
-    # ("*" does not cross "/") and docs/ are skipped: samples/*.md are the
-    # smoke test's input.
-    paths-ignore: ["*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md"]
+    # Changes that cannot break the app are skipped: documentation (only the
+    # root's *.md, "*" does not cross "/", and docs/: samples/*.md are the smoke
+    # test's input), GitHub's templates and settings, the other workflows, and
+    # the AI agents' own files. Keep the two lists the same.
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+      - ".github/dependabot.yml"
+      - ".github/workflows/pr-review.yml"
+      - ".claude/**"
   pull_request:
-    paths-ignore: ["*.md", "docs/**", ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md"]
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+      - ".github/dependabot.yml"
+      - ".github/workflows/pr-review.yml"
+      - ".claude/**"
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read # to list a pull request's files (see "Does the change touch the build?")
 
 # PR に続けて push したときは、前の実行を止める。main への push は止めずに最後まで確かめる
 concurrency:
@@ -63,8 +81,27 @@ jobs:
       - name: Smoke test (launches the real app)
         run: node scripts/smoke.mjs
       # The release build (--env=stable, what README tells users to run) is not
-      # the smoke test's dev build: make sure it still builds. Nothing is uploaded.
+      # the smoke test's dev build, but it differs only by what the build is told
+      # (config, toolchain, dependencies). A pull request builds it only when it
+      # changes those; every push to main builds it regardless. Nothing is uploaded.
+      - name: Does the change touch the build?
+        id: build
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # When the list cannot be had (API error, huge pull request), build to be safe.
+          if ! files=$(gh pr diff "$PR" --name-only --repo "$GITHUB_REPOSITORY"); then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          elif grep -qE '^(electrobun\.config\.ts|hutch\.config\.ts|verterm\.config\.ts|package(-lock)?\.json|\.nvmrc|tsconfig\.json|scripts/|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Release build
+        if: github.event_name != 'pull_request' || steps.build.outputs.needed == 'true'
         run: npm run build
       - uses: actions/upload-artifact@v7
         if: always()
