@@ -14,6 +14,7 @@ import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
+import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
 import { onTextScale, textScale } from "./zoom";
@@ -28,6 +29,8 @@ export interface TerminalTab extends TabView {
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
+	/** Active renderer metrics used by the terminal-input smoke check. */
+	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number; charHeight: number } | null;
 	/**
 	 * Which of our patches into ghostty-web's private fields took effect (for
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
@@ -77,6 +80,7 @@ export function createTerminalTab(
 	let started = false;
 	let disposed = false;
 	let stopZoom = () => {};
+	let stopMouseWheel = () => {};
 	let exited = false;
 	let paneFocused = false;
 	let log = "";
@@ -174,6 +178,7 @@ export function createTerminalTab(
 				return true;
 			});
 		}
+		stopMouseWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
@@ -256,6 +261,10 @@ export function createTerminalTab(
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,
+		fontMetrics: () =>
+			term?.renderer
+				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
+				: null,
 		hooked: () => ({
 			render: renderer !== null,
 			cursorBlink: (term?.renderer as unknown as { cursorBlink?: boolean } | undefined)?.cursorBlink ?? false,
@@ -316,6 +325,7 @@ export function createTerminalTab(
 			disposed = true;
 			observer.disconnect();
 			stopZoom();
+			stopMouseWheel();
 			socket?.close();
 			input?.dispose();
 			renderer?.dispose();

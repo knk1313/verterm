@@ -285,6 +285,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .terminal-view { padding: 6px 2px 2px 8px; background: var(--bg); overflow: clip; }
 .terminal-host { position: relative; width: 100%; height: 100%; overflow: clip; outline: none; }
 .terminal-host textarea { caret-color: transparent; }
+.terminal-host .terminal-ime-composition::-webkit-scrollbar { display: none; }
 /* Unfocused terminals are slightly dimmed, as in cmux. Previews are not:
    dimming would turn a white PDF page grey. */
 .pane:not(.focused) .terminal-view { opacity: 0.7; }
