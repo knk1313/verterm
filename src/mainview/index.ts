@@ -67,7 +67,7 @@ async function main() {
 	const layout = () => current().layout;
 	const actions: Record<KeyAction, () => void> = {
 		newWorkspace: () => workspaces.create(),
-		closeWorkspace: () => workspaces.close(current()),
+		closeWorkspace: () => workspaces.requestClose(current()),
 		nextWorkspace: () => workspaces.cycle(1),
 		prevWorkspace: () => workspaces.cycle(-1),
 		newTab: () => layout().newTerminal(),

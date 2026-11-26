@@ -84,7 +84,7 @@ function workspaceRow(
 		// and the rest on one line.
 		h("div.workspace-line", null, ...(headline.length > 0 ? headline : [" "])),
 		h("div.workspace-line", null, ...rest),
-		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.close(workspace)) }),
+		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.requestClose(workspace)) }),
 	);
 	row.addEventListener("click", () => manager.switchTo(workspace));
 	return row;

@@ -58,6 +58,8 @@ export class WorkspaceManager {
 	readonly notifications: NotificationCenter;
 	private active: Workspace | null = null;
 	private notifyQueued = false;
+	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
+	private closeWarned = new Set<Workspace>();
 
 	constructor(
 		private boot: ClientBootstrap,
@@ -112,6 +114,8 @@ export class WorkspaceManager {
 				},
 				createBrowser: () => createBrowserTab("about:blank", this.viewerContext(workspace)),
 				onChange: () => this.notify(),
+				// A closed tab's notices can no longer be read by looking at it.
+				onViewClosed: (view) => this.notifications.forget((notice) => notice.view === view),
 			}),
 		};
 		const at = this.active ? this.list.indexOf(this.active) + 1 : this.list.length;
@@ -124,7 +128,29 @@ export class WorkspaceManager {
 		return { workspace, terminal: lastTerminal };
 	}
 
+	/**
+	 * Close a workspace as the user asked to (sidebar button, shortcut): if a
+	 * tab has unsaved edits or a running command, the first request only warns,
+	 * and a second one within a few seconds closes it anyway, as for tabs.
+	 */
+	requestClose(workspace: Workspace) {
+		const warnings = workspace.layout.closeWarnings();
+		if (warnings.length > 0 && !this.closeWarned.has(workspace)) {
+			this.closeWarned.add(workspace);
+			setTimeout(() => this.closeWarned.delete(workspace), 4000);
+			toast(
+				warnings.length === 1
+					? warnings[0]!
+					: `「${workspace.root.name}」に、未保存の変更か実行中のコマンドがあるタブが ${warnings.length} 件あります。もう一度閉じると、まとめて閉じます。`,
+			);
+			return;
+		}
+		this.close(workspace);
+	}
+
+	/** Close a workspace and everything in it, without asking. */
 	close(workspace: Workspace) {
+		this.closeWarned.delete(workspace);
 		const index = this.list.indexOf(workspace);
 		if (index < 0) return;
 		this.list.splice(index, 1);

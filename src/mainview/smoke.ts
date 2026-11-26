@@ -1090,6 +1090,85 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `closing a tab ended its shell (pid ${closedPid}); closing the workspace ended the other (pid ${keptPid})`;
 	});
 
+	await check("close-guard", async () => {
+		// Closing must not lose work: a tab with unsaved edits or a running
+		// command, or a workspace holding one, closes only on a second try.
+		const { workspace, terminal: shell } = workspaces.create(boot.root);
+		const own = workspace.layout;
+		const scratch = workspace.files;
+		const paths = ["smoke-unsaved-a.md", "smoke-unsaved-b.md"];
+		const original = "# unsaved\n";
+		const onDisk = async (path: string) => new TextDecoder().decode(await scratch.fileBytes(path));
+		const openEdited = async (path: string) => {
+			const opened = workspaces.openFile(workspace, path);
+			await withTimeout(opened.loaded, 20_000, `load ${path}`);
+			const view = opened.view as MarkdownTab;
+			view.setMode("source");
+			view.setText(`${original}edited\n`);
+			expect(view.dirty, `editing ${path} did not mark it unsaved`);
+			return view;
+		};
+		const toasts = (text: string) => [...document.querySelectorAll(".toast")].filter((el) => el.textContent?.includes(text)).length;
+		try {
+			for (const path of paths) {
+				await scratch.fs({ op: "create-file", path });
+				await scratch.writeText(path, original);
+			}
+			const a = await openEdited(paths[0]!);
+			const b = await openEdited(paths[1]!);
+			const anchor = workspaces.openFile(workspace, "sample.md");
+			await withTimeout(anchor.loaded, 20_000, "load sample.md");
+			// A notice from a tab that is then closed must not stay unread.
+			workspaces.notifications.add(workspace, b, "smoke", "smoke-closed-tab");
+			expect(workspaces.notifications.latestUnread(workspace)?.view === b, "the notice for the hidden tab is not unread");
+
+			// "Close other tabs" with two unsaved tabs: one warning for both, then the second run closes them.
+			const warned = toasts("タブが 2 件");
+			own.closeOthers(anchor.view);
+			expect(own.views().includes(a) && own.views().includes(b), "the first \"close other tabs\" discarded unsaved tabs");
+			expect(toasts("タブが 2 件") === warned + 1, "\"close other tabs\" did not warn once for both unsaved tabs");
+			own.closeOthers(anchor.view);
+			expect(!own.views().includes(a) && !own.views().includes(b), "the second \"close other tabs\" did not close the unsaved tabs");
+			expect(!workspaces.notifications.notices.some((notice) => notice.view === b), "the closed tab's notice is still listed");
+
+			// Cmd+W on an unsaved tab: the first press only warns, the second discards.
+			const c = await openEdited(paths[0]!);
+			const count = own.tabCount;
+			own.closeActive();
+			expect(own.tabCount === count && own.activeView === c, "the first close discarded an unsaved tab");
+			own.closeActive();
+			expect(!own.views().includes(c), "the second close did not close the unsaved tab");
+
+			// A command running in a terminal: the same (no foreground command is reported on Windows).
+			let busy = "skipped the running command on Windows";
+			if (!isWindows) {
+				await withTimeout(shell.whenReady, 20_000, "terminal ready");
+				shell.send("sleep 30\r");
+				await until("foreground process", () => shell.status?.process === "sleep", 12_000);
+				own.revealView(shell);
+				const terminals = workspaces.terminals(workspace).length;
+				own.closeActive();
+				expect(workspaces.terminals(workspace).length === terminals, "the first close ended a running command");
+				busy = "a running `sleep` held its terminal open";
+			}
+
+			// The workspace (its sidebar button): unsaved edits make the first click only warn.
+			await openEdited(paths[1]!);
+			const closeButton = () => document.querySelectorAll<HTMLElement>("#workspaces .workspace")[workspaces.list.indexOf(workspace)]?.querySelector<HTMLElement>(".workspace-close");
+			await sleep(100); // the sidebar redraws in a microtask
+			closeButton()!.click();
+			expect(workspaces.list.includes(workspace), "closing a workspace with unsaved edits did not ask first");
+			closeButton()!.click();
+			expect(!workspaces.list.includes(workspace), "the second close did not close the workspace");
+			for (const path of paths) expect((await onDisk(path)) === original, `${path} was written although its edits were discarded`);
+			return `unsaved tabs survived the first close, "close other tabs" and the workspace's close button; the second try closed them and left the files as saved; ${busy}`;
+		} finally {
+			if (workspaces.list.includes(workspace)) workspaces.close(workspace);
+			workspaces.switchTo(first);
+			for (const path of paths) await scratch.fs({ op: "trash", path }).catch(() => {});
+		}
+	});
+
 	await check("panes", async () => {
 		const before = layout.paneCount;
 		layout.split("row");

@@ -233,6 +233,10 @@ export function createTerminalTab(
 		whenReady,
 		status: null,
 		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory }),
+		// Closing the tab ends whatever runs in the foreground (an agent, a dev
+		// server). Windows reports no foreground command, so it never asks there.
+		closeWarning: () =>
+			!exited && view.status?.process ? `「${view.title}」で ${view.status.process} が実行中です。もう一度閉じると終了します。` : null,
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
 		inputElement: () => term?.textarea ?? null,

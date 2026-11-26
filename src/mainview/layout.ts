@@ -25,6 +25,11 @@ export interface TabView {
 	rootId?: string;
 	/** Unsaved edits. */
 	dirty?: boolean;
+	/**
+	 * Why closing this tab would lose something other than unsaved edits (a
+	 * command still running in a terminal), or null if it can simply close.
+	 */
+	closeWarning?(): string | null;
 	el: HTMLElement;
 	onShow?(): void;
 	/** The tab stopped being visible (another tab or workspace is in front). */
@@ -99,6 +104,8 @@ export interface LayoutHooks {
 	createBrowser(): TabView;
 	/** The focused pane or its active tab changed. */
 	onChange(): void;
+	/** A tab was closed for good (not moved): forget what refers to it. */
+	onViewClosed(view: TabView): void;
 }
 
 const MIN_PANE = 90;
@@ -109,7 +116,8 @@ export class PaneLayout {
 	readonly el = h("div.layout");
 	private root: LayoutNode;
 	private focused: Pane;
-	private closeWarned: TabView | null = null;
+	/** Tabs whose close was refused with a warning a moment ago: closing them again goes through. */
+	private closeWarned = new Set<TabView>();
 	private gitInfo: PaneGitInfo | null = null;
 
 	constructor(private hooks: LayoutHooks) {
@@ -312,12 +320,7 @@ export class PaneLayout {
 		const { view } = tab;
 		const items: (MenuItem | "-")[] = [
 			{ label: "閉じる", run: () => this.close(pane, tab) },
-			{
-				label: "ほかのタブを閉じる",
-				run: () => {
-					for (const other of [...pane.tabs]) if (other !== tab) this.close(pane, other);
-				},
-			},
+			{ label: "ほかのタブを閉じる", run: () => this.closeOthers(view) },
 		];
 		if (pane.tabs.length > 1) {
 			items.push(
@@ -333,9 +336,27 @@ export class PaneLayout {
 	/** Close a specific tab without asking (used when a shell exits). */
 	closeView(view: TabView) {
 		const found = this.locate(view);
+		if (found) this.close(found.pane, found.tab, "force");
+	}
+
+	/**
+	 * Close every other tab of `view`'s pane. Tabs that would lose something
+	 * (unsaved edits, a running command) stay open after one warning for all
+	 * of them; running it again within a few seconds closes those too.
+	 */
+	closeOthers(view: TabView) {
+		const found = this.locate(view);
 		if (!found) return;
-		view.dirty = false;
-		this.close(found.pane, found.tab);
+		let held = 0;
+		for (const other of [...found.pane.tabs]) {
+			if (other !== found.tab && !this.close(found.pane, other, "quiet")) held++;
+		}
+		if (held > 0) toast(`未保存の変更か実行中のコマンドがあるタブが ${held} 件あります。もう一度実行すると閉じます。`);
+	}
+
+	/** Why closing each tab would lose something (unsaved edits, running commands), one line per tab. */
+	closeWarnings(): string[] {
+		return this.views().flatMap((view) => this.warningFor(view) ?? []);
 	}
 
 	/** Put the keyboard in a terminal: the one in front if any, else the nearest, else a new one. */
@@ -595,6 +616,12 @@ export class PaneLayout {
 		return null;
 	}
 
+	/** What closing this tab would lose, or null. */
+	private warningFor(view: TabView): string | null {
+		if (view.dirty) return `「${view.title}」に未保存の変更があります。もう一度閉じると破棄します。`;
+		return view.closeWarning?.() ?? null;
+	}
+
 	private createPane(): Pane {
 		const tabsEl = h("div.tabs", { role: "tablist" });
 		const bodyEl = h("div.pane-body");
@@ -683,41 +710,46 @@ export class PaneLayout {
 		this.hooks.onChange();
 	}
 
-	private close(pane: Pane, tab: Tab) {
+	/**
+	 * Close a tab. Unsaved edits or a running command: the first close only
+	 * warns (a toast, unless "quiet"), a second one within a few seconds goes
+	 * through. (No modal: webview confirm() is not reliable everywhere.)
+	 * "force" skips the warning (the shell already exited). Returns whether the tab closed.
+	 */
+	private close(pane: Pane, tab: Tab, mode: "ask" | "quiet" | "force" = "ask"): boolean {
 		const index = pane.tabs.indexOf(tab);
-		if (index < 0) return;
-		// Unsaved edits: the first close only warns, a second one within a few
-		// seconds discards. (No modal: webview confirm() is not reliable everywhere.)
-		if (tab.view.dirty && this.closeWarned !== tab.view) {
-			this.closeWarned = tab.view;
-			setTimeout(() => {
-				if (this.closeWarned === tab.view) this.closeWarned = null;
-			}, 4000);
-			toast(`「${tab.view.title}」に未保存の変更があります。もう一度閉じると破棄します。`);
-			return;
+		if (index < 0) return false;
+		const warning = mode === "force" ? null : this.warningFor(tab.view);
+		if (warning && !this.closeWarned.has(tab.view)) {
+			this.closeWarned.add(tab.view);
+			setTimeout(() => this.closeWarned.delete(tab.view), 4000);
+			if (mode === "ask") toast(warning);
+			return false;
 		}
+		this.closeWarned.delete(tab.view);
 		pane.tabs.splice(index, 1);
-		tab.view.dispose?.();
-		tab.view.el.remove();
+		this.discard(tab.view);
 		if (pane.active === tab) {
 			pane.active = null;
 			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
-			if (next) {
-				this.activate(pane, next);
-				return;
-			}
-			this.closePane(pane);
-			return;
+			if (next) this.activate(pane, next);
+			else this.closePane(pane);
+			return true;
 		}
 		this.renderTabs(pane);
 		this.hooks.onChange();
+		return true;
+	}
+
+	/** Dispose a tab that is gone for good. */
+	private discard(view: TabView) {
+		view.dispose?.();
+		view.el.remove();
+		this.hooks.onViewClosed(view);
 	}
 
 	private closePane(pane: Pane) {
-		for (const tab of pane.tabs) {
-			tab.view.dispose?.();
-			tab.view.el.remove();
-		}
+		for (const tab of pane.tabs) this.discard(tab.view);
 		pane.tabs = [];
 		pane.active = null;
 		const parent = pane.parent;
