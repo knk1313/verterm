@@ -738,10 +738,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const fullMs = Math.round(performance.now() - started);
 		terminal.finder.close();
 		expect(none === 0, `found ${none} matches for text that was never printed`);
-		// ghostty-web keeps a few hundred lines with the default setting (it is a
-		// size, not a line count). Generous ceiling: this guards against regressions.
+		// The whole setting's worth of lines is kept (see scrollbackBytes in
+		// terminal.ts) and searched. Generous ceiling: this guards against regressions.
 		const scanned = terminal.finder.scanned();
-		expect(scanned >= 300, `only ${scanned} lines were searched after printing ${lines}`);
+		expect(scanned >= boot.config.terminal.scrollback, `only ${scanned} lines were searched after printing ${lines}`);
 		expect(fullMs < 500, `searching ${scanned} lines took ${fullMs} ms`);
 		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
 	});
