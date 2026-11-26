@@ -1,7 +1,7 @@
 // Sidebar file tree. Directories load lazily; entries can be created, renamed,
 // moved (drag and drop) and trashed, and carry git status marks.
 
-import type { GitFileStatus, GitStatus, TreeEntry } from "../shared/config";
+import { type GitFileStatus, type GitStatus, gitStatusLabel, type TreeEntry } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor, icons } from "./icons";
@@ -18,9 +18,17 @@ type Editing =
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 export class Explorer {
-	readonly el = h("nav.tree", { tabindex: "0" });
+	private static count = 0;
+	readonly el = h("nav.tree", { tabindex: "0", role: "tree", "aria-label": "ファイル" });
 	/** Rows currently drawn, top to bottom (for keyboard navigation). */
 	private visible: TreeEntry[] = [];
+	/** The same rows by path, so a selection change touches two rows instead of redrawing all. */
+	private rows = new Map<string, HTMLElement>();
+	private selectedRow: HTMLElement | null = null;
+	/** Row ids are unique per tree, so aria-activedescendant can point at the selected row. */
+	private readonly idPrefix = `tree${++Explorer.count}-`;
+	/** The root folder could not be read (gone, or not readable): not the same as empty. */
+	private rootFailed = false;
 	private expanded = new Set<string>();
 	private children = new Map<string, TreeEntry[]>();
 	private selected: string | null = null;
@@ -70,6 +78,7 @@ export class Explorer {
 			paths.map(async (path) => [path, await this.files.tree(path).catch(() => null)] as const),
 		);
 		for (const [path, entries] of results) {
+			if (path === "") this.rootFailed = !entries;
 			if (entries) this.children.set(path, entries);
 			else {
 				this.children.delete(path);
@@ -82,7 +91,7 @@ export class Explorer {
 	select(path: string | null) {
 		if (this.selected === path) return;
 		this.selected = path;
-		this.render();
+		this.showSelection();
 	}
 
 	/** Select a file and make it visible: expand its folders and scroll to it. */
@@ -97,7 +106,7 @@ export class Explorer {
 			}
 			if (missing) await this.refresh();
 		}
-		this.render();
+		this.showSelection();
 		this.el.querySelector(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
 	}
 
@@ -105,7 +114,7 @@ export class Explorer {
 		this.el.focus();
 	}
 
-	/** Arrow keys walk the visible rows; Enter opens, F2 renames. */
+	/** Arrow keys walk the visible rows; Enter opens, F2 renames, ContextMenu / Shift+F10 opens the menu. */
 	private onKey(event: KeyboardEvent) {
 		if (this.editing || event.metaKey || event.ctrlKey || event.altKey) return;
 		const index = this.visible.findIndex((entry) => entry.path === this.selected);
@@ -114,7 +123,7 @@ export class Explorer {
 			const next = this.visible[Math.max(0, Math.min(to, this.visible.length - 1))];
 			if (!next) return;
 			this.selected = next.path;
-			this.render();
+			this.showSelection();
 			this.el.querySelector(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
 		};
 		switch (event.key) {
@@ -147,6 +156,13 @@ export class Explorer {
 					this.editing = { mode: "rename", path: current.path };
 					this.render();
 				}
+				break;
+			case "ContextMenu":
+				this.keyboardMenu(current ?? null);
+				break;
+			case "F10":
+				if (!event.shiftKey) return;
+				this.keyboardMenu(current ?? null);
 				break;
 			default:
 				return;
@@ -197,6 +213,30 @@ export class Explorer {
 			this.expanded.add(path);
 			await this.refresh();
 		}
+	}
+
+	/** The context menu without a mouse: for the selected row (or the root), placed under the row. */
+	private keyboardMenu(entry: TreeEntry | null) {
+		const anchor = (entry && this.rows.get(entry.path)) || this.el;
+		const rect = anchor.getBoundingClientRect();
+		// Some engines (Chromium on Windows) also fire their own contextmenu event
+		// once the Menu key is released. It would land on the menu just opened and
+		// close it, so swallow it for a moment.
+		const swallow = (event: Event) => {
+			event.preventDefault();
+			event.stopImmediatePropagation();
+		};
+		window.addEventListener("contextmenu", swallow, true);
+		setTimeout(() => window.removeEventListener("contextmenu", swallow, true), 500);
+		const y = anchor === this.el ? rect.top : rect.bottom;
+		this.menu(new MouseEvent("contextmenu", { clientX: rect.left + 24, clientY: y }), entry);
+	}
+
+	/** Create an entry from the name field: a new file is selected and opened, a new folder selected. */
+	private async create(mode: "create-file" | "create-dir", path: string) {
+		if (!(await this.apply({ op: mode, path }))) return;
+		this.select(path);
+		if (mode === "create-file") this.onOpen(path);
 	}
 
 	private menu(event: MouseEvent, entry: TreeEntry | null) {
@@ -260,20 +300,28 @@ export class Explorer {
 		return h("div.tree-row.editing", { style: `padding-left:${8 + depth * 14}px` }, h("span.tree-chevron"), input);
 	}
 
-	private row(entry: TreeEntry, depth: number): HTMLElement {
+	private row(entry: TreeEntry, depth: number, id: string): HTMLElement {
 		const open = entry.dir && this.expanded.has(entry.path);
 		const status = this.git.get(entry.path);
 		const row = h(
 			"div.tree-row",
-			{ title: entry.path, style: `padding-left:${8 + depth * 14}px`, draggable: "true" },
+			{
+				id,
+				role: "treeitem",
+				"aria-level": depth + 1,
+				"aria-selected": "false",
+				"aria-expanded": entry.dir ? String(open) : null,
+				title: status ? `${entry.path} — ${gitStatusLabel(status)}` : entry.path,
+				style: `padding-left:${8 + depth * 14}px`,
+				draggable: "true",
+			},
 			h(`span.tree-chevron${open ? ".open" : ""}`, { html: entry.dir ? icons.chevron : "" }),
 			h("span.tree-icon", { html: entry.dir ? (open ? icons.folderOpen : icons.folder) : iconFor(entry.path) }),
 			h("span.tree-name", null, entry.name),
-			status ? h("span.tree-git", null, status === "?" ? "U" : status) : null,
+			status ? h("span.tree-git", null, status === "?" ? "U" : status === "U" ? "!" : status) : null,
 			!status && entry.dir && this.gitFolders.has(entry.path) ? h("span.tree-git-dot") : null,
 		);
 		if (entry.dir) row.classList.add("dir");
-		if (entry.path === this.selected) row.classList.add("selected");
 		if (status) row.classList.add(`git-${status === "?" ? "untracked" : status}`);
 
 		row.addEventListener("click", () => {
@@ -303,21 +351,49 @@ export class Explorer {
 		return row;
 	}
 
+	/** Mark the selected row without redrawing the others. */
+	private showSelection() {
+		const row = (this.selected && this.rows.get(this.selected)) || null;
+		if (row === this.selectedRow && row?.classList.contains("selected")) return;
+		this.selectedRow?.classList.remove("selected");
+		this.selectedRow?.setAttribute("aria-selected", "false");
+		this.selectedRow = row;
+		if (row) {
+			row.classList.add("selected");
+			row.setAttribute("aria-selected", "true");
+			this.el.setAttribute("aria-activedescendant", row.id);
+		} else {
+			this.el.removeAttribute("aria-activedescendant");
+		}
+	}
+
 	private render() {
 		// Skip the DOM rebuild when a periodic refresh found nothing new, and
 		// never rebuild under a text field the user is typing in.
-		const signature = JSON.stringify([this.selected, this.editing, [...this.expanded], [...this.children], [...this.git]]);
-		if (signature === this.signature) return;
-		if (this.editing && this.el.contains(document.activeElement) && this.el.querySelector(".tree-input")) return;
-		this.signature = signature;
+		const signature = JSON.stringify([
+			this.rootFailed,
+			this.editing,
+			[...this.expanded],
+			[...this.children],
+			[...this.git],
+		]);
+		const typing = this.editing && this.el.contains(document.activeElement) && this.el.querySelector(".tree-input");
+		if (signature !== this.signature && !typing) {
+			this.signature = signature;
+			this.redraw();
+		}
+		this.showSelection();
+	}
 
+	private redraw() {
 		const rows: HTMLElement[] = [];
+		const byPath = new Map<string, HTMLElement>();
 		const visible: TreeEntry[] = [];
 		const editing = this.editing;
 		const walk = (parent: string, depth: number) => {
 			if (editing && editing.mode !== "rename" && editing.parent === parent) {
 				rows.push(
-					this.inputRow(depth, "", (name) => void this.apply({ op: editing.mode, path: join(parent, name) })),
+					this.inputRow(depth, "", (name) => void this.create(editing.mode, join(parent, name))),
 				);
 			}
 			const entries = this.children.get(parent) ?? [];
@@ -329,7 +405,9 @@ export class Explorer {
 						),
 					);
 				} else {
-					rows.push(this.row(entry, depth));
+					const row = this.row(entry, depth, `${this.idPrefix}${visible.length}`);
+					rows.push(row);
+					byPath.set(entry.path, row);
 					visible.push(entry);
 				}
 				if (entry.dir && this.expanded.has(entry.path)) walk(entry.path, depth + 1);
@@ -346,7 +424,11 @@ export class Explorer {
 		};
 		walk("", 0);
 		this.visible = visible;
-		if (rows.length === 0) rows.push(h("div.tree-empty", null, "ファイルがありません"));
+		this.rows = byPath;
+		if (rows.length === 0) {
+			const empty = this.rootFailed ? "フォルダーを読み込めません。再読み込みを押してください" : "ファイルがありません";
+			rows.push(h("div.tree-empty", null, empty));
+		}
 		const scroll = this.el.scrollTop;
 		this.el.replaceChildren(...rows);
 		this.el.scrollTop = scroll;

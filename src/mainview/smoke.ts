@@ -440,8 +440,30 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		first.explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
 		const moved = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
 		expect(moved && moved !== selected.title, "arrow keys do not move the selection");
+
+		// Screen readers: a tree of items with level, open state and selection, and
+		// the focused tree points at the selected row. Moving the selection only
+		// re-marks rows; it does not redraw them.
+		const tree = first.explorer.el;
+		const now = tree.querySelector<HTMLElement>(".tree-row.selected")!;
+		expect(tree.getAttribute("role") === "tree", "the file tree has no tree role");
+		expect(now.getAttribute("role") === "treeitem" && now.getAttribute("aria-selected") === "true", "the selected row is not a selected treeitem");
+		expect(tree.getAttribute("aria-activedescendant") === now.id, "aria-activedescendant does not follow the selection");
+		expect(selected.isConnected && selected.getAttribute("aria-selected") === "false", "moving the selection redrew the rows");
+		const docs = tree.querySelector<HTMLElement>(".tree-row.dir[title='docs']");
+		expect(docs?.getAttribute("aria-expanded") === "true" && docs.getAttribute("aria-level") === "1", "the open docs folder does not say it is expanded at level 1");
+		expect(selected.getAttribute("aria-level") === "2", "a file in docs/ is not at level 2");
+
+		// The context menu opens from the keyboard too (ContextMenu key, Shift+F10).
+		for (const init of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
+			tree.dispatchEvent(new KeyboardEvent("keydown", init));
+			const menu = document.querySelector(".menu");
+			expect(menu?.textContent?.includes("名前の変更"), `${init.key} did not open the row's menu`);
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+			await until("menu closes", () => !document.querySelector(".menu"), 3000);
+		}
 		closeFront();
-		return `opening docs/notes.md expanded and selected it; ArrowUp moved to "${moved}"`;
+		return `opening docs/notes.md expanded and selected it; ArrowUp moved to "${moved}" without redrawing; tree roles and aria-activedescendant follow; ContextMenu and Shift+F10 open the menu`;
 	});
 
 	await check("edit", async () => {
@@ -567,7 +589,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await until("name field closes", () => !explorer.el.querySelector(".tree-input"));
 		}
 		expect(!document.getElementById("root-name"), "the root label is still in the panel header");
-		return "created a folder, moved + renamed a file into it, path escape refused";
+		// Naming a new file in the tree creates it, selects it and opens it.
+		explorer.beginCreate("create-file", "");
+		const nameField = await until("name field for a new file", () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+		nameField.value = "smoke-made.md";
+		nameField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		await until("the new file opens", () => layout.activeView?.path === "smoke-made.md");
+		const made = explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title ?? "";
+		expect(made.startsWith("smoke-made.md"), `the new file is not selected in the tree (selected: "${made}")`);
+		closeFront();
+		await files.fs({ op: "trash", path: "smoke-made.md" });
+		return "created a folder, moved + renamed a file into it, path escape refused; a file named in the tree opened";
 	});
 
 	await check("keyboard", async () => {

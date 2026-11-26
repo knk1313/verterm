@@ -236,6 +236,11 @@ export interface GitFileStatus {
 	staged: boolean;
 }
 
+/** Name of a git status letter, for tooltips. */
+export function gitStatusLabel(status: GitFileStatus["status"]): string {
+	return { M: "変更", A: "追加", D: "削除", R: "名前変更", U: "競合", "?": "未追跡" }[status];
+}
+
 export interface GitStatus {
 	repo: boolean;
 	branch: string | null;
