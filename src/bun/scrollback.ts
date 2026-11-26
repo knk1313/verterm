@@ -48,6 +48,16 @@ export function scrollbackIds(session: SessionState | null): Set<string> {
 	return ids;
 }
 
+/**
+ * At launch: with the option off nothing may stay behind (also when
+ * config.json was edited by hand); with it on, only the tabs of the saved
+ * session are wanted (the rest were closed).
+ */
+export function tidyScrollback(store: ScrollbackStore, config: VertermConfig, session: SessionState | null) {
+	if (scrollbackEnabled(config)) store.prune(scrollbackIds(session));
+	else store.clear();
+}
+
 export class ScrollbackStore {
 	constructor(readonly dir: string) {}
 
@@ -92,6 +102,13 @@ export class ScrollbackStore {
 	/** Delete everything saved (the option was turned off). */
 	clear() {
 		rmSync(this.dir, { recursive: true, force: true });
+	}
+
+	/** The folder's and files' permission bits (for the smoke test). */
+	inspect(): { dirMode: number | null; files: { id: string; mode: number }[] } {
+		if (!existsSync(this.dir)) return { dirMode: null, files: [] };
+		const files = readdirSync(this.dir).map((name) => ({ id: name.replace(/\.txt$/, ""), mode: statSync(join(this.dir, name)).mode & 0o777 }));
+		return { dirMode: statSync(this.dir).mode & 0o777, files };
 	}
 
 	/** Delete the files of tabs not in `keep` (closed while the app was not running to see it, or left over). */

@@ -28,7 +28,7 @@ import { RootRegistry } from "./roots";
 import { claudeHooksRegistered, enableClaudeHooks } from "./agent-hooks";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
-import { capScrollback, isScrollbackId, scrollbackEnabled, type ScrollbackStore } from "./scrollback";
+import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
@@ -365,6 +365,14 @@ export function startServer(options: ServerOptions) {
 				if (!isPost || !options.smoke) return fail(404, "not found");
 				options.onSmokeReport((await request.json()) as SmokeReport);
 				return json({ ok: true });
+			}
+
+			case "/api/smoke/scrollback": {
+				// The smoke run's own scratch folder: its permissions, and the tidy-up done at launch.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const { tidy } = (await request.json()) as { tidy?: SessionState };
+				if (tidy) tidyScrollback(options.scrollback, config, tidy);
+				return json(options.scrollback.inspect());
 			}
 
 			case "/api/smoke/snapshot": {

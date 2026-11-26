@@ -110,10 +110,10 @@ export function defineConfig(config: VertermConfig): VertermConfig {
 	return config;
 }
 
-/** Equal as JSON: the same data, whatever objects hold it. */
 /** Lines of a terminal's text kept between launches at most (session.scrollbackLines is capped to it). */
 export const MAX_SCROLLBACK_LINES = 10_000;
 
+/** Equal as JSON: the same data, whatever objects hold it. */
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Recursively merge `over` into `base`. Arrays and scalars are replaced. */

@@ -799,6 +799,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const keptLines = kept.split("\n");
 			expect(keptLines.length <= 100, `kept ${keptLines.length} lines with a cap of 100`);
 			expect(kept.includes("LEFT_150") && !keptLines.includes("LEFT_1"), `the cap did not keep the last lines: ${JSON.stringify(keptLines.slice(0, 3))}`);
+			// Owner-only: the folder 0700, each file 0600 (Windows has no such bits).
+			const stored = await api.smokeScrollback();
+			const leftFile = stored.files.find((file) => file.id === left.scrollbackId);
+			expect(leftFile, `no file for the saved terminal: ${JSON.stringify(stored)}`);
+			expect(isWindows || (stored.dirMode === 0o700 && leftFile.mode === 0o600), `kept text is readable by others: folder ${stored.dirMode?.toString(8)}, file ${leftFile.mode.toString(8)}`);
 			expect(kept.includes(wide), `wide characters did not survive: ${JSON.stringify(keptLines.find((line) => line.includes(marker)))}`);
 			expect(!(await savedText(right.scrollbackId))?.includes("LEFT_150"), "one terminal's text was saved under another's id");
 			// The server enforces the cap too, whatever the view sends.
@@ -813,9 +818,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await sleep(300);
 			const [copyLeft, copyRight] = terminalsOf(copy);
 			expect(copyLeft && copyRight, "the restored layout has no two terminals");
-			await until("restored text", () => copyLeft.historyText()?.includes("LEFT_150") && copyRight.historyText()?.includes(`RIGHT_ONLY_${marker}`), 20_000);
-			const leftHistory = copyLeft.historyText() ?? "";
-			const rightHistory = copyRight.historyText() ?? "";
+			// A tab starts when it is first shown (a small window may have put both in one pane).
+			// Rows are joined: a marker line wider than a narrow pane is wrapped.
+			const history = (view: TerminalTab) => (view.historyText() ?? "").replaceAll("\n", "");
+			await until("restored text", () => {
+				for (const view of [copyLeft, copyRight]) if (!history(view)) copy.layout.revealView(view);
+				return history(copyLeft).includes("LEFT_150") && history(copyRight).includes(`RIGHT_ONLY_${marker}`);
+			}, 20_000);
+			const leftHistory = history(copyLeft);
+			const rightHistory = history(copyRight);
 			expect(!leftHistory.includes("RIGHT_ONLY") && !rightHistory.includes("LEFT_150"), "restored text went to the wrong tab");
 			expect(/── 前回のセッション（.*に保存） ──/.test(leftHistory) && leftHistory.includes("── ここまで前回のセッション ──"), "the restored text has no marker lines");
 			expect(leftHistory.includes(wide), "wide characters were not restored as they were");
@@ -832,6 +843,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				deleted = (await savedText(left.scrollbackId)) === null;
 			}
 			expect(deleted, "a closed tab's text is still kept");
+			// At launch, the text of tabs the saved session no longer has is deleted.
+			const stale = crypto.randomUUID().replaceAll("-", "");
+			expect((await api.saveScrollback(stale, "left over")).saved, "could not keep text for a stale tab");
+			const tidied = await api.smokeScrollback({
+				version: 1,
+				workspaces: [{ root: boot.root.path, layout: { type: "pane", tabs: [{ kind: "terminal", cwd: null, id: right.scrollbackId }], active: 0, focused: true } }],
+				active: 0,
+				sidebarWidth: null,
+				panelWidth: null,
+				sidebarHidden: false,
+				panelHidden: false,
+			});
+			expect(tidied.files.map((file) => file.id).join() === right.scrollbackId, `the launch tidy-up kept ${JSON.stringify(tidied.files)}`);
 
 			// Turning the option off deletes everything kept.
 			expect(await savedText(right.scrollbackId), "the open tab's text is missing");
@@ -845,7 +869,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const plain = restore(source.layout.serialize());
 			// Old text would be written before the shell is connected, i.e. before "ready".
 			await sleep(300);
-			await Promise.all(terminalsOf(plain).map((view) => withTimeout(view.whenReady, 30_000, "terminal ready")));
+			for (const view of terminalsOf(plain)) {
+				plain.layout.revealView(view);
+				await withTimeout(view.whenReady, 30_000, "terminal ready");
+			}
 			const shown = terminalsOf(plain).map((view) => view.historyText() ?? "").join("\n");
 			expect(!shown.includes("前回のセッション") && !shown.includes(`RIGHT_ONLY_${marker}`), "old text came back with the option off");
 			return `capped at 100 lines (view and server); restored into the matching tabs with markers; "${wide}" intact; closing a tab and turning the option off delete the text; nothing kept or shown while off`;

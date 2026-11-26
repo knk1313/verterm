@@ -11,7 +11,7 @@ import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
 import { migrateLegacyHome, VERTERM_HOME } from "./verterm-home";
-import { ScrollbackStore, scrollbackEnabled, scrollbackIds } from "./scrollback";
+import { ScrollbackStore, scrollbackEnabled, tidyScrollback } from "./scrollback";
 import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
@@ -61,10 +61,7 @@ if (smoke) {
 	process.on("exit", () => scrollback.clear());
 } else {
 	try {
-		// Off: nothing may stay behind (also when config.json was edited by hand).
-		// On: only the tabs of the saved session are wanted; the rest were closed.
-		if (scrollbackEnabled(config)) scrollback.prune(scrollbackIds(loadSession()));
-		else scrollback.clear();
+		tidyScrollback(scrollback, config, loadSession());
 	} catch (error) {
 		console.error("[verterm] could not tidy the saved terminal text:", error);
 	}

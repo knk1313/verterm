@@ -87,6 +87,9 @@ export const api = {
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
+	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
+	smokeScrollback: (tidy?: SessionState) =>
+		request<{ dirMode: number | null; files: { id: string; mode: number }[] }>("/api/smoke/scrollback", {}, post({ tidy })),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	agentHooks: () => request<{ claude: boolean }>("/api/agent-hooks"),
 	enableAgentHooks: () => request<{ claude: boolean }>("/api/agent-hooks", {}, post()),
