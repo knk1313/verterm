@@ -21,7 +21,6 @@ import { assignConfig, configOverrides, mergeConfig, sameJson, type VertermConfi
 import { VERTERM_HOME } from "./verterm-home";
 
 const USER_CONFIG = join(VERTERM_HOME, "config.json");
-const STATE_FILE = join(VERTERM_HOME, "state.json");
 const SESSION_FILE = join(VERTERM_HOME, "session.json");
 const PROJECTS_FILE = join(VERTERM_HOME, "projects.json");
 /** Layouts are remembered for this many folders (the most recently used). */
@@ -117,25 +116,19 @@ export function saveUserConfig(path: string, overrides: unknown) {
 /** $VERTERM_WORKSPACE, else $GREEN_WORKSPACE (its name before the app was renamed, still honoured for now). */
 export const workspaceFromEnv = process.env.VERTERM_WORKSPACE || process.env.GREEN_WORKSPACE || undefined;
 
-/** First existing of: $VERTERM_WORKSPACE, config.workspace, last opened folder, home. */
-export function initialWorkspace(config: VertermConfig, pristine: boolean): string {
-	const state = (pristine ? {} : (readJson(STATE_FILE) ?? {})) as { lastWorkspace?: string };
+/**
+ * First existing of: $VERTERM_WORKSPACE, config.workspace, else the home
+ * folder. The last folder of the previous run comes back with the saved
+ * session (session.restore), not from here: a folder the shell happened to
+ * be in last time is a poor default for a fresh window.
+ */
+export function initialWorkspace(config: VertermConfig): string {
 	const expandHome = (path: string | null) => (path?.startsWith("~") ? join(homedir(), path.slice(1)) : path);
 	return (
-		[workspaceFromEnv, expandHome(config.workspace), state.lastWorkspace]
+		[workspaceFromEnv, expandHome(config.workspace)]
 			.map((candidate) => (candidate ? resolve(candidate) : null))
 			.find(isDirectory) ?? homedir()
 	);
-}
-
-export function rememberWorkspace(path: string, pristine: boolean) {
-	if (pristine) return;
-	try {
-		mkdirSync(VERTERM_HOME, { recursive: true });
-		writeFileAtomic(STATE_FILE, JSON.stringify({ lastWorkspace: path }, null, 2));
-	} catch (error) {
-		console.error("[verterm] could not save state:", error);
-	}
 }
 
 /** The layout saved at the end of the previous run, if it is usable. */

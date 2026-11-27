@@ -10,6 +10,9 @@
 import type { Terminal } from "ghostty-web";
 import { glyphX, rendererMetrics } from "./terminal-glyphs";
 
+/** Keys of the macOS application menu (src/bun/menu.ts): Cmd+Q, Cmd+H, Cmd+Option+H, Cmd+M. */
+const MENU_KEYS = new Set(["KeyQ", "KeyH", "KeyM"]);
+
 export interface TerminalInput {
 	focus(): void;
 	setFocused(focused: boolean): void;
@@ -272,6 +275,14 @@ export function attachTerminalInput(
 	// On macOS, Ctrl+V is an application shortcut (e.g. Claude Code's image
 	// paste), not the system's text-paste shortcut. Forward its control byte.
 	const onKeyDown = (event: KeyboardEvent) => {
+		// The application menu's own keys (Quit, Hide, Hide Others, Minimize):
+		// ghostty-web encodes Cmd+letter for the shell and cancels the event,
+		// and a cancelled key never reaches the menu, so Cmd+Q did nothing while
+		// the terminal had the keyboard. Keep them from ghostty-web, uncancelled.
+		if (isMac && event.metaKey && !event.ctrlKey && MENU_KEYS.has(event.code)) {
+			event.stopPropagation();
+			return;
+		}
 		if (!isMac || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.code !== "KeyV") return;
 		event.preventDefault();
 		event.stopPropagation();

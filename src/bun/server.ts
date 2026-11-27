@@ -50,7 +50,6 @@ export interface ServerOptions {
 	openExternal: (url: string) => void;
 	notify: (title: string, body: string) => void;
 	fs: FsHost;
-	onFolderOpened: (path: string) => void;
 	onSmokeReport: (report: SmokeReport) => void;
 	/** Save a screenshot of the window as <name>.png for a person or agent to look at (smoke runs, macOS). */
 	onSmokeSnapshot: (name: string) => string | null;
@@ -294,7 +293,6 @@ export function startServer(options: ServerOptions) {
 				const picked = await options.pickFolder();
 				if (!picked) return json({ root: null });
 				const id = roots.add(picked);
-				options.onFolderOpened(roots.path(id)!);
 				return json({ root: roots.info(id) });
 			}
 

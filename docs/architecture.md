@@ -23,7 +23,7 @@ src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
-  settings.ts            設定と前回のフォルダーの読み書き
+  settings.ts            設定とセッションの読み書き
   scrollback.ts          ターミナルの文字の保存（~/.verterm/scrollback、本人だけが読める権限）と削除
   log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
   verterm-home.ts        ~/.verterm の場所、~/.green からの引き継ぎ、そこに置くスクリプトの書き込み

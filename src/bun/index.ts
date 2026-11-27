@@ -16,7 +16,7 @@ import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
-import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, rememberWorkspace, saveSession, updateConfig, workspaceFromEnv } from "./settings";
+import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, saveSession, updateConfig, workspaceFromEnv } from "./settings";
 
 // VERTERM_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.VERTERM_SMOKE === "1";
@@ -52,7 +52,7 @@ if (!smoke) initLog(`verTerm ${version} on ${process.platform} ${process.arch}, 
 if (migrated) console.log("[verterm] copied ~/.green to ~/.verterm");
 extendPath();
 const config = loadConfig(smoke);
-const workspace = initialWorkspace(config, smoke);
+const workspace = initialWorkspace(config);
 
 // Terminal text kept between launches. Smoke runs keep theirs in a scratch
 // folder of their own (removed as they exit), never in ~/.verterm.
@@ -93,7 +93,6 @@ const server = startServer({
 		moveToTrash: (path) => void (smoke ? rmSync(path, { recursive: true, force: true }) : Utils.moveToTrash(path)),
 		revealInFolder: (path) => void Utils.showItemInFolder(path),
 	},
-	onFolderOpened: (path) => rememberWorkspace(path, smoke),
 	onSmokeReport: finishSmoke,
 	onSmokeSnapshot: (name) => snapshotWindow(name),
 	// An explicit VERTERM_WORKSPACE (or GREEN_WORKSPACE) means "open this", not "continue where I was".

@@ -418,6 +418,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			terminal.send("\x03");
 			shiftEnter = "Shift+Enter sends ESC CR";
 		}
+		// The application menu's keys (Cmd+Q quits) are left uncancelled for the menu,
+		// not taken by the terminal. macOS only: the menu keys use Cmd there.
+		if (isMac) {
+			for (const code of ["KeyQ", "KeyH", "KeyM"]) {
+				const menuKey = new KeyboardEvent("keydown", { key: code.slice(3).toLowerCase(), code, metaKey: true, bubbles: true, cancelable: true });
+				input.dispatchEvent(menuKey);
+				expect(!menuKey.defaultPrevented, `the terminal cancelled Cmd+${code.slice(3)}, so the menu never gets it`);
+			}
+			shiftEnter += "; Cmd+Q, Cmd+H and Cmd+M are left to the menu";
+		}
 
 		// Copy takes the text selected on the canvas (without the padding cell
 		// after each full-width character); paste types into the shell.
