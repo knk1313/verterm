@@ -130,9 +130,10 @@ export function attachTerminalInput(
 		const { width: cellWidth, height, baseline } = cell();
 		const cursor = term.buffer.active;
 		const startCol = Math.min(cursor.cursorX, Math.max(0, term.cols - 1));
-		const { placed, row: endRow } = layoutComposition(input.value, startCol, term.cols);
+		const { placed } = layoutComposition(input.value, startCol, term.cols);
 		const caret = layoutComposition(input.value.slice(0, input.selectionStart ?? input.value.length), startCol, term.cols);
-		const rows = Math.max(endRow, caret.row) + 1;
+		// The rows the text covers, plus the next one only when the caret is there.
+		const rows = Math.max(placed.at(-1)?.row ?? 0, caret.row) + 1;
 		// Near the bottom, lift the box so every row stays on screen.
 		const top = Math.max(0, Math.min(cursor.cursorY, term.rows - rows));
 		const boxWidth = Math.max(cellWidth, term.cols * cellWidth);

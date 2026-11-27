@@ -353,6 +353,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			Math.abs(mid.left - (midBox.left + midCaret.col * metrics.charWidth)) < 1 && Math.abs(mid.top - (midBox.top + midCaret.row * metrics.charHeight)) < 1,
 			`IME input did not follow a caret in the middle (row ${midCaret.row}, column ${midCaret.col})`,
 		);
+		// Its own text is scrolled so that caret is inside its one cell.
+		const measure = document.createElement("canvas").getContext("2d")!;
+		measure.font = `${metrics.fontSize}px ${metrics.fontFamily}`;
+		const scrolledTo = Math.min(measure.measureText(long.slice(0, 1)).width, input.scrollWidth - input.clientWidth);
+		expect(Math.abs(input.scrollLeft - scrolledTo) <= 1, `IME input is not scrolled to its caret (${input.scrollLeft}, expected ${Math.round(scrolledTo)})`);
 		input.setSelectionRange(long.length, long.length);
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
 		await sleep(50);
