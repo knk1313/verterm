@@ -7,7 +7,7 @@ cmux の操作感（縦のワークスペースタブ、ペイン分割、通知
 - プレビュー: Markdown（markdown-it、highlight.js、KaTeX、Mermaid）、PDF（pdf.js）、画像、差分
 - 土台: TypeScript と Electrobun 2（Bun のメインプロセスと OS 標準の WebView）
 
-![verTerm の画面。左にワークスペース（エージェントの状態、ブランチ、ポート）と AI の使用量、中央にエージェントと開発サーバーのターミナル、その右に Markdown のプレビュー、右端にファイルツリー](docs/screenshot.png)
+![verTerm の画面。左にワークスペース（エージェントの状態、ブランチ、ポート）と AI の使用量、中央にエージェントと開発サーバーのターミナル、右端にファイルツリー](docs/screenshot.png)
 
 ## 起動
 
