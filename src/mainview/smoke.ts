@@ -397,11 +397,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 		// Text an IME inserts without composing it (a full-width space; its
 		// keydown is the IME's keyCode 229) arrives only as an "input" event.
-		terminal.send("echo zen=");
+		// Quoted: PowerShell, like the IME, counts U+3000 as a space between arguments.
+		terminal.send('echo "zen=');
 		await sleep(200);
 		input.value = "\u3000";
 		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\u3000", bubbles: true }));
-		terminal.send("x\r");
+		terminal.send('x"\r');
 		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), 10_000);
 		expect(input.value === "", "directly inserted text was left in the input");
 

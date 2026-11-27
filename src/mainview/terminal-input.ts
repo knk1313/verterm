@@ -134,8 +134,10 @@ export function attachTerminalInput(
 		const caret = layoutComposition(input.value.slice(0, input.selectionStart ?? input.value.length), startCol, term.cols);
 		// The rows the text covers, plus the next one only when the caret is there.
 		const rows = Math.max(placed.at(-1)?.row ?? 0, caret.row) + 1;
-		// Near the bottom, lift the box so every row stays on screen.
-		const top = Math.max(0, Math.min(cursor.cursorY, term.rows - rows));
+		// Near the bottom, lift the box so every row stays on screen. A composition
+		// taller than the terminal (a long sentence in a small pane) is lifted
+		// further, past the top, so the rows up to the caret stay visible.
+		const top = rows <= term.rows ? Math.max(0, Math.min(cursor.cursorY, term.rows - rows)) : term.rows - 1 - caret.row;
 		const boxWidth = Math.max(cellWidth, term.cols * cellWidth);
 		const boxHeight = rows * height;
 		const ratio = window.devicePixelRatio || 1;
