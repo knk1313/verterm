@@ -286,7 +286,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(composition && drawn && getComputedStyle(composition).display === "block" && composition.children.length === 1, "composition is not drawn on a canvas");
 		const cols = Math.round(drawn!.getBoundingClientRect().width / metrics.charWidth);
 		const startCol = Math.round((box.left - drawn!.getBoundingClientRect().left) / metrics.charWidth);
-		const long = `${"あ".repeat(Math.ceil(cols / 2) + 2)}「A」`;
+		const frame = host.getBoundingClientRect();
+		const cursorRow = Math.round((box.top - frame.top) / metrics.charHeight);
+		const terminalRows = Math.round(frame.height / metrics.charHeight);
+		// Long enough to wrap, and to need more rows than are left below the
+		// cursor (the prompt is near the bottom after the listing above, but not
+		// always on the very last row), so it has to be lifted.
+		const rowsWanted = Math.max(2, terminalRows - cursorRow + 1);
+		const long = `${"あ".repeat(Math.ceil(((rowsWanted - 1) * cols + (cols - startCol)) / 2) + 2)}「A」`;
 		input.value = long;
 		input.setSelectionRange(input.value.length, input.value.length);
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
@@ -304,7 +311,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const laid = layoutComposition(long, startCol, cols);
 		const rows = Math.max(laid.row, laid.placed.at(-1)!.row) + 1;
 		const drawnBox = drawn!.getBoundingClientRect();
-		const frame = host.getBoundingClientRect();
 		expect(
 			rows >= 2 &&
 				Math.abs(drawnBox.height - rows * metrics.charHeight) < 0.5 &&
@@ -315,10 +321,6 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		);
 		// On the bottom rows, the box is lifted above the cursor row (it already
 		// has to stay inside the terminal, checked above).
-		const cursorRow = Math.round((box.top - frame.top) / metrics.charHeight);
-		const terminalRows = Math.round(frame.height / metrics.charHeight);
-		// After the 150-line listing above, the prompt is on the last row, so the
-		// wrapped composition cannot fit below it.
 		expect(
 			cursorRow + rows > terminalRows && drawnBox.top < box.top - 1,
 			`composition near the bottom was not lifted (cursor row ${cursorRow}, ${rows} rows, ${terminalRows} terminal rows)`,
