@@ -292,6 +292,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
 		await sleep(50);
 		await shot("ime-composition-right-edge");
+		// The wrapping rule itself, with fixed answers: a wide character that
+		// does not fit in the last column starts the next row, and a caret past
+		// the last column goes to the start of the next row.
+		const placedAt = (text: string, start: number, columns: number) =>
+			layoutComposition(text, start, columns).placed.map(({ row, col }) => `${row}:${col}`).join(" ");
+		expect(placedAt("あ「A」さ", 7, 10) === "0:7 1:0 1:2 1:3 1:5", `wide characters do not wrap as committed text (${placedAt("あ「A」さ", 7, 10)})`);
+		expect(placedAt("ああ", 9, 10) === "1:0 1:2", `a wide character in the last column did not move to the next row (${placedAt("ああ", 9, 10)})`);
+		const caretAtEdge = layoutComposition("abc", 7, 10);
+		expect(caretAtEdge.row === 1 && caretAtEdge.col === 0, `a caret past the last column is not at the next row (${caretAtEdge.row}:${caretAtEdge.col})`);
 		const laid = layoutComposition(long, startCol, cols);
 		const rows = Math.max(laid.row, laid.placed.at(-1)!.row) + 1;
 		const drawnBox = drawn!.getBoundingClientRect();
@@ -304,6 +313,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				drawnBox.bottom <= frame.bottom + 1,
 			`long composition is not wrapped within the terminal (${rows} rows expected; box ${Math.round(drawnBox.left - frame.left)},${Math.round(drawnBox.top - frame.top)} ${Math.round(drawnBox.width)}x${Math.round(drawnBox.height)} in ${Math.round(frame.width)}x${Math.round(frame.height)})`,
 		);
+		// On the bottom rows, the box is lifted above the cursor row (it already
+		// has to stay inside the terminal, checked above).
+		const cursorRow = Math.round((box.top - frame.top) / metrics.charHeight);
+		const terminalRows = Math.round(frame.height / metrics.charHeight);
+		if (cursorRow + rows > terminalRows)
+			expect(
+				drawnBox.top < box.top - 1,
+				`composition near the bottom was not lifted (cursor row ${cursorRow}, ${rows} rows, ${terminalRows} terminal rows)`,
+			);
 		// The last character is drawn (has ink) in its cell on the last row.
 		const scale = drawn!.width / drawnBox.width;
 		const pixels = drawn!.getContext("2d")!;
@@ -346,6 +364,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "日本語", bubbles: true }));
 		terminal.send("\r");
 		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		// Give a late duplicate time to arrive before checking for it.
+		await sleep(300);
 		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
