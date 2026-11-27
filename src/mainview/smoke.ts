@@ -17,7 +17,7 @@ import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
 import { attachMouseWheelReporting } from "./terminal-mouse";
-import { fixWideSpacing } from "./terminal-input";
+import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
 import { decodeText } from "./viewers/shared";
@@ -252,25 +252,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
 		const glyphMetrics = terminal.fontMetrics();
 		if (composed && glyphMetrics && committedGlyph) {
-			const scale = composed.width / composed.getBoundingClientRect().width;
+			// The canvas spans the terminal's width; "あ" starts at the cursor cell.
+			const drawnAt = composed.getBoundingClientRect();
+			const scale = composed.width / drawnAt.width;
+			const x = Math.round((box.left - drawnAt.left) * scale);
+			const y = Math.round((box.top - drawnAt.top) * scale);
 			const width = Math.round(glyphMetrics.charWidth * 2 * scale);
 			// Leave out the underline along the bottom.
 			const height = Math.round(glyphMetrics.charHeight * scale) - Math.ceil(3 * scale);
 			const pixels = composed.getContext("2d")!;
-			const ink = inkBox(pixels.getImageData(0, 0, width, height).data, width, height, [...pixels.getImageData(0, 0, 1, 1).data]);
+			const ink = inkBox(pixels.getImageData(x, y, width, height).data, width, height, [...pixels.getImageData(x, y, 1, 1).data]);
 			expect(
 				ink && Math.abs(ink.left - committedGlyph.left) <= 1 && Math.abs(ink.top - committedGlyph.top) <= 1,
 				`composed "あ" is not where the committed one is drawn (composed ${JSON.stringify(ink)}, committed ${JSON.stringify(committedGlyph)})`,
 			);
 		} else expect(false, "no composition canvas or committed glyph to compare");
-		input.value = "あ「A」さ";
-		input.setSelectionRange(input.value.length, input.value.length);
 		const metrics = terminal.fontMetrics();
 		expect(metrics, "terminal renderer has no font metrics");
-		input.style.left = `${host.clientWidth - metrics.charWidth * 3}px`;
-		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あ「A」さ", bubbles: true }));
-		await sleep(50);
-		await shot("ime-composition-right-edge");
 		const composition = host.querySelector<HTMLElement>(".terminal-ime-composition");
 		const inputStyle = getComputedStyle(input);
 		// Computed styles quote family names and add spaces after commas; compare the names alone.
@@ -281,18 +279,88 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				inputStyle.lineHeight === `${metrics.charHeight}px`,
 			`IME input does not match the terminal font metrics (${inputStyle.fontFamily} / ${metrics.fontFamily}, ${inputStyle.fontSize}, line ${inputStyle.lineHeight} vs ${metrics.charHeight}px)`,
 		);
-		// The composition is drawn like committed text: on a canvas, on the cell
-		// grid ("あ「A」さ" is 9 cells), so nothing moves when it is committed.
+		// A composition longer than the rest of the row wraps at the right edge
+		// onto the next row, as the committed text will, so all of it stays
+		// visible. It is drawn like committed text: on a canvas, on the cell grid.
 		const drawn = composition?.querySelector("canvas");
+		expect(composition && drawn && getComputedStyle(composition).display === "block" && composition.children.length === 1, "composition is not drawn on a canvas");
+		const cols = Math.round(drawn!.getBoundingClientRect().width / metrics.charWidth);
+		const startCol = Math.round((box.left - drawn!.getBoundingClientRect().left) / metrics.charWidth);
+		const long = `${"あ".repeat(Math.ceil(cols / 2) + 2)}「A」`;
+		input.value = long;
+		input.setSelectionRange(input.value.length, input.value.length);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
+		await sleep(50);
+		await shot("ime-composition-right-edge");
+		// The wrapping rule itself, with fixed answers: a wide character that
+		// does not fit in the last column starts the next row, and a caret past
+		// the last column goes to the start of the next row.
+		const placedAt = (text: string, start: number, columns: number) =>
+			layoutComposition(text, start, columns).placed.map(({ row, col }) => `${row}:${col}`).join(" ");
+		expect(placedAt("あ「A」さ", 7, 10) === "0:7 1:0 1:2 1:3 1:5", `wide characters do not wrap as committed text (${placedAt("あ「A」さ", 7, 10)})`);
+		expect(placedAt("ああ", 9, 10) === "1:0 1:2", `a wide character in the last column did not move to the next row (${placedAt("ああ", 9, 10)})`);
+		const caretAtEdge = layoutComposition("abc", 7, 10);
+		expect(caretAtEdge.row === 1 && caretAtEdge.col === 0, `a caret past the last column is not at the next row (${caretAtEdge.row}:${caretAtEdge.col})`);
+		const laid = layoutComposition(long, startCol, cols);
+		const rows = Math.max(laid.row, laid.placed.at(-1)!.row) + 1;
+		const drawnBox = drawn!.getBoundingClientRect();
+		const frame = host.getBoundingClientRect();
 		expect(
-			composition &&
-				getComputedStyle(composition).display === "block" &&
-				composition.children.length === 1 &&
-				drawn &&
-				Math.abs(drawn.getBoundingClientRect().width - metrics.charWidth * 9) < 0.5 &&
-				Math.abs(drawn.getBoundingClientRect().height - metrics.charHeight) < 0.5,
-			`composition is not drawn on the cell grid (${drawn?.getBoundingClientRect().width}px; 9 cells = ${metrics.charWidth * 9}px)`,
+			rows >= 2 &&
+				Math.abs(drawnBox.height - rows * metrics.charHeight) < 0.5 &&
+				drawnBox.left >= frame.left - 1 &&
+				drawnBox.right <= frame.right + 1 &&
+				drawnBox.bottom <= frame.bottom + 1,
+			`long composition is not wrapped within the terminal (${rows} rows expected; box ${Math.round(drawnBox.left - frame.left)},${Math.round(drawnBox.top - frame.top)} ${Math.round(drawnBox.width)}x${Math.round(drawnBox.height)} in ${Math.round(frame.width)}x${Math.round(frame.height)})`,
 		);
+		// On the bottom rows, the box is lifted above the cursor row (it already
+		// has to stay inside the terminal, checked above).
+		const cursorRow = Math.round((box.top - frame.top) / metrics.charHeight);
+		const terminalRows = Math.round(frame.height / metrics.charHeight);
+		// After the 150-line listing above, the prompt is on the last row, so the
+		// wrapped composition cannot fit below it.
+		expect(
+			cursorRow + rows > terminalRows && drawnBox.top < box.top - 1,
+			`composition near the bottom was not lifted (cursor row ${cursorRow}, ${rows} rows, ${terminalRows} terminal rows)`,
+		);
+		// The last character is drawn (has ink) in its cell on the last row.
+		const scale = drawn!.width / drawnBox.width;
+		const pixels = drawn!.getContext("2d")!;
+		const last = laid.placed.at(-1)!;
+		const cellAt = (col: number, row: number, span: number) => ({
+			x: Math.round(col * metrics.charWidth * scale),
+			y: Math.round(row * metrics.charHeight * scale),
+			width: Math.round(span * metrics.charWidth * scale),
+			height: Math.round(metrics.charHeight * scale) - Math.ceil(3 * scale),
+		});
+		const end = cellAt(last.col, last.row, last.span);
+		const lastInk = inkBox(pixels.getImageData(end.x, end.y, end.width, end.height).data, end.width, end.height, [...pixels.getImageData(end.x, end.y, 1, 1).data]);
+		expect(lastInk, `the last composed character (row ${last.row}, column ${last.col}) has no ink`);
+		// The candidate window follows the (transparent) input to the caret cell.
+		const caret = input.getBoundingClientRect();
+		expect(
+			Math.abs(caret.left - (drawnBox.left + laid.col * metrics.charWidth)) < 1 && Math.abs(caret.top - (drawnBox.top + laid.row * metrics.charHeight)) < 1,
+			`IME input is not on the caret cell (row ${laid.row}, column ${laid.col})`,
+		);
+		// With the caret in the middle (moving between clauses), the input follows it.
+		input.setSelectionRange(1, 1);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
+		await sleep(50);
+		const midCaret = layoutComposition(long.slice(0, 1), startCol, cols);
+		const mid = input.getBoundingClientRect();
+		const midBox = drawn!.getBoundingClientRect();
+		expect(
+			Math.abs(mid.left - (midBox.left + midCaret.col * metrics.charWidth)) < 1 && Math.abs(mid.top - (midBox.top + midCaret.row * metrics.charHeight)) < 1,
+			`IME input did not follow a caret in the middle (row ${midCaret.row}, column ${midCaret.col})`,
+		);
+		// Its own text is scrolled so that caret is inside its one cell.
+		const measure = document.createElement("canvas").getContext("2d")!;
+		measure.font = `${metrics.fontSize}px ${metrics.fontFamily}`;
+		const scrolledTo = Math.min(measure.measureText(long.slice(0, 1)).width, input.scrollWidth - input.clientWidth);
+		expect(Math.abs(input.scrollLeft - scrolledTo) <= 1, `IME input is not scrolled to its caret (${input.scrollLeft}, expected ${Math.round(scrolledTo)})`);
+		input.setSelectionRange(long.length, long.length);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
+		await sleep(50);
 		// One underline in the theme accent along the bottom, an opaque background
 		// (hiding WebKit's own marked-text underline), and no caret line.
 		const probe = document.createElement("span");
@@ -300,38 +368,43 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		document.body.append(probe);
 		const accent = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
 		probe.remove();
-		const pixels = drawn!.getContext("2d")!;
-		const under = [...pixels.getImageData(Math.floor(drawn!.width / 2), drawn!.height - 1, 1, 1).data];
-		const corner = [...pixels.getImageData(0, 0, 1, 1).data];
+		const firstCell = cellAt(laid.placed[0]!.col, laid.placed[0]!.row, laid.placed[0]!.span);
+		const under = [...pixels.getImageData(firstCell.x + Math.floor(firstCell.width / 2), Math.round((laid.placed[0]!.row + 1) * metrics.charHeight * scale) - 1, 1, 1).data];
+		const corner = [...pixels.getImageData(firstCell.x, firstCell.y, 1, 1).data];
 		expect(
 			under.slice(0, 3).every((value, index) => Math.abs(value - accent[index]!) <= 2) && corner[3] === 255,
 			`composition underline is not the theme accent or the background is not opaque (underline ${under}, accent ${accent}, corner ${corner})`,
 		);
-		expect(
-			composition &&
-				composition.getBoundingClientRect().right <= host.getBoundingClientRect().right + 1 &&
-				composition.scrollWidth > composition.clientWidth,
-			"composition did not stay within the right terminal edge or expose horizontal overflow",
-		);
-		input.dispatchEvent(new Event("scroll"));
-		await sleep(20);
-		expect(
-			composition &&
-				composition.scrollLeft > 0 &&
-				Math.abs(composition.scrollLeft - (composition.scrollWidth - composition.clientWidth)) < 1,
-			`composition did not scroll to its end (${composition?.scrollLeft}/${(composition?.scrollWidth ?? 0) - (composition?.clientWidth ?? 0)})`,
-		);
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語", bubbles: true }));
+		// A WebView may follow compositionend with an "insertText" for the same
+		// text in the same task; ghostty-web has already sent it, so it must not
+		// be typed a second time.
+		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "日本語", bubbles: true }));
+		// Wait before Enter, so a duplicate sent after the composition is over
+		// still lands on this command line, where the check below sees it.
+		await sleep(300);
 		terminal.send("\r");
 		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
 		expect(box.left - origin.left > 20 && box.top - origin.top > 20, `composition box is at the corner (${at})`);
 		expect(loose === 0, "composition text leaked into the terminal element");
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
+
+		// Text an IME inserts without composing it (a full-width space; its
+		// keydown is the IME's keyCode 229) arrives only as an "input" event.
+		// Quoted: PowerShell, like the IME, counts U+3000 as a space between arguments.
+		terminal.send('echo "zen=');
+		await sleep(200);
+		input.value = "\u3000";
+		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\u3000", bubbles: true }));
+		terminal.send('x"\r');
+		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), 10_000);
+		expect(input.value === "", "directly inserted text was left in the input");
 
 		// Shift+Enter sends ESC CR (a new line in Claude Code), not a bare CR.
 		// `cat -v` shows the ESC as "^[". Not on Windows (see terminal.ts).

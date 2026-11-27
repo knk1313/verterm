@@ -36,6 +36,34 @@ const graphemes = (text: string): string[] => (segmenter ? Array.from(segmenter.
  */
 export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$1");
 
+/**
+ * Lay a composition out on the cell grid from the cursor column, wrapping at
+ * the right edge as the committed text will (a wide character that does not
+ * fit in the last column starts the next row). Rows count from the cursor row;
+ * `col` and `row` at the end are where the caret goes.
+ */
+export function layoutComposition(text: string, startCol: number, columns: number) {
+	const cols = Math.max(1, columns);
+	const placed: { segment: string; col: number; row: number; span: number }[] = [];
+	let col = startCol;
+	let row = 0;
+	for (const segment of graphemes(text)) {
+		const span = WIDE_CHARACTER.test(segment) ? 2 : 1;
+		if (col + span > cols && col > 0) {
+			row += 1;
+			col = 0;
+		}
+		placed.push({ segment, col, row, span });
+		col += span;
+	}
+	// A caret past the last column is shown at the start of the next row.
+	if (col >= cols) {
+		row += 1;
+		col = 0;
+	}
+	return { placed, col, row };
+}
+
 export function attachTerminalInput(
 	term: Terminal,
 	host: HTMLElement,
@@ -88,20 +116,6 @@ export function attachTerminalInput(
 
 	const cell = () => rendererMetrics(term);
 
-	const cellCount = (text: string) => {
-		let cells = 0;
-		for (const segment of graphemes(text)) cells += WIDE_CHARACTER.test(segment) ? 2 : 1;
-		return cells;
-	};
-
-	// No caret is drawn; its offset only keeps the selection in view.
-	let caretOffset = 0;
-
-	const syncScroll = () => {
-		const maxScroll = Math.max(0, composition.scrollWidth - composition.clientWidth);
-		composition.scrollLeft = Math.min(maxScroll, Math.max(0, caretOffset - composition.clientWidth + cell().width));
-	};
-
 	/** Move the (normally invisible) input onto the cursor cell. */
 	const follow = () => {
 		const { width, height } = cell();
@@ -110,48 +124,76 @@ export function attachTerminalInput(
 		input.style.top = `${cursor.cursorY * height}px`;
 		input.style.height = `${height}px`;
 		input.style.lineHeight = `${height}px`;
-		composition.style.left = input.style.left;
-		composition.style.top = input.style.top;
-		composition.style.height = `${height}px`;
 	};
 
 	const renderComposition = () => {
 		const { width: cellWidth, height, baseline } = cell();
-		const segments = graphemes(input.value);
-		const textWidth = Math.max(1, cellCount(input.value)) * cellWidth;
+		const cursor = term.buffer.active;
+		const startCol = Math.min(cursor.cursorX, Math.max(0, term.cols - 1));
+		const { placed } = layoutComposition(input.value, startCol, term.cols);
+		const caret = layoutComposition(input.value.slice(0, input.selectionStart ?? input.value.length), startCol, term.cols);
+		// The rows the text covers, plus the next one only when the caret is there.
+		const rows = Math.max(placed.at(-1)?.row ?? 0, caret.row) + 1;
+		// Near the bottom, lift the box so every row stays on screen. A composition
+		// taller than the terminal (a long sentence in a small pane) is lifted
+		// only as far as it takes to keep the caret's row on screen (past the top).
+		const top = rows <= term.rows ? Math.max(0, Math.min(cursor.cursorY, term.rows - rows)) : Math.min(cursor.cursorY, term.rows - 1 - caret.row);
+		const boxWidth = Math.max(cellWidth, term.cols * cellWidth);
+		const boxHeight = rows * height;
 		const ratio = window.devicePixelRatio || 1;
-		canvas.width = Math.ceil(textWidth * ratio);
-		canvas.height = Math.ceil(height * ratio);
-		canvas.style.width = `${textWidth}px`;
-		canvas.style.height = `${height}px`;
+		canvas.width = Math.ceil(boxWidth * ratio);
+		canvas.height = Math.ceil(boxHeight * ratio);
+		canvas.style.width = `${boxWidth}px`;
+		canvas.style.height = `${boxHeight}px`;
 		const ctx = canvas.getContext("2d");
 		if (ctx) {
 			ctx.scale(ratio, ratio);
 			const { background, text, accent } = colors();
+			// Paint only the cells the composition covers; the rest of the box
+			// is transparent, so the text around it stays visible.
+			const runs = new Map<number, { from: number; to: number }>();
+			for (const { col, row, span } of placed) {
+				const run = runs.get(row);
+				runs.set(row, { from: Math.min(run?.from ?? col, col), to: Math.max(run?.to ?? col, col + span) });
+			}
+			// The caret cell is painted too: the input sits under it (see below), and
+			// the opaque canvas hides WebKit's own caret and marked-text underline.
+			const caretRun = runs.get(caret.row);
+			runs.set(caret.row, { from: Math.min(caretRun?.from ?? caret.col, caret.col), to: Math.max(caretRun?.to ?? caret.col, caret.col + 1) });
 			ctx.fillStyle = background;
-			ctx.fillRect(0, 0, textWidth, height);
+			for (const [row, { from, to }] of runs) ctx.fillRect(from * cellWidth, row * height, (to - from) * cellWidth, height);
 			ctx.font = `${term.options.fontSize}px ${term.options.fontFamily}`;
 			ctx.textBaseline = "alphabetic";
 			ctx.textAlign = "left";
 			ctx.fillStyle = text;
-			let x = 0;
-			for (const segment of segments) {
-				const span = WIDE_CHARACTER.test(segment) ? cellWidth * 2 : cellWidth;
-				ctx.fillText(segment, glyphX(ctx, segment, x, span === cellWidth ? 0 : span), baseline);
-				x += span;
+			for (const { segment, col, row, span } of placed) {
+				const x = col * cellWidth;
+				ctx.fillText(segment, glyphX(ctx, segment, x, span === 1 ? 0 : span * cellWidth), row * height + baseline);
 			}
-			// One continuous underline in the theme accent, as for the terminal cursor.
+			// One continuous underline per row in the theme accent, as for the terminal cursor.
 			ctx.fillStyle = accent;
-			ctx.fillRect(0, height - 2, x, 2);
+			const underlined = new Map<number, { from: number; to: number }>();
+			for (const { col, row, span } of placed) {
+				const run = underlined.get(row);
+				underlined.set(row, { from: Math.min(run?.from ?? col, col), to: Math.max(run?.to ?? col, col + span) });
+			}
+			for (const [row, { from, to }] of underlined) ctx.fillRect(from * cellWidth, (row + 1) * height - 2, (to - from) * cellWidth, 2);
 		}
-		caretOffset = cellCount(input.value.slice(0, input.selectionStart ?? input.value.length)) * cellWidth;
-		// Fit the box to the text, up to the right edge of the terminal.
-		const available = host.clientWidth - Number.parseFloat(input.style.left || "0");
-		const width = `${Math.max(cellWidth, Math.min(textWidth, available))}px`;
-		input.style.width = width;
-		composition.style.left = input.style.left;
-		composition.style.width = width;
-		syncScroll();
+		Object.assign(composition.style, {
+			left: "0px",
+			top: `${top * height}px`,
+			width: `${boxWidth}px`,
+			height: `${boxHeight}px`,
+		});
+		// The (transparent) input sits on the caret cell, so the IME's candidate
+		// window opens where the user is typing, on whichever row that is.
+		input.style.left = `${caret.col * cellWidth}px`;
+		input.style.top = `${(top + caret.row) * height}px`;
+		input.style.width = `${cellWidth}px`;
+		// Scroll the input's own (invisible) text so its caret is in that one
+		// cell, wherever the caret is: WebKit places the candidate window there.
+		if (ctx) input.scrollLeft = ctx.measureText(input.value.slice(0, input.selectionStart ?? input.value.length)).width;
+		else input.scrollLeft = input.scrollWidth;
 	};
 
 	const reveal = (visible: boolean) => {
@@ -167,6 +209,7 @@ export function attachTerminalInput(
 			color: visible ? "transparent" : colors().text,
 			background: colors().background,
 			textDecoration: "none",
+			caretColor: "transparent",
 			outline: "none",
 		});
 		Object.assign(composition.style, {
@@ -191,9 +234,19 @@ export function attachTerminalInput(
 			follow();
 		}, 0);
 	};
-	const onInput = () => {
-		if (composing) renderComposition();
-		else input.value = ""; // ordinary keys are sent by ghostty-web's keydown handler
+	const onInput = (event: Event) => {
+		if (composing) {
+			renderComposition();
+			return;
+		}
+		// ghostty-web types ordinary keys from keydown and cancels them, so no
+		// text reaches the input for those. What does arrive here came without a
+		// keydown ghostty-web could use: an IME inserting text without composing
+		// it (a full-width space; keydown is the IME's keyCode 229), Option+¥ for
+		// a backslash, the emoji viewer, dictation. Type it, or it is lost.
+		const { inputType, data, isComposing } = event as InputEvent;
+		if (!isComposing && data && (inputType === "insertText" || inputType === "insertReplacementText")) term.input(data, true);
+		input.value = "";
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
 	const onHostFocus = () => input.focus({ preventScroll: true });
@@ -257,7 +310,6 @@ export function attachTerminalInput(
 	input.addEventListener("compositionupdate", onUpdate);
 	input.addEventListener("compositionend", onEnd);
 	input.addEventListener("input", onInput);
-	input.addEventListener("scroll", syncScroll);
 	input.addEventListener("focus", onFocus);
 	input.addEventListener("blur", onBlur);
 	host.addEventListener("focus", onHostFocus);
@@ -293,7 +345,6 @@ export function attachTerminalInput(
 			input.removeEventListener("compositionupdate", onUpdate);
 			input.removeEventListener("compositionend", onEnd);
 			input.removeEventListener("input", onInput);
-			input.removeEventListener("scroll", syncScroll);
 			input.removeEventListener("focus", onFocus);
 			input.removeEventListener("blur", onBlur);
 			host.removeEventListener("focus", onHostFocus);
