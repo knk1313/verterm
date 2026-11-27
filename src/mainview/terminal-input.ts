@@ -187,7 +187,10 @@ export function attachTerminalInput(
 		input.style.left = `${caret.col * cellWidth}px`;
 		input.style.top = `${(top + caret.row) * height}px`;
 		input.style.width = `${cellWidth}px`;
-		input.scrollLeft = input.scrollWidth;
+		// Scroll the input's own (invisible) text so its caret is in that one
+		// cell, wherever the caret is: WebKit places the candidate window there.
+		if (ctx) input.scrollLeft = ctx.measureText(input.value.slice(0, input.selectionStart ?? input.value.length)).width;
+		else input.scrollLeft = input.scrollWidth;
 	};
 
 	const reveal = (visible: boolean) => {

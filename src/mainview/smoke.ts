@@ -342,6 +342,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			Math.abs(caret.left - (drawnBox.left + laid.col * metrics.charWidth)) < 1 && Math.abs(caret.top - (drawnBox.top + laid.row * metrics.charHeight)) < 1,
 			`IME input is not on the caret cell (row ${laid.row}, column ${laid.col})`,
 		);
+		// With the caret in the middle (moving between clauses), the input follows it.
+		input.setSelectionRange(1, 1);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
+		await sleep(50);
+		const midCaret = layoutComposition(long.slice(0, 1), startCol, cols);
+		const mid = input.getBoundingClientRect();
+		const midBox = drawn!.getBoundingClientRect();
+		expect(
+			Math.abs(mid.left - (midBox.left + midCaret.col * metrics.charWidth)) < 1 && Math.abs(mid.top - (midBox.top + midCaret.row * metrics.charHeight)) < 1,
+			`IME input did not follow a caret in the middle (row ${midCaret.row}, column ${midCaret.col})`,
+		);
+		input.setSelectionRange(long.length, long.length);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
+		await sleep(50);
 		// One underline in the theme accent along the bottom, an opaque background
 		// (hiding WebKit's own marked-text underline), and no caret line.
 		const probe = document.createElement("span");
