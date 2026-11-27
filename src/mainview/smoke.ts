@@ -330,9 +330,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		document.body.append(probe);
 		const accent = getComputedStyle(probe).color.match(/\d+/g)!.slice(0, 3).map(Number);
 		probe.remove();
-		const first = cellAt(laid.placed[0]!.col, laid.placed[0]!.row, laid.placed[0]!.span);
-		const under = [...pixels.getImageData(first.x + Math.floor(first.width / 2), Math.round((laid.placed[0]!.row + 1) * metrics.charHeight * scale) - 1, 1, 1).data];
-		const corner = [...pixels.getImageData(first.x, first.y, 1, 1).data];
+		const firstCell = cellAt(laid.placed[0]!.col, laid.placed[0]!.row, laid.placed[0]!.span);
+		const under = [...pixels.getImageData(firstCell.x + Math.floor(firstCell.width / 2), Math.round((laid.placed[0]!.row + 1) * metrics.charHeight * scale) - 1, 1, 1).data];
+		const corner = [...pixels.getImageData(firstCell.x, firstCell.y, 1, 1).data];
 		expect(
 			under.slice(0, 3).every((value, index) => Math.abs(value - accent[index]!) <= 2) && corner[3] === 255,
 			`composition underline is not the theme accent or the background is not opaque (underline ${under}, accent ${accent}, corner ${corner})`,
@@ -340,8 +340,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const visible = getComputedStyle(input).opacity === "1";
 		const loose = [...host.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).length;
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "日本語", bubbles: true }));
+		// A WebView may follow compositionend with an "insertText" for the same
+		// text in the same task; ghostty-web has already sent it, so it must not
+		// be typed a second time.
+		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "日本語", bubbles: true }));
 		terminal.send("\r");
 		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
 		expect(box.left - origin.left > 20 && box.top - origin.top > 20, `composition box is at the corner (${at})`);
