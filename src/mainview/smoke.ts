@@ -317,11 +317,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// has to stay inside the terminal, checked above).
 		const cursorRow = Math.round((box.top - frame.top) / metrics.charHeight);
 		const terminalRows = Math.round(frame.height / metrics.charHeight);
-		if (cursorRow + rows > terminalRows)
-			expect(
-				drawnBox.top < box.top - 1,
-				`composition near the bottom was not lifted (cursor row ${cursorRow}, ${rows} rows, ${terminalRows} terminal rows)`,
-			);
+		// After the 150-line listing above, the prompt is on the last row, so the
+		// wrapped composition cannot fit below it.
+		expect(
+			cursorRow + rows > terminalRows && drawnBox.top < box.top - 1,
+			`composition near the bottom was not lifted (cursor row ${cursorRow}, ${rows} rows, ${terminalRows} terminal rows)`,
+		);
 		// The last character is drawn (has ink) in its cell on the last row.
 		const scale = drawn!.width / drawnBox.width;
 		const pixels = drawn!.getContext("2d")!;
@@ -362,10 +363,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// text in the same task; ghostty-web has already sent it, so it must not
 		// be typed a second time.
 		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "日本語", bubbles: true }));
+		// Wait before Enter, so a duplicate sent after the composition is over
+		// still lands on this command line, where the check below sees it.
+		await sleep(300);
 		terminal.send("\r");
 		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
-		// Give a late duplicate time to arrive before checking for it.
-		await sleep(300);
 		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
