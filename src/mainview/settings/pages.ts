@@ -105,7 +105,7 @@ export const PAGES: Page[] = [
 			{ label: "前回の状態の復元", at: ["session", "restore"], kind: "toggle" },
 			{
 				label: "ターミナルの文字の復元",
-				hint: "画面に出たパスワードなども保存されます。",
+				hint: "画面に出たパスワードなども保存されます。オフにすると、保存した文字を消します。",
 				at: ["session", "restoreScrollback"],
 				kind: "toggle",
 			},
