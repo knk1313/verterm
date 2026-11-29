@@ -92,7 +92,7 @@ samples/                 確認用のファイル
 | 角の丸み | `--radius-sm`、`--radius-md`、`--radius-lg`、`--radius-pill` | 4、6、10px と、両端が丸い形 |
 | 余白 | `--space-1`〜`--space-6` | 2、4、8、12、16、24px |
 | 設定の部品の高さ | `--control-height` | 26px |
-| 意味ごとの色 | `--danger`、`--warning`、`--conflict`、`--success`、`--text-strong` ほか | `#` で書く色は `:root` の定義だけに置く |
+| 意味ごとの色 | `--danger`、`--warning`、`--conflict`、`--success`、`--text-strong`、`--text-soft`（`--text` と `--text-muted` の中間。テーマに追従する）ほか | `#` で書く色は `:root` の定義だけに置く |
 | 影 | `--shadow`、`--shadow-strong`、`--shadow-soft` | メニューやトースト、ダイアログ、検索ボックスの影 |
 
 - テーマで変わる色（`--accent`、`--bg`、`--text` など）は、`src/mainview/theme.ts` が起動時と設定の変更時に上書きします。意味ごとの色は、テーマでは変わりません。
