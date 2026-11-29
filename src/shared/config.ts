@@ -67,6 +67,18 @@ export interface VertermConfig {
 		/** The folded form: one line of short bars per service, or one pie per service in a row. */
 		compact: UsageCompactStyle;
 	};
+	queue: {
+		/** Offer the task queue on Claude Code terminals (macOS and Linux). */
+		enabled: boolean;
+		/** Let an LLM choose each task's model, the context between tasks and a skill, when the task is added. */
+		autoJudge: boolean;
+		/** The model that judges (an alias or a name `claude --model` takes). */
+		judgeModel: string;
+		/** The model Claude Code goes back to when the queue is done. */
+		defaultModel: TaskModel;
+		/** Skills the judge may pick, one per entry: the command to send, then what it is for ("/code-review high：PR を出す前の差分の正しさ"). */
+		skills: string[];
+	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -247,6 +259,8 @@ export interface AgentState {
 	detail?: string | null;
 	/** True when `detail` is a tool call waiting to be allowed (or a question), not the agent's own words. */
 	asking?: boolean;
+	/** Claude Code's session id, from its transcript's file name, when the hook passed the path. */
+	sessionId?: string | null;
 }
 
 /** Live state of one terminal, pushed over its socket whenever it changes. */
@@ -348,6 +362,44 @@ export interface TreeEntry {
 	/** Path relative to the workspace root, always with forward slashes. */
 	path: string;
 	dir: boolean;
+}
+
+/**
+ * The command of a skill entry in the queue's settings: "/code-review high：差分の正しさ"
+ * → "/code-review high". Split at a full-width colon, or a colon and a space:
+ * a plugin's command has a colon of its own ("/repo-kit:security-audit").
+ */
+export function skillCommand(entry: string): string {
+	const at = entry.search(/：|:\s/);
+	return (at < 0 ? entry : entry.slice(0, at)).trim();
+}
+
+/** The models a queued task can run on (Claude Code's /model aliases). */
+export type TaskModel = "sonnet" | "opus" | "fable";
+export const TASK_MODELS: readonly TaskModel[] = ["sonnet", "opus", "fable"];
+
+/** What to do with the conversation before a queued task is sent. */
+export type TaskContext = "continue" | "compact" | "clear";
+export const TASK_CONTEXTS: readonly TaskContext[] = ["continue", "compact", "clear"];
+
+/** The judge's verdict on one queued task (src/bun/task-judge.ts). */
+export interface TaskVerdict {
+	model: TaskModel;
+	context: TaskContext;
+	/** A skill's command from the settings' list, sent before the task; null for none. */
+	skill: string | null;
+	/** One line each on why, kept so a wrong guess can be traced. */
+	reasons: { model: string; context: string; skill: string };
+}
+
+/** The model a Claude Code session in a folder reported last (its status line). */
+export interface ClaudeModelReport {
+	/** As Claude Code names it ("claude-sonnet-5-5"), or null when no report came after `since`. */
+	id: string | null;
+	displayName: string | null;
+	sessionId: string | null;
+	/** When the report was written (ms since epoch). */
+	at: number | null;
 }
 
 /** How the folded usage panel shows each service. */

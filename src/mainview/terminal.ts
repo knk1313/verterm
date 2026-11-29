@@ -18,6 +18,7 @@ import { attachTerminalInput, type TerminalInput } from "./terminal-input";
 import { attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
+import { TaskQueue } from "./task-queue";
 import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
 import { onTextScale, textScale } from "./zoom";
@@ -54,6 +55,10 @@ export interface TerminalTab extends TabView {
 	/** Everything the shell has printed so far (bounded); used by the smoke test. */
 	output(): string;
 	send(text: string): void;
+	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
+	paste(text: string): void;
+	/** The task queue for a Claude Code session here (null on Windows, where the hooks it needs are missing). */
+	queue: TaskQueue | null;
 	/** The text currently on screen, one line per row (for tests). */
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
@@ -270,6 +275,7 @@ export function createTerminalTab(
 					case "status":
 						view.status = message.status;
 						hooks.onStatus(view, message.status);
+						view.queue?.onStatus(message.status);
 						break;
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
@@ -364,6 +370,10 @@ export function createTerminalTab(
 			!exited && view.status?.process ? `「${view.title}」で ${view.status.process} が実行中です。もう一度閉じると終了します。` : null,
 		output: () => log,
 		send: (text) => send({ type: "input", data: text }),
+		paste: (text) => term?.paste(text),
+		queue: null,
+		toggleQueue: () => view.queue?.panel.toggle(),
+		queueAvailable: () => view.queue?.available() ?? false,
 		inputElement: () => term?.textarea ?? null,
 		fontMetrics: () =>
 			term?.renderer
@@ -448,5 +458,22 @@ export function createTerminalTab(
 		},
 	};
 	liveTerminals.set(scrollbackId, view);
+	// The task queue: POSIX only, like the agent hooks and the status line it relies on.
+	if (boot.platform !== "win32") {
+		view.queue = new TaskQueue(
+			{
+				el,
+				send: (text) => view.send(text),
+				paste: (text) => view.paste(text),
+				output: () => log,
+				get status() {
+					return view.status;
+				},
+				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
+			},
+			() => boot.config,
+		);
+		el.append(view.queue.panel.el);
+	}
 	return view;
 }

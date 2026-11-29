@@ -156,6 +156,14 @@ function choiceControl(field: ValueField, value: unknown, set: (next: unknown) =
 	return group;
 }
 
+/** A list with one entry per line (entries that may contain commas). */
+function linesControl(field: ValueField, value: unknown, set: (next: unknown) => void): HTMLElement {
+	const box = h("textarea.settings-input.settings-lines", { rows: "4", spellcheck: "false", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
+	box.value = (value as string[]).join("\n");
+	box.addEventListener("change", () => set(box.value.split("\n").map((line) => line.trim()).filter(Boolean)));
+	return box;
+}
+
 /** A text box for text, numbers, a delay (0 = off) and comma-separated lists. */
 function inputControl(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
 	const input = h("input.settings-input", {
@@ -215,6 +223,7 @@ export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement
 	if (field.kind === "toggle") return [toggleControl(field, value, set), reset];
 	if (field.kind === "color") return [...colorControls(editor, field, value, base, set), reset];
 	if (field.kind === "choice") return [choiceControl(field, value, set), reset];
+	if (field.kind === "lines") return [linesControl(field, value, set), reset];
 	return [inputControl(editor, field, value, base, set), reset];
 }
 

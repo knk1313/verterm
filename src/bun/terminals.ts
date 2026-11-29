@@ -104,6 +104,12 @@ const CLAUDE_SESSION_MARKERS = [
 	/^CLAUDE_CODE_MESSAGING_/, // the parent's socket and its token
 ];
 
+/** "…/<session id>.jsonl" → the session id; null for anything else. */
+export function sessionFromTranscript(path: string | undefined): string | null {
+	const name = path?.split("/").pop() ?? "";
+	return /^[A-Za-z0-9-]{1,80}\.jsonl$/.test(name) ? name.slice(0, -6) : null;
+}
+
 /** The environment without the parent Claude Code session's markers. */
 export function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): Record<string, string> {
 	const kept: Record<string, string> = {};
@@ -287,6 +293,8 @@ export function terminalSocketHandler(
 								state.detail = previous.detail;
 								state.asking = previous.asking;
 							}
+							// The transcript is <session id>.jsonl; without a path, the session is the one reported before.
+							if (state) state.sessionId = sessionFromTranscript(event.transcript) ?? (previous?.agent === state.agent ? (previous.sessionId ?? null) : null);
 							terminal.status.agentState = state;
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);

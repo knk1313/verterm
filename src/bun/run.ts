@@ -15,7 +15,13 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 
 export async function runCommand(
 	command: string[],
-	options: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number } = {},
+	options: {
+		cwd?: string;
+		/** Added to this process's environment, or (with `replaceEnv`) used instead of it. */
+		env?: Record<string, string | undefined>;
+		replaceEnv?: boolean;
+		timeoutMs?: number;
+	} = {},
 ): Promise<RunResult> {
 	let proc: Bun.Subprocess<"ignore", "pipe", "ignore">;
 	try {
@@ -24,7 +30,7 @@ export async function runCommand(
 			stdout: "pipe",
 			stderr: "ignore",
 			stdin: "ignore",
-			env: options.env ? { ...process.env, ...options.env } : undefined,
+			env: options.env ? (options.replaceEnv ? options.env : { ...process.env, ...options.env }) : undefined,
 		});
 	} catch {
 		return { ok: false, code: NOT_FOUND, stdout: "" };

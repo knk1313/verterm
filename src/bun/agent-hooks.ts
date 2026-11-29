@@ -29,6 +29,8 @@ const HOOK_SCRIPT = `#!/bin/sh
 # Never fails and never prints to stdout (hooks treat output as data).
 # For Claude Code it also passes on the session transcript's path, taken from
 # the hook's JSON on stdin, so verTerm can show what the agent asks or last said.
+# verTerm's own background Claude Code (the task queue's judge) reports nothing.
+[ -n "$VERTERM_NO_AGENT_HOOK" ] && { [ -t 0 ] || cat > /dev/null 2>&1; exit 0; }
 agent=$1
 state=$2
 transcript=

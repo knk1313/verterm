@@ -5,11 +5,13 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
+import { FABLE_SUFFIX, isModel, promptFor, verdictLabel } from "./task-queue";
+import { parseVerdict } from "../shared/task-verdict";
 import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
@@ -1705,6 +1707,54 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		if (boot.config.usage.collapsed !== collapsedBefore) toggle().click();
 		await api.saveConfig(boot.config);
 		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar) or ${columns.length} pies, state saved`;
+	});
+
+	await check("task-queue", async () => {
+		// The judge's reply: model, context and a listed skill are kept; anything else falls back.
+		const skills = ["/code-review high：差分の正しさ", "/repo-kit:security-audit：リポジトリ全体"];
+		const judged = parseVerdict('```json\n{"model":"sonnet","context":"compact","skill":"/repo-kit:security-audit","reasons":{"model":"小さい"}}\n```', skills, "opus", true);
+		expect(judged.model === "sonnet" && judged.context === "compact" && judged.skill === "/repo-kit:security-audit", `judge reply read as ${JSON.stringify(judged)}`);
+		const unknown = parseVerdict('{"model":"gpt","context":"later","skill":"/rm -rf"}', skills, "opus", false);
+		expect(unknown.model === "opus" && unknown.context === "clear" && unknown.skill === null, `unknown values were kept: ${JSON.stringify(unknown)}`);
+		// What is typed for a task: a skill takes the text as its argument; Fable alone gets the sub-agent instructions.
+		const verdict = (model: TaskModel, skill: string | null = null) => ({ model, context: "continue" as const, skill, reasons: { model: "", context: "", skill: "" } });
+		expect(promptFor({ text: "直して", verdict: verdict("fable") }).endsWith(FABLE_SUFFIX) && promptFor({ text: "見て", verdict: verdict("opus", "/code-review high") }) === "/code-review high 見て", "the prompt for a task is wrong");
+		expect(verdictLabel(verdict("fable")) === "Fable＋子エージェント・続ける" && isModel({ id: "claude-sonnet-5-5", displayName: null }, "sonnet"), "verdict labels or model ids are read wrongly");
+		if (isWindows) return "verdicts read; panel skipped on Windows (no agent hooks or status line there)";
+
+		// The panel: tasks are added, judged (here without a model: the default), reordered, corrected and removed.
+		const queue = terminal.queue!;
+		const autoJudge = boot.config.queue.autoJudge;
+		boot.config.queue.autoJudge = false;
+		workspaces.switchTo(first);
+		first.layout.focusTerminal();
+		terminal.toggleQueue!();
+		const panel = queue.panel.el;
+		expect(!panel.hidden && document.activeElement?.classList.contains("queue-input"), "the queue panel did not open with its box focused");
+		const box = panel.querySelector<HTMLTextAreaElement>(".queue-input")!;
+		for (const text of ["一つ目のタスク", "二つ目のタスク\n2行目"]) {
+			box.value = text;
+			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: !isWindows, ctrlKey: isWindows, bubbles: true }));
+		}
+		await until("both tasks judged", () => queue.tasks.length === 2 && queue.tasks.every((task) => task.state === "ready"));
+		const badges = () => [...panel.querySelectorAll(".queue-badge")].map((el) => el.textContent);
+		expect(JSON.stringify(badges()) === JSON.stringify(["Opus・クリア", "Opus・続ける"]), `default verdicts: ${badges().join(" / ")}`);
+		await shot("task-queue");
+		panel.querySelectorAll<HTMLButtonElement>(".queue-up")[1]!.click();
+		expect(queue.tasks[0]!.text.startsWith("二つ目"), "moving a task up did not reorder the queue");
+		const model = panel.querySelector<HTMLSelectElement>('.queue-select[aria-label="モデル"]')!;
+		model.value = "sonnet";
+		model.dispatchEvent(new Event("change"));
+		expect(queue.tasks[0]!.verdict.model === "sonnet" && badges()[0]!.startsWith("Sonnet"), "a model chosen by hand was not kept");
+		// No Claude Code is running here: nothing is typed, and the panel says what it waits for.
+		await sleep(500);
+		expect(!terminal.output().includes("一つ目のタスク") && !terminal.output().includes("/model"), "the queue typed into a terminal without Claude Code");
+		expect(panel.querySelector(".queue-note")?.textContent?.includes("状態の報告"), "the panel does not say what it waits for");
+		for (const button of [...panel.querySelectorAll<HTMLButtonElement>(".queue-remove")]) button.click();
+		expect(queue.tasks.length === 0, "tasks were not removed");
+		terminal.toggleQueue!();
+		boot.config.queue.autoJudge = autoJudge;
+		return "verdicts read and labelled; tasks added, reordered, corrected and removed; nothing sent without Claude Code";
 	});
 
 	await check("quick-open", async () => {

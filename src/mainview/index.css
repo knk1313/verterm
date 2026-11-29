@@ -361,6 +361,31 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 /* A terminal has no viewer bar above it to clear. */
 .terminal-view > .find-bar { top: 8px; }
 
+/* ── Task queue (Claude Code terminals) ───────────── */
+.pane:not(.queue-available) .pane-queue { display: none; }
+.queue-panel { position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: 6; display: flex; flex-direction: column; gap: var(--space-2); width: min(440px, calc(100% - 2 * var(--space-3))); max-height: 60%; padding: var(--space-2) var(--space-3) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: 0 6px 20px var(--shadow); font-size: var(--font-sm); }
+.queue-panel[hidden] { display: none; }
+.queue-head { display: flex; align-items: center; gap: var(--space-1); }
+.queue-title { font-weight: 600; color: var(--text); }
+.queue-note { margin: 0; color: var(--text-muted); }
+.queue-note:empty { display: none; }
+.queue-note.problem { color: var(--danger-text); }
+.queue-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
+.queue-task { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); }
+.queue-task.judging { opacity: 0.7; }
+.queue-task:first-child { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.queue-task-head { display: flex; align-items: center; gap: var(--space-1); }
+.queue-task-head .icon-btn { width: 20px; height: 20px; }
+.queue-up svg { transform: rotate(-90deg); }
+.queue-down svg { transform: rotate(90deg); }
+.queue-badge { padding: 0 var(--space-3); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--text); font-size: var(--font-xs); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-text { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.queue-verdict { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.queue-select { height: 22px; padding: 0 var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--text-muted); font: var(--font-xs) var(--sans); }
+.queue-add { display: flex; align-items: flex-end; gap: var(--space-2); }
+.queue-input { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: var(--font-sm)/1.45 var(--sans); resize: vertical; outline: none; user-select: text; -webkit-user-select: text; }
+.queue-input:focus { border-color: var(--accent); }
+
 /* ── Viewers ──────────────────────────────────────── */
 .viewer { display: flex; flex-direction: column; container-type: inline-size; }
 .viewer-bar { display: flex; align-items: center; gap: 6px; height: 32px; flex: none; padding: 0 var(--space-3) 0 14px; border-bottom: 1px solid var(--border); background: var(--bg); color: var(--text-muted); font-size: var(--font-sm); min-width: 0; overflow: hidden; }
@@ -571,6 +596,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .settings-input { width: 110px; padding: 0 var(--space-3); outline: none; user-select: text; -webkit-user-select: text; }
 .settings-input.wide { width: 300px; }
 .settings-input.code { width: 92px; font-family: var(--mono); }
+.settings-input.settings-lines { width: 300px; height: auto; padding: var(--space-2) var(--space-3); line-height: 1.5; resize: vertical; }
 select.settings-input { appearance: none; -webkit-appearance: none; padding-right: var(--space-6); background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 11px, calc(100% - 8px) 11px; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
 .settings-swatch { width: 30px; padding: 0; cursor: pointer; }
 .settings-swatch::-webkit-color-swatch-wrapper { padding: var(--space-1); }
