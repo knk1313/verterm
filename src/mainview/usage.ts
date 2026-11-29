@@ -57,7 +57,8 @@ function compactBarRow(provider: UsageProvider, now: number): HTMLElement {
 	return h(
 		"div.usage-compact-row",
 		{ "data-provider": provider.id, title: provider.note ?? undefined },
-		providerLink(provider),
+		// The short name, as in the pies: "OpenAI Codex" pushed its second meter onto a line of its own.
+		providerLink(provider, SHORT_NAMES[provider.id]),
 		...(provider.meters.length > 0
 			? provider.meters.map((meter) =>
 					h(
