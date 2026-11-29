@@ -21,6 +21,7 @@ hutch.config.ts          ツールチェーン（Hutch・Electrobun）の版の�
 src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
 src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
+src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定とセッションの読み書き

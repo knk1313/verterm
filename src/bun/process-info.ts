@@ -8,6 +8,7 @@
 
 import { basename } from "node:path";
 import { runCommand } from "./run";
+import { parseLsof } from "../shared/lsof-name";
 
 export interface ProcessInfo {
 	cwd: string | null;
@@ -26,16 +27,6 @@ export const processInfoSupported = process.platform !== "win32";
 // degrades to "unknown" instead of stalling the terminals' status updates.
 const run = async (command: string[]) => (await runCommand(command, { timeoutMs: 5000 })).stdout;
 
-/** Parse `lsof -F pn` output into pid -> names. */
-function parseLsof(output: string): Map<number, string[]> {
-	const byPid = new Map<number, string[]>();
-	let pid = 0;
-	for (const line of output.split("\n")) {
-		if (line.startsWith("p")) pid = Number(line.slice(1));
-		else if (line.startsWith("n") && pid) byPid.set(pid, [...(byPid.get(pid) ?? []), line.slice(1)]);
-	}
-	return byPid;
-}
 
 /**
  * Inspect the given shell pids. `withPorts` is separate because listing
