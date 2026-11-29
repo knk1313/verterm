@@ -6,7 +6,7 @@ import { isHexColor } from "../../shared/color";
 import { type ClientBootstrap, type HookAgent, type VertermConfig, type KeyAction, sameJson } from "../../shared/config";
 import { THEMES } from "../../shared/themes";
 import { api } from "../api";
-import { h } from "../dom";
+import { h, iconButton } from "../dom";
 import { icons } from "../icons";
 import { toast } from "../overlay";
 import { chordFromEvent, formatChord, suspendShortcuts } from "../shortcuts";
@@ -54,14 +54,13 @@ export function write(editor: SettingsEditor, at: FieldPath, value: unknown) {
 export const pathKey = (at: FieldPath) => at.join(".");
 
 const resetButton = (label: string, focusKey: string, visible: boolean, run: () => void) =>
-	h("button.icon-btn.settings-reset", {
-		title: "既定に戻す",
-		"aria-label": `${label}を既定に戻す`,
-		"data-focus-key": `${focusKey}:reset`,
-		html: icons.refresh,
-		onClick: run,
-		...(visible ? {} : { disabled: true }),
+	iconButton(icons.refresh, "既定に戻す", run, {
+		className: "settings-reset",
+		attrs: { "aria-label": `${label}を既定に戻す`, "data-focus-key": `${focusKey}:reset`, ...(visible ? {} : { disabled: true }) },
 	});
+
+/** Where a reset button would be, on a row with nothing to reset: keeps the controls' right edges in line. */
+const resetSlot = () => h("span.settings-reset-slot", { "aria-hidden": "true" });
 
 export const row = (label: string, hint: string | undefined, controls: HTMLElement[]) =>
 	h(
@@ -122,6 +121,41 @@ function colorControls(editor: SettingsEditor, field: ValueField, value: unknown
 	return [swatch, text];
 }
 
+/** One of a few values, as a row of buttons (a radio group). Arrow keys move between them. */
+function choiceControl(field: ValueField, value: unknown, set: (next: unknown) => void): HTMLElement {
+	const options = field.options ?? [];
+	const group = h("div.settings-choice", { role: "radiogroup", "aria-label": field.label });
+	const buttons = options.map((option, index) =>
+		h(
+			`button.settings-choice-option${option.value === value ? ".active" : ""}`,
+			{
+				role: "radio",
+				"aria-checked": String(option.value === value),
+				// Only the chosen one is in the tab order; the arrows move along the row.
+				tabindex: option.value === value || (index === 0 && !options.some((each) => each.value === value)) ? "0" : "-1",
+				"data-value": option.value,
+				"data-focus-key": `${pathKey(field.at)}:${option.value}`,
+				onClick: () => {
+					if (option.value !== value) set(option.value);
+				},
+			},
+			option.label,
+		),
+	);
+	group.addEventListener("keydown", (event) => {
+		const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+		if (step === 0) return;
+		event.preventDefault();
+		const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+		const next = buttons[(Math.max(0, at) + step + buttons.length) % buttons.length];
+		// Focus first: the redraw that follows the choice puts the keyboard back on the focused option.
+		next?.focus();
+		next?.click();
+	});
+	group.append(...buttons);
+	return group;
+}
+
 /** A text box for text, numbers, a delay (0 = off) and comma-separated lists. */
 function inputControl(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
 	const input = h("input.settings-input", {
@@ -170,7 +204,7 @@ function inputControl(editor: SettingsEditor, field: ValueField, value: unknown,
 /** The controls at the right of a field's row (every kind except the theme cards). */
 export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement[] {
 	// Nothing to reset here, but the empty slot keeps this button's right edge in line with the other rows.
-	if (field.kind === "hooks") return [hooksButton(editor, field), resetButton(field.label, `hooks:${field.agent}`, false, () => {})];
+	if (field.kind === "hooks") return [hooksButton(editor, field), resetSlot()];
 	const value = read(editor.config, field.at);
 	const base = read(editor.defaults, field.at);
 	const set = (next: unknown) => {
@@ -180,6 +214,7 @@ export function fieldControls(editor: SettingsEditor, field: Field): HTMLElement
 	const reset = resetButton(field.label, pathKey(field.at), !sameJson(value, base), () => set(structuredClone(base)));
 	if (field.kind === "toggle") return [toggleControl(field, value, set), reset];
 	if (field.kind === "color") return [...colorControls(editor, field, value, base, set), reset];
+	if (field.kind === "choice") return [choiceControl(field, value, set), reset];
 	return [inputControl(editor, field, value, base, set), reset];
 }
 

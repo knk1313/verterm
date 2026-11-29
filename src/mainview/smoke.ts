@@ -133,6 +133,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await sleep(500);
 		terminal.send(`${isWindows ? 'echo "VERTERM_$(6*7)"' : "echo VERTERM_$((6*7))"}\r`);
 		await until("shell output", () => terminal.output().includes("VERTERM_42"), 30_000);
+		// scripts/smoke.mjs starts the app with Claude Code's session markers set,
+		// as when it is run from inside Claude Code; the shell must not see them.
+		terminal.send(
+			isWindows
+				? 'echo "MARKERS[$env:CLAUDE_CODE_CHILD_SESSION$env:CLAUDECODE]END"\r'
+				: 'echo "MARKERS[${CLAUDE_CODE_CHILD_SESSION-}${CLAUDECODE-}]END"\r',
+		);
+		await until("marker check output", () => /MARKERS\[[^\]]*\]END\s*$/m.test(terminal.screenText()), 10_000);
+		const markers = terminal.screenText().match(/^MARKERS\[([^\]]*)\]END/m)?.[1];
+		expect(markers === "", `the shell inherited Claude Code's session markers (${markers})`);
 		const canvas = terminal.el.querySelector("canvas");
 		expect(canvas && canvas.width > 0, "terminal canvas was not created");
 		// These patches fall back silently to ghostty-web's own behaviour if its
@@ -194,7 +204,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			`wide character is not centred in its two cells (left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px)`,
 		);
 		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
-		return `shell evaluated the command (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
+		return `shell evaluated the command without Claude Code's session markers (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
 	});
 
 	await check("scrollback-lines", async () => {
@@ -1622,10 +1632,28 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		press({ code: "KeyJ", key: "j", ctrlKey: true, altKey: true });
 		boot.config.keys.toggleSidebar = original;
 		await api.saveConfig(boot.config);
-		// Every row's control ends at the same x, whatever kind it is.
-		panel.querySelector<HTMLElement>('[data-page="general"]')!.click();
-		const edges = [...panel.querySelectorAll<HTMLElement>(".settings-control")].map((control) => Math.round(control.firstElementChild!.getBoundingClientRect().right));
-		expect(edges.length >= 4 && new Set(edges).size === 1, `controls end at different positions: ${edges.join(", ")}`);
+		// Every row's control ends at the same x, whatever kind it is, also on a
+		// row with nothing to reset (the hooks buttons).
+		for (const page of ["general", "agents"]) {
+			panel.querySelector<HTMLElement>(`[data-page="${page}"]`)!.click();
+			const edges = [...panel.querySelectorAll<HTMLElement>(".settings-control")].map((control) => Math.round(control.lastElementChild!.getBoundingClientRect().right));
+			expect(edges.length >= 4 && new Set(edges).size === 1, `controls on the ${page} page end at different positions: ${edges.join(", ")}`);
+		}
+		// A choice: a row of buttons; clicking one sets the value, the arrow keys move along the row.
+		const choice = (value: string) => panel.querySelector<HTMLButtonElement>(`.settings-choice [data-value="${value}"]`)!;
+		const compactBefore = boot.config.usage.compact;
+		expect(choice("bar") && choice("pie"), "the agents page has no choice for the folded usage panel");
+		choice("pie").click();
+		expect(boot.config.usage.compact === "pie" && choice("pie").getAttribute("aria-checked") === "true", `choosing 円グラフ set ${boot.config.usage.compact}`);
+		choice("pie").focus();
+		choice("pie").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+		expect((boot.config.usage.compact as string) === "bar" && document.activeElement === choice("bar"), `ArrowLeft in the choice set ${boot.config.usage.compact}`);
+		boot.config.usage.compact = compactBefore;
+		// Every page, for comparing the controls by eye.
+		for (const tab of [...panel.querySelectorAll<HTMLElement>(".settings-tab")]) {
+			tab.click();
+			await shot(`settings-page-${tab.dataset.page}`);
+		}
 		press({ key: "Escape", code: "Escape" });
 		await until("settings close", () => !document.querySelector(".settings"));
 		return "greys are neutral; theme switch and accent applied live and saved; terminal font follows; shortcut rebound";
@@ -1642,7 +1670,41 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
 		const sidebarEl = document.getElementById("sidebar")!;
 		expect(panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "usage panel is cut off");
-		return `${names.join(", ")} (sample data in smoke runs)`;
+
+		// Folding: the heading folds the panel to one line per service, keeps the
+		// refresh button, and the state is saved; the reset times move into the titles.
+		const openHeight = panel.offsetHeight;
+		const toggle = () => panel.querySelector<HTMLButtonElement>(".usage-toggle")!;
+		const { collapsed: collapsedBefore, compact: compactBefore } = boot.config.usage;
+		boot.config.usage.compact = "bar";
+		if (collapsedBefore) toggle().click();
+		toggle().click();
+		await shot("usage-collapsed-bar");
+		const lines = [...panel.querySelectorAll<HTMLElement>(".usage-compact-row")];
+		const lineHeight = parseFloat(getComputedStyle(panel).lineHeight) || 17;
+		expect(
+			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && lines.length === 3 && lines.every((line) => line.offsetHeight < lineHeight * 2.2),
+			`folded (bar) panel: collapsed=${boot.config.usage.collapsed}, ${lines.length} rows, heights ${lines.map((line) => line.offsetHeight).join("/")}`,
+		);
+		expect(panel.querySelector(".usage-head .icon-btn") && panel.querySelectorAll(".usage-compact-meter .usage-fill").length >= 3, "the folded panel lost its refresh button or its bars");
+		expect(panel.offsetHeight < openHeight * 0.6, `folding did not save room (${panel.offsetHeight}px of ${openHeight}px)`);
+		expect([...panel.querySelectorAll<HTMLElement>(".usage-compact-meter")].some((meter) => meter.title.includes("リセット")), "the folded meters do not tell the reset time on hover");
+		expect(!panel.querySelector(".usage-reset"), "the folded panel still shows reset times");
+		await until("the folded state is saved", async () => (await api.config()).config.usage.collapsed === true);
+		// "pie": one column per service, drawn as SVG.
+		boot.config.usage.compact = "pie";
+		toggle().click();
+		toggle().click();
+		await shot("usage-collapsed-pie");
+		const columns = panel.querySelectorAll(".usage-compact-column");
+		expect(columns.length === 3 && panel.querySelectorAll("svg.usage-pie").length >= 3, `folded (pie) panel has ${columns.length} columns`);
+		const row = panel.querySelector<HTMLElement>(".usage-compact-pies-row")!;
+		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "the pies do not fit in the sidebar");
+		// Back as it was.
+		boot.config.usage.compact = compactBefore;
+		if (boot.config.usage.collapsed !== collapsedBefore) toggle().click();
+		await api.saveConfig(boot.config);
+		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar) or ${columns.length} pies, state saved`;
 	});
 
 	await check("quick-open", async () => {

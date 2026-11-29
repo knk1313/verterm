@@ -44,6 +44,10 @@ export default defineConfig({
 	},
 	usage: {
 		show: true,
+		// サイドバーの「使用量」を畳んでいるか（見出しのクリックで切り替わる）
+		collapsed: false,
+		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
+		compact: "bar",
 	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {

@@ -62,6 +62,10 @@ export interface VertermConfig {
 	usage: {
 		/** Show AI plan usage (Claude, OpenAI Codex, GitHub Copilot) at the bottom of the sidebar. */
 		show: boolean;
+		/** The panel is folded to its compact form (toggled by clicking its heading; kept between launches). */
+		collapsed: boolean;
+		/** The folded form: one line of short bars per service, or one pie per service in a row. */
+		compact: UsageCompactStyle;
 	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
@@ -345,6 +349,10 @@ export interface TreeEntry {
 	path: string;
 	dir: boolean;
 }
+
+/** How the folded usage panel shows each service. */
+export type UsageCompactStyle = "bar" | "pie";
+export const USAGE_COMPACT_STYLES: readonly UsageCompactStyle[] = ["bar", "pie"];
 
 /** One bar in the usage panel. */
 export interface UsageMeter {

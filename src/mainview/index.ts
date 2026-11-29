@@ -129,7 +129,11 @@ async function main() {
 		if (view?.zoom) view.zoom(direction);
 		else zoomText(direction);
 	};
-	const usage = setupUsage($("usage"), () => boot.config.usage.show);
+	const usage = setupUsage(
+		$("usage"),
+		() => boot.config.usage,
+		() => void api.saveConfig(boot.config).catch((error) => toast(`設定を保存できませんでした: ${error instanceof Error ? error.message : String(error)}`, "error")),
+	);
 	const settings = (page?: string) =>
 		toggleSettings(
 			{
@@ -140,6 +144,7 @@ async function main() {
 					applyTheme(boot.config);
 					refreshShortcuts();
 					for (const workspace of workspaces.list) for (const view of workspace.layout.views()) view.configChanged?.();
+					usage.redraw();
 				},
 				saved() {
 					void usage.refresh();
