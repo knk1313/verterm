@@ -180,9 +180,15 @@ export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage
 		toggle.setAttribute("aria-expanded", String(!collapsed));
 		toggle.title = collapsed ? "使用量を開く" : "使用量を畳む";
 		const providers = report.providers;
-		if (!collapsed) el.replaceChildren(head, ...providers.map((provider) => providerBlock(provider, now, enableLimits)));
-		else if (style === "pie") el.replaceChildren(head, h("div.usage-compact-pies-row", null, ...providers.map((provider) => compactPieColumn(provider, now))));
-		else el.replaceChildren(head, ...providers.map((provider) => compactBarRow(provider, now)));
+		const body = !collapsed
+			? providers.map((provider) => providerBlock(provider, now, enableLimits))
+			: style === "pie"
+				? [h("div.usage-compact-pies-row", null, ...providers.map((provider) => compactPieColumn(provider, now)))]
+				: providers.map((provider) => compactBarRow(provider, now));
+		// The heading stays in place: taking it out and back would drop the keyboard focus on its toggle.
+		if (head.parentElement !== el) el.prepend(head);
+		while (head.nextSibling) head.nextSibling.remove();
+		el.append(...body);
 	};
 	const enableLimits = () => {
 		api.enableClaudeLimits().then(

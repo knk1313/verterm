@@ -352,7 +352,6 @@ export interface TreeEntry {
 
 /** How the folded usage panel shows each service. */
 export type UsageCompactStyle = "bar" | "pie";
-export const USAGE_COMPACT_STYLES: readonly UsageCompactStyle[] = ["bar", "pie"];
 
 /** One bar in the usage panel. */
 export interface UsageMeter {
