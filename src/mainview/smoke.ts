@@ -1869,6 +1869,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		shell.send("cd docs\r");
 		await until("cwd follows cd", () => shell.status?.cwd?.endsWith("/samples/docs"));
 		expect(shell.title.endsWith("/samples/docs"), `tab title is "${shell.title}"`);
+		// Other apps read the window's title: it names the active terminal's folder.
+		let windowTitle = "";
+		for (const deadline = Date.now() + 5_000; Date.now() < deadline; await sleep(150)) {
+			windowTitle = (await api.windowTitle()).title;
+			if (windowTitle.endsWith("/samples/docs — verTerm")) break;
+		}
+		expect(windowTitle.endsWith("/samples/docs — verTerm"), `window title is "${windowTitle}"`);
 		shell.send("cd /\r");
 		await until("workspace re-roots outside its folder", () => second!.workspace.root.path === "/");
 		// Outside a repository the tree is the shell's own directory, also one level down.
@@ -1878,7 +1885,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		shell.send(`cd '${boot.root.path}'\r`);
 		await until("workspace follows into the repository", () => boot.root.path.startsWith(second!.workspace.root.path) && second!.workspace.root.path !== "/");
 		expect(second.workspace.root.branch !== null, "the repository's branch is not shown after entering it");
-		return `tab title and sidebar follow cd; leaving the folder re-rooted the tree to "/" and back to ${second.workspace.root.name}`;
+		return `tab title, window title and sidebar follow cd; leaving the folder re-rooted the tree to "/" and back to ${second.workspace.root.name}`;
 	});
 
 	await check("sidebar-info", async () => {

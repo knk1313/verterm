@@ -122,6 +122,11 @@ export const api = {
 	/** Tell the main process which tabs hold unsaved edits (it asks before quitting). */
 	reportUnsaved: (titles: string[]) =>
 		request("/api/unsaved", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ titles }) }),
+	/** Set the native window's title (what other apps, such as activity trackers, read). */
+	setWindowTitle: (title: string) =>
+		request("/api/window-title", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ title }) }),
+	/** The native window's title as set (smoke runs only). */
+	windowTitle: () => request<{ title: string }>("/api/window-title"),
 	/** Show an OS notification. */
 	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
 	forRoot(root: string): RootApi {

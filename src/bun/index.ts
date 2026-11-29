@@ -102,6 +102,8 @@ const server = startServer({
 		if (!smoke && !workspaceFromEnv) saveSession(session);
 	},
 	setUnsaved,
+	// Called only by the view, which mainWindow (created below) loads.
+	windowTitle: { get: () => mainWindow.title, set: (title) => mainWindow.setTitle(title) },
 	projectLayout: (path) => projectLayout(path, smoke),
 	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
 	scrollback,
