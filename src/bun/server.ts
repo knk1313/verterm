@@ -58,6 +58,8 @@ export interface ServerOptions {
 	saveSession: (session: SessionState) => void;
 	/** Titles of the tabs with unsaved edits (checked before quitting). */
 	setUnsaved: (titles: string[]) => void;
+	/** The native window's title, which other apps read through the accessibility API (the view keeps it on the focused terminal's folder). */
+	windowTitle: { get: () => string; set: (title: string) => void };
 	/** The panes and tabs last used in a folder, and the hook that records them. */
 	projectLayout: (path: string) => LayoutState | null;
 	saveProjects: (workspaces: SessionState["workspaces"]) => void;
@@ -370,6 +372,18 @@ export function startServer(options: ServerOptions) {
 				const body = (await request.json()) as { titles?: unknown };
 				if (!Array.isArray(body.titles)) return fail(400, "bad titles");
 				options.setUnsaved(body.titles.slice(0, 200).map((title) => String(title).slice(0, 200)));
+				return json({ ok: true });
+			}
+
+			case "/api/window-title": {
+				// Reading it back is for smoke runs only, to check what other apps see.
+				if (request.method === "GET" && options.smoke) return json({ title: options.windowTitle.get() });
+				if (request.method !== "PUT") return fail(405, "method not allowed");
+				const body = (await request.json()) as { title?: unknown } | null;
+				if (typeof body?.title !== "string") return fail(400, "bad title");
+				// One line: control characters (a directory name may hold any) would garble the title.
+				// Keep the end when cutting: the folder's own name and " — verTerm" are what readers use.
+				options.windowTitle.set(body.title.replace(/[\u0000-\u001f\u007f]/g, " ").slice(-300));
 				return json({ ok: true });
 			}
 

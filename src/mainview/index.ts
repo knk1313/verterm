@@ -71,9 +71,24 @@ async function main() {
 			reportedUnsaved = ""; // try again on the next change
 		});
 	};
+	// The native title bar is hidden, but other apps (activity trackers such
+	// as ashiato) read the window's title: keep it on the folder of the
+	// terminal the active workspace is in, "~/dev/repo — verTerm".
+	// Starts unset: after a reload of the view, the native title may still name an old folder.
+	let reportedTitle = "";
+	const reportWindowTitle = () => {
+		const cwd = workspaces.activity(workspaces.current).cwd;
+		const title = cwd ? `${cwd} — verTerm` : "verTerm";
+		if (title === reportedTitle) return;
+		reportedTitle = title;
+		api.setWindowTitle(title).catch(() => {
+			reportedTitle = ""; // try again on the next change
+		});
+	};
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
 		reportUnsaved();
+		reportWindowTitle();
 	});
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
