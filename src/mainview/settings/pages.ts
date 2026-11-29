@@ -12,7 +12,9 @@ export interface ValueField {
 	label: string;
 	hint?: string;
 	at: FieldPath;
-	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme";
+	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "choice";
+	/** For "choice": the values offered, in order, each with its label. */
+	options?: readonly { value: string; label: string }[];
 	/** Text for an empty optional value. */
 	placeholder?: string;
 	min?: number;
@@ -98,7 +100,24 @@ export const PAGES: Page[] = [
 			},
 			{ label: "復元する行数", hint: "1つのターミナルにつき 100〜10000 行", at: ["session", "scrollbackLines"], kind: "number", min: 100, max: 10000 },
 			{ label: "起動時に開くフォルダー", hint: "空欄か、存在しないフォルダーなら、ホームフォルダー（~）", at: ["workspace"], kind: "text", placeholder: "~" },
+		],
+	},
+	{
+		id: "agents",
+		title: "エージェント",
+		note: "Claude Code や Codex CLI の使用量と状態を、サイドバーに出します。",
+		fields: [
 			{ label: "AI の使用量を表示する", hint: "サイドバーの下に Claude、OpenAI Codex、GitHub Copilot の使用量を出します", at: ["usage", "show"], kind: "toggle" },
+			{
+				label: "使用量を畳んだときの形",
+				hint: "「使用量」の見出しをクリックすると畳めます",
+				at: ["usage", "compact"],
+				kind: "choice",
+				options: [
+					{ value: "bar", label: "1行のバー" },
+					{ value: "pie", label: "円グラフ" },
+				],
+			},
 			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks", agent: "claude" },
 			{ label: "Codex CLI の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Codex のフック（~/.codex/hooks.json）と notify（~/.codex/config.toml）に登録します。フックは Codex の /hooks で信頼すると動きます", kind: "hooks", agent: "codex" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },

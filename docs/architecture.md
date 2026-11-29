@@ -81,3 +81,22 @@ scripts/smoke.mjs        ビルドして起動し、自動テストの結果を�
 scripts/make-samples.mjs samples/sample.pdf の生成
 samples/                 確認用のファイル
 ```
+
+## 見た目の決まり
+
+画面の見た目の値は、`src/mainview/index.css` の先頭（`:root`）に CSS の変数として決めてあります。新しく画面を足すときは、値をその場で決めずに、次の変数を使います。
+
+| 種類 | 変数 | 値 |
+| --- | --- | --- |
+| 文字の大きさ | `--font-xs`、`--font-sm`、`--font-md`、`--font-lg` | 11、12、13、14px |
+| 角の丸み | `--radius-sm`、`--radius-md`、`--radius-lg`、`--radius-pill` | 4、6、10px と、両端が丸い形 |
+| 余白 | `--space-1`〜`--space-6` | 2、4、8、12、16、24px |
+| 設定の部品の高さ | `--control-height` | 26px |
+| 意味ごとの色 | `--danger`、`--warning`、`--conflict`、`--success`、`--text-strong`、`--text-soft`（`--text` と `--text-muted` の中間。テーマに追従する）ほか | `#` で書く色は `:root` の定義だけに置く |
+| 影 | `--shadow`、`--shadow-strong`、`--shadow-soft` | メニューやトースト、ダイアログ、検索ボックスの影 |
+
+- テーマで変わる色（`--accent`、`--bg`、`--text` など）は、`src/mainview/theme.ts` が起動時と設定の変更時に上書きします。意味ごとの色は、テーマでは変わりません。
+- 半透明の薄い重ね（ダイアログの後ろの暗幕、ホバー、Markdown の引用や差分の行の色付けなど）は、その場の `rgba()` のまま残しています。タブの列の端をぼかすマスクの `#000` は、色ではなく透明度の指定です。
+- Markdown、差分、PDF の本文は、拡大・縮小に合わせて大きさが変わるため、文字の大きさの変数を使いません。
+- 余白は、段階と同じ値だけを変数に置き換えてあります。段階にない値（6px、10px など）は、見た目を変えないよう、そのまま残しています。
+- アイコンだけのボタンは、`src/mainview/dom.ts` の `iconButton()` で作ります。大きさの違う種類（タブやワークスペースの閉じるボタン、設定の既定に戻すボタン）は、`className` で足します。

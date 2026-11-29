@@ -1,7 +1,7 @@
 // The usage panel at the bottom of the sidebar: how much of each AI coding
 // plan is used, and when its window starts over. Data: src/bun/usage/.
 
-import type { UsageMeter, UsageProvider, UsageReport } from "../shared/config";
+import type { UsageCompactStyle, UsageMeter, UsageProvider, UsageReport, VertermConfig } from "../shared/config";
 import { api } from "./api";
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
@@ -24,9 +24,15 @@ function remaining(at: number, now: number): string {
 	return `あと ${Math.round(minutes / 1440)}日`;
 }
 
+/** ".full" from 90%, ".high" from 70%: the same colours open and folded. */
+const levelOf = (percent: number | null) => (percent === null ? "" : percent >= 90 ? ".full" : percent >= 70 ? ".high" : "");
+
+const resetTitle = (meter: UsageMeter, now: number) =>
+	meter.resetsAt ? `${meter.label}: ${new Date(meter.resetsAt).toLocaleString()} にリセット（${remaining(meter.resetsAt, now)}）` : meter.label;
+
 function meterRow(meter: UsageMeter, now: number): HTMLElement {
 	const percent = meter.usedPercent;
-	const level = percent === null ? "" : percent >= 90 ? ".full" : percent >= 70 ? ".high" : "";
+	const level = levelOf(percent);
 	return h(
 		`div.usage-meter${level}`,
 		{ title: meter.resetsAt ? `${new Date(meter.resetsAt).toLocaleString()} にリセット` : undefined },
@@ -37,6 +43,90 @@ function meterRow(meter: UsageMeter, now: number): HTMLElement {
 	);
 }
 
+const providerLink = (provider: UsageProvider, label = provider.name) =>
+	h("button.usage-link", { title: `${provider.name} の使用量のページを開く`, onClick: () => void window.open(PAGES[provider.id]) }, label);
+
+/** The short name for the pie layout, where three services share the sidebar's width. */
+const SHORT_NAMES: Record<UsageProvider["id"], string> = { claude: "Claude", openai: "Codex", copilot: "Copilot" };
+
+/** What a folded meter says: the percentage, or the count when there is no percentage to give. */
+const amount = (meter: UsageMeter) => (meter.usedPercent === null ? meter.detail : `${Math.round(meter.usedPercent)}%`);
+
+/** Folded, one line per service: its name, then a short bar and the amount for each window. */
+function compactBarRow(provider: UsageProvider, now: number): HTMLElement {
+	return h(
+		"div.usage-compact-row",
+		{ "data-provider": provider.id, title: provider.note ?? undefined },
+		// The short name, as in the pies: "OpenAI Codex" pushed its second meter onto a line of its own.
+		providerLink(provider, SHORT_NAMES[provider.id]),
+		...(provider.meters.length > 0
+			? provider.meters.map((meter) =>
+					h(
+						`span.usage-compact-meter${levelOf(meter.usedPercent)}`,
+						{ title: resetTitle(meter, now) },
+						provider.meters.length > 1 ? h("span.usage-compact-label", null, meter.label) : null,
+						meter.usedPercent === null
+							? null
+							: h("span.usage-track.mini", null, h("span.usage-fill", { style: `width: ${Math.min(100, Math.max(0, meter.usedPercent))}%` })),
+						h("span.usage-compact-amount", null, amount(meter)),
+					),
+				)
+			: [h("span.usage-compact-amount", null, "—")]),
+	);
+}
+
+/** A pie (SVG, so its shape does not depend on the font) filled to `percent`. */
+function pie(percent: number | null): SVGSVGElement {
+	const ns = "http://www.w3.org/2000/svg";
+	const svg = document.createElementNS(ns, "svg");
+	svg.setAttribute("viewBox", "0 0 20 20");
+	svg.setAttribute("class", "usage-pie");
+	svg.setAttribute("aria-hidden", "true");
+	const ring = document.createElementNS(ns, "circle");
+	ring.setAttribute("cx", "10");
+	ring.setAttribute("cy", "10");
+	ring.setAttribute("r", "8");
+	ring.setAttribute("class", "usage-pie-track");
+	svg.append(ring);
+	if (percent !== null && percent > 0) {
+		// A stroke as wide as the radius, dashed to the share: a filled wedge from 12 o'clock.
+		const wedge = document.createElementNS(ns, "circle");
+		const length = 2 * Math.PI * 4;
+		wedge.setAttribute("cx", "10");
+		wedge.setAttribute("cy", "10");
+		wedge.setAttribute("r", "4");
+		wedge.setAttribute("class", "usage-pie-fill");
+		wedge.setAttribute("stroke-dasharray", `${(Math.min(100, percent) / 100) * length} ${length}`);
+		wedge.setAttribute("transform", "rotate(-90 10 10)");
+		svg.append(wedge);
+	}
+	return svg;
+}
+
+/** Folded, one column per service: a pie and the amount for each window, its name underneath. */
+function compactPieColumn(provider: UsageProvider, now: number): HTMLElement {
+	return h(
+		"div.usage-compact-column",
+		{ "data-provider": provider.id, title: provider.note ?? undefined },
+		providerLink(provider, SHORT_NAMES[provider.id]),
+		h(
+			"div.usage-compact-pies",
+			null,
+			...(provider.meters.length > 0
+				? provider.meters.map((meter) =>
+						h(
+							`span.usage-compact-meter${levelOf(meter.usedPercent)}`,
+							{ title: resetTitle(meter, now) },
+							pie(meter.usedPercent),
+							h("span.usage-compact-amount", null, amount(meter)),
+							h("span.usage-compact-label", null, meter.label),
+						),
+					)
+				: [h("span.usage-compact-amount", null, "—")]),
+		),
+	);
+}
+
 function providerBlock(provider: UsageProvider, now: number, enableLimits: () => void): HTMLElement {
 	return h(
 		"div.usage-provider",
@@ -44,11 +134,7 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 		h(
 			"div.usage-name",
 			null,
-			h(
-				"button.usage-link",
-				{ title: `${provider.name} の使用量のページを開く`, onClick: () => void window.open(PAGES[provider.id]) },
-				provider.name,
-			),
+			providerLink(provider),
 			provider.plan ? h("span.usage-plan", null, provider.plan) : null,
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
@@ -65,17 +151,45 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 export interface UsagePanel {
 	/** Re-read now (after the setting changed, or on demand). */
 	refresh(force?: boolean): Promise<void>;
+	/** Draw again from the last numbers (after a setting that changes the layout). */
+	redraw(): void;
 }
 
-export function setupUsage(el: HTMLElement, enabled: () => boolean): UsagePanel {
+/**
+ * The panel at the bottom of the sidebar. `settings` is the live usage section
+ * of the configuration; `save` writes it after the heading folds or opens the
+ * panel (the folded state is kept between launches).
+ */
+export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage"], save: () => void): UsagePanel {
 	let report: UsageReport | null = null;
 	const reload = iconButton(icons.refresh, "使用量を更新", () => void refresh(true));
-	const head = h("div.usage-head", null, h("span", null, "使用量"), reload);
+	const chevron = h("span.usage-chevron", { html: icons.chevron, "aria-hidden": "true" });
+	const toggle = h("button.usage-toggle", { "aria-controls": "usage", onClick: () => {
+		settings().collapsed = !settings().collapsed;
+		draw();
+		save();
+	} }, chevron, h("span", null, "使用量"));
+	const head = h("div.usage-head", null, toggle, reload);
 	const draw = () => {
-		el.hidden = !enabled() || !report || report.providers.length === 0;
+		const { show, collapsed } = settings();
+		el.hidden = !show || !report || report.providers.length === 0;
 		if (el.hidden || !report) return;
 		const now = Date.now();
-		el.replaceChildren(head, ...report.providers.map((provider) => providerBlock(provider, now, enableLimits)));
+		const style: UsageCompactStyle = settings().compact === "pie" ? "pie" : "bar";
+		el.classList.toggle("collapsed", collapsed);
+		el.dataset.compact = collapsed ? style : "";
+		toggle.setAttribute("aria-expanded", String(!collapsed));
+		toggle.title = collapsed ? "使用量を開く" : "使用量を畳む";
+		const providers = report.providers;
+		const body = !collapsed
+			? providers.map((provider) => providerBlock(provider, now, enableLimits))
+			: style === "pie"
+				? [h("div.usage-compact-pies-row", null, ...providers.map((provider) => compactPieColumn(provider, now)))]
+				: providers.map((provider) => compactBarRow(provider, now));
+		// The heading stays in place: taking it out and back would drop the keyboard focus on its toggle.
+		if (head.parentElement !== el) el.prepend(head);
+		while (head.nextSibling) head.nextSibling.remove();
+		el.append(...body);
 	};
 	const enableLimits = () => {
 		api.enableClaudeLimits().then(
@@ -87,7 +201,7 @@ export function setupUsage(el: HTMLElement, enabled: () => boolean): UsagePanel 
 		);
 	};
 	const refresh = async (force = false) => {
-		if (!enabled()) {
+		if (!settings().show) {
 			draw();
 			return;
 		}
@@ -104,5 +218,5 @@ export function setupUsage(el: HTMLElement, enabled: () => boolean): UsagePanel 
 		if (!document.hidden) void refresh();
 	}, REFRESH_MS);
 	void refresh();
-	return { refresh };
+	return { refresh, redraw: draw };
 }

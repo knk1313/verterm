@@ -794,15 +794,15 @@ export class PaneLayout {
 					h("span.tab-title", null, tab.view.title),
 					tab.attention ? h("span.tab-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 					tab.view.dirty ? h("span.tab-dirty", { title: "未保存" }) : null,
-					h("button.tab-close", {
-						title: "閉じる",
-						html: icons.close,
-						onMousedown: (event: MouseEvent) => event.stopPropagation(),
-						onClick: (event: MouseEvent) => {
+					iconButton(
+						icons.close,
+						"閉じる",
+						(event) => {
 							event.stopPropagation();
 							this.close(pane, tab);
 						},
-					}),
+						{ className: "tab-close", attrs: { onMousedown: (event: MouseEvent) => event.stopPropagation() } },
+					),
 				);
 				if (tab === pane.active) el.classList.add("active");
 				// Activation is on click, not mousedown, so that pressing a tab to drag it does not switch to it first.

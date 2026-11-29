@@ -31,6 +31,18 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 	return el;
 }
 
-export function iconButton(icon: string, title: string, onClick: (event: MouseEvent) => void): HTMLButtonElement {
-	return h("button.icon-btn", { title, html: icon, onClick });
+/**
+ * The app's one icon button: a 24px square (see .icon-btn) with the icon as
+ * its only content. `className` adds a variant (.tab-close is smaller); `attrs`
+ * passes anything else, such as aria-label or data-focus-key.
+ */
+export function iconButton(
+	icon: string,
+	title: string,
+	onClick: (event: MouseEvent) => void,
+	options: { className?: string; attrs?: Record<string, unknown> } = {},
+): HTMLButtonElement {
+	const button = h("button.icon-btn", { title, html: icon, onClick, ...options.attrs });
+	if (options.className) button.classList.add(...options.className.split(" "));
+	return button;
 }

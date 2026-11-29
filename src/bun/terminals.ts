@@ -83,11 +83,38 @@ function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; ar
 	return { shell: shell ?? fallback.shell, args: shellArgs ?? (shell ? [] : fallback.args) };
 }
 
-function shellEnvironment(): Record<string, string> {
-	const env: Record<string, string> = {};
-	for (const [key, value] of Object.entries(process.env)) {
-		if (value !== undefined) env[key] = value;
+/**
+ * Markers Claude Code sets on the processes it starts, naming its own session.
+ * When verTerm itself was started from Claude Code (`npm run dev` run by
+ * Claude), its shells would inherit them, and a Claude Code opened in such a
+ * shell takes itself for a child of that session: it stops saving its
+ * transcript ("inherited CLAUDE_CODE_CHILD_SESSION marker"), so the sidebar's
+ * pending-permission and last-reply rows never appear. Settings a user exports
+ * on purpose (CLAUDE_CODE_MAX_RETRIES, CLAUDE_CODE_USE_BEDROCK, ANTHROPIC_*)
+ * are not markers and pass through.
+ */
+const CLAUDE_SESSION_MARKERS = [
+	/^CLAUDECODE$/,
+	/^CLAUDE_PID$/,
+	/^CLAUDE_CODE_ENTRYPOINT$/,
+	/^CLAUDE_CODE_EXECPATH$/,
+	/^CLAUDE_CODE_CHILD_/, // CHILD_SESSION, CHILD_NOTES_DIR
+	/^CLAUDE_CODE_SESSION_/, // SESSION_ID, SESSION_ORIGIN, SESSION_CREATED_AT_MS, ...
+	/^CLAUDE_CODE_SSE_PORT$/, // the IDE connection of the parent session
+	/^CLAUDE_CODE_MESSAGING_/, // the parent's socket and its token
+];
+
+/** The environment without the parent Claude Code session's markers. */
+export function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): Record<string, string> {
+	const kept: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) {
+		if (value !== undefined && !CLAUDE_SESSION_MARKERS.some((marker) => marker.test(key))) kept[key] = value;
 	}
+	return kept;
+}
+
+function shellEnvironment(): Record<string, string> {
+	const env = withoutClaudeSessionMarkers(process.env);
 	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "verTerm" };
 }
 

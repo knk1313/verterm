@@ -124,6 +124,9 @@ const child = spawn(launcher, [], {
 	stdio: "inherit",
 	env: {
 		...process.env,
+		// As when verTerm is started from inside Claude Code: its shells must not inherit this.
+		CLAUDE_CODE_CHILD_SESSION: "verterm-smoke-marker",
+		CLAUDECODE: "1",
 		VERTERM_SMOKE: "1",
 		VERTERM_SMOKE_OUT: resultFile,
 		VERTERM_SMOKE_SHOTS: shotsDir,

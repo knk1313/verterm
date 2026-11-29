@@ -2,7 +2,7 @@
 // between the file tree, full-text search and git changes.
 
 import { dragHandle } from "./drag";
-import { $, h } from "./dom";
+import { $, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { SearchPanel } from "./search-panel";
@@ -95,7 +95,7 @@ function workspaceRow(
 		h("div.workspace-line", null, ...(headline.length > 0 ? headline : [" "])),
 		h("div.workspace-line", null, ...rest),
 		said,
-		h("button.workspace-close", { title: "ワークスペースを閉じる", html: icons.close, onClick: stop(() => manager.requestClose(workspace)) }),
+		iconButton(icons.close, "ワークスペースを閉じる", stop(() => manager.requestClose(workspace)), { className: "workspace-close" }),
 	);
 	row.addEventListener("click", () => manager.switchTo(workspace));
 	row.addEventListener("keydown", (event) => {
