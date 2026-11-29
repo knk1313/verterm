@@ -110,7 +110,8 @@ export class TaskQueue {
 
 	private defaultVerdict(reason: string, hasPrevious: boolean): TaskVerdict {
 		const model = this.config().queue.defaultModel;
-		return { model, context: hasPrevious ? "continue" : "clear", skill: null, reasons: { model: reason, context: reason, skill: reason } };
+		// "continue" also for the first task: the conversation already in the session is not the queue's to throw away.
+		return { model, context: "continue", skill: null, reasons: { model: reason, context: hasPrevious ? reason : "最初のタスク（今の会話を残す）", skill: reason } };
 	}
 
 	add(text: string) {
@@ -252,21 +253,24 @@ export class TaskQueue {
 
 	private async dispatch(task: QueuedTask) {
 		const { verdict } = task;
+		// A /clear starts a new session: its id is not known until its hook reports.
+		let sessionId = this.terminal.status?.agentState?.sessionId ?? null;
 		if (verdict.context === "compact") {
 			this.terminal.send("/compact\r");
 			await this.quiet(COMPACT_MAX_MS);
 		} else if (verdict.context === "clear") {
 			this.terminal.send("/clear\r");
 			await this.quiet(10_000);
+			sessionId = null;
 		}
-		await this.switchModel(verdict.model);
+		await this.switchModel(verdict.model, sessionId);
 		this.terminal.paste(promptFor(task));
 		await sleep(150);
 		this.terminal.send("\r");
 	}
 
 	/** Type `/model` and wait for the status line to report it. */
-	private async switchModel(model: TaskModel) {
+	private async switchModel(model: TaskModel, sessionId: string | null) {
 		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
 		if (this.switchedTo === model) return;
 		const cwd = this.terminal.status?.cwdPath;
@@ -276,7 +280,7 @@ export class TaskQueue {
 		const deadline = since + MODEL_CONFIRM_MS;
 		while (Date.now() < deadline) {
 			await sleep(500);
-			const report = await api.claudeModel(cwd, since, this.terminal.status?.agentState?.sessionId ?? null).catch(() => null);
+			const report = await api.claudeModel(cwd, since, sessionId).catch(() => null);
 			if (report?.id && isModel(report, model)) {
 				this.switchedTo = model;
 				return;

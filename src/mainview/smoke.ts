@@ -1715,7 +1715,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const judged = parseVerdict('```json\n{"model":"sonnet","context":"compact","skill":"/repo-kit:security-audit","reasons":{"model":"小さい"}}\n```', skills, "opus", true);
 		expect(judged.model === "sonnet" && judged.context === "compact" && judged.skill === "/repo-kit:security-audit", `judge reply read as ${JSON.stringify(judged)}`);
 		const unknown = parseVerdict('{"model":"gpt","context":"later","skill":"/rm -rf"}', skills, "opus", false);
-		expect(unknown.model === "opus" && unknown.context === "clear" && unknown.skill === null, `unknown values were kept: ${JSON.stringify(unknown)}`);
+		expect(unknown.model === "opus" && unknown.context === "continue" && unknown.skill === null, `unknown values were kept: ${JSON.stringify(unknown)}`);
+		// The first task never clears the conversation already in the session.
+		const firstTask = parseVerdict('{"model":"sonnet","context":"clear","skill":""}', skills, "opus", false);
+		expect(firstTask.context === "continue", `the first task was judged to ${firstTask.context}`);
 		// What is typed for a task: a skill takes the text as its argument; Fable alone gets the sub-agent instructions.
 		const verdict = (model: TaskModel, skill: string | null = null) => ({ model, context: "continue" as const, skill, reasons: { model: "", context: "", skill: "" } });
 		expect(promptFor({ text: "直して", verdict: verdict("fable") }).endsWith(FABLE_SUFFIX) && promptFor({ text: "見て", verdict: verdict("opus", "/code-review high") }) === "/code-review high 見て", "the prompt for a task is wrong");
@@ -1738,7 +1741,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}
 		await until("both tasks judged", () => queue.tasks.length === 2 && queue.tasks.every((task) => task.state === "ready"));
 		const badges = () => [...panel.querySelectorAll(".queue-badge")].map((el) => el.textContent);
-		expect(JSON.stringify(badges()) === JSON.stringify(["Opus・クリア", "Opus・続ける"]), `default verdicts: ${badges().join(" / ")}`);
+		expect(JSON.stringify(badges()) === JSON.stringify(["Opus・続ける", "Opus・続ける"]), `default verdicts: ${badges().join(" / ")}`);
 		await shot("task-queue");
 		panel.querySelectorAll<HTMLButtonElement>(".queue-up")[1]!.click();
 		expect(queue.tasks[0]!.text.startsWith("二つ目"), "moving a task up did not reorder the queue");

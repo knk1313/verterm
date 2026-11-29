@@ -10,8 +10,7 @@
 //
 // POSIX only, like the hooks and the status line the queue relies on.
 
-import { readdir, readFile, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ClaudeModelReport, TaskModel, TaskVerdict } from "../shared/config";
 import { parseVerdict } from "../shared/task-verdict";
@@ -21,6 +20,8 @@ import { VERTERM_HOME } from "./verterm-home";
 
 /** Where claude-statusline.sh keeps each session's latest report (<session id>.json). */
 export const CLAUDE_SESSION_STATUS = join(VERTERM_HOME, "claude-status");
+/** The judge's working folder: empty, and the user's alone. */
+const JUDGE_FOLDER = join(VERTERM_HOME, "judge");
 
 const JUDGE_TIMEOUT_MS = 90_000;
 /** Longest task text handed to the judge; the rest says nothing more about the kind of work. */
@@ -49,7 +50,7 @@ export function judgePrompt({ task, previous, skills }: JudgeInput): string {
 ## 文脈（context）
 - "continue"：直前のタスクと同じ作業の続き
 - "compact"：同じ領域の別の作業（会話を圧縮してから送る）
-- "clear"：直前のタスクとつながりがない、または直前のタスクがない
+- "clear"：直前のタスクとつながりがない。直前のタスクがないときは、今の会話を知らないので "continue" にする
 
 ## スキル（skill）
 レビューを頼むタスクのときだけ、次の一覧から1つ選び、行の先頭のコマンドをそのまま返してください。それ以外は空文字にしてください。
@@ -76,11 +77,15 @@ export async function judgeTask(input: JudgeInput, fallbackModel: TaskModel): Pr
 	const model = /^[A-Za-z0-9._\-[\]]{1,80}$/.test(input.model) ? input.model : "haiku";
 	// The judge is a Claude Code of its own: without this session's markers (it
 	// is not a child of anything the user runs), and with verTerm's hook
-	// silenced, so it shows up in no terminal's agent state. A neutral folder
-	// keeps a project's CLAUDE.md and hooks out of it.
+	// silenced, so it shows up in no terminal's agent state. It runs in a folder
+	// of its own under ~/.verterm (0700, empty): Claude Code also reads the
+	// CLAUDE.md of every folder above, so the shared /tmp, where anyone can
+	// leave one, will not do, and no project's CLAUDE.md or hooks apply.
+	await mkdir(JUDGE_FOLDER, { recursive: true, mode: 0o700 });
+	await chmod(JUDGE_FOLDER, 0o700);
 	const env = { ...withoutClaudeSessionMarkers(process.env), VERTERM_NO_AGENT_HOOK: "1" };
 	const result = await runCommand(["claude", "-p", "--model", model, "--output-format", "json", judgePrompt(input)], {
-		cwd: tmpdir(),
+		cwd: JUDGE_FOLDER,
 		env,
 		replaceEnv: true,
 		timeoutMs: JUDGE_TIMEOUT_MS,
@@ -122,7 +127,10 @@ export async function claudeModel(cwd: string, since: number, sessionId: string 
 		if (!report) continue;
 		const id = typeof report.session_id === "string" ? report.session_id : null;
 		const dir = typeof report.workspace?.current_dir === "string" ? report.workspace.current_dir : typeof report.cwd === "string" ? report.cwd : null;
-		if (sessionId ? id !== sessionId && dir !== cwd : dir !== cwd) continue;
+		// With the session known, only its own report counts: another Claude Code
+		// in the same folder must not confirm this one's /model. Without it (just
+		// after a /clear, which starts a new session) the folder ties them.
+		if (sessionId ? id !== sessionId : dir !== cwd) continue;
 		best = {
 			id: typeof report.model?.id === "string" ? report.model.id : null,
 			displayName: typeof report.model?.display_name === "string" ? report.model.display_name : null,
