@@ -39,6 +39,8 @@
 
 	/* Fixed colours, by meaning. Themes set the ones above; these stay. */
 	--text-strong: #ffffff;
+	/* Between --text and --text-muted (#b8b8b8 on the default theme), for rows that brighten on hover. */
+	--text-soft: color-mix(in srgb, var(--text) 58%, var(--text-muted));
 	--danger: #e5534b;
 	--danger-text: color-mix(in srgb, var(--danger) 55%, #ffffff);
 	--danger-strong: color-mix(in srgb, var(--danger) 75%, #000000);
@@ -254,7 +256,7 @@ body.mac .titlebar { height: 38px; }
 .tree:focus-visible .tree-row.selected { box-shadow: inset 2px 0 0 var(--accent), inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 /* ...and with no row selected, the tree itself shows the focus. */
 .tree:focus-visible:not(:has(.tree-row.selected)) { box-shadow: inset 0 0 0 1px var(--accent); }
-.tree-row { display: flex; align-items: center; gap: 5px; height: 23px; padding-right: var(--space-3); cursor: pointer; white-space: nowrap; color: var(--text); }
+.tree-row { display: flex; align-items: center; gap: 5px; height: 23px; padding-right: var(--space-3); cursor: pointer; white-space: nowrap; color: var(--text-soft); }
 .tree-row:hover { background: var(--hover); color: var(--text); }
 .tree-row.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text-strong); box-shadow: inset 2px 0 0 var(--accent); }
 .tree-chevron { width: 14px; height: 14px; flex: none; display: grid; place-items: center; color: var(--text-muted); transition: transform 0.12s; }
@@ -289,7 +291,7 @@ body.mac .titlebar { height: 38px; }
 .badge { flex: none; padding: 0 6px; border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text-muted); font-size: var(--font-xs); }
 /* Result and change rows are buttons (keyboard and screen readers) drawn as plain rows. */
 .search-match, .git-row { width: 100%; margin: 0; border: 0; background: transparent; text-align: left; }
-.search-match { display: flex; gap: var(--space-3); padding: 1px 10px 1px 30px; cursor: pointer; font: var(--font-sm)/1.7 var(--mono); white-space: nowrap; color: var(--text); }
+.search-match { display: flex; gap: var(--space-3); padding: 1px 10px 1px 30px; cursor: pointer; font: var(--font-sm)/1.7 var(--mono); white-space: nowrap; color: var(--text-soft); }
 .search-match:hover, .git-row:hover { background: var(--hover); color: var(--text); }
 .search-line { flex: none; min-width: 26px; text-align: right; color: var(--text-muted); }
 .search-text { overflow: hidden; text-overflow: ellipsis; }
@@ -435,7 +437,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .markdown-body strong { color: var(--text-strong); }
 .markdown-body ul, .markdown-body ol { padding-left: 1.6em; }
 .markdown-body li::marker { color: var(--text-muted); }
-.markdown-body blockquote { padding: var(--space-1) var(--space-5); border-left: 3px solid var(--accent); background: rgba(255, 255, 255, 0.03); color: var(--text-muted); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.markdown-body blockquote { padding: var(--space-1) var(--space-5); border-left: 3px solid var(--accent); background: rgba(255, 255, 255, 0.03); color: var(--text-soft); border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .markdown-body blockquote > :last-child { margin-bottom: 0.4em; }
 .markdown-body blockquote > :first-child { margin-top: 0.4em; }
 .markdown-body code { font: 0.88em var(--mono); padding: 0.15em 0.4em; border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--text); }

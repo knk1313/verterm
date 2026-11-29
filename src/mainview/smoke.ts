@@ -70,10 +70,11 @@ async function shot(name: string) {
 }
 
 /** Poll until `probe` returns something truthy. */
-async function until<T>(what: string, probe: () => T | null | undefined | false, ms = 20_000): Promise<T> {
+async function until<T>(what: string, probe: () => T | null | undefined | false | Promise<T | null | undefined | false>, ms = 20_000): Promise<T> {
 	const deadline = Date.now() + ms;
 	for (;;) {
-		const value = probe();
+		// Await so an async probe is retried on a false result instead of passing on its (truthy) promise.
+		const value = await probe();
 		if (value) return value;
 		if (Date.now() > deadline) throw new Error(`timed out after ${ms / 1000}s: ${what}`);
 		await sleep(150);
