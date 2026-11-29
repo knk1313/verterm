@@ -1643,6 +1643,36 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const edges = [...panel.querySelectorAll<HTMLElement>(".settings-control")].map((control) => Math.round(control.lastElementChild!.getBoundingClientRect().right));
 			expect(edges.length >= 4 && new Set(edges).size === 1, `controls on the ${page} page end at different positions: ${edges.join(", ")}`);
 		}
+		// A field that holds a lot (the skills, one per line) gets the row's full width under its label;
+		// a switch stays at the right of its label.
+		const rowOf = (label: string) => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((each) => each.querySelector(".settings-label > span")?.textContent === label)!;
+		const skillsRow = rowOf("判定で選べるスキル");
+		const skillsBox = skillsRow.querySelector<HTMLTextAreaElement>("textarea")!;
+		const skillsLabel = skillsRow.querySelector<HTMLElement>(".settings-label")!;
+		const labelGap = skillsBox.getBoundingClientRect().top - skillsLabel.getBoundingClientRect().bottom;
+		expect(labelGap >= 0 && labelGap <= 12, `the skills box is ${Math.round(labelGap)}px below its label`);
+		expect(
+			skillsRow.classList.contains("stack") && skillsBox.offsetWidth > skillsRow.offsetWidth * 0.8,
+			`the skills box is not under its label at full width (${skillsBox.offsetWidth}px of ${skillsRow.offsetWidth}px)`,
+		);
+		// The box grows as lines are typed, and stops growing at 12 (a scroll bar past that).
+		const skillsBefore = skillsBox.value;
+		const typeLines = (count: number) => {
+			skillsBox.value = Array.from({ length: count }, (_, index) => `/s${index}：x`).join("\n");
+			skillsBox.dispatchEvent(new Event("input", { bubbles: true }));
+			return skillsBox.rows;
+		};
+		const grown = [typeLines(1), typeLines(5), typeLines(20)];
+		skillsBox.value = skillsBefore;
+		skillsBox.dispatchEvent(new Event("input", { bubbles: true }));
+		expect(grown.join() === "3,6,12", `the skills box has ${grown.join("/")} rows for 1/5/20 lines`);
+		// The page's own scroll only: scrollIntoView would scroll the app's other boxes too.
+		const settingsBody = panel.querySelector<HTMLElement>(".settings-body")!;
+		settingsBody.scrollTop = settingsBody.scrollHeight;
+		await shot("settings-agents-skills");
+		settingsBody.scrollTop = 0;
+		const switchRow = rowOf("モデルの自動選択");
+		expect(switchRow.classList.contains("inline") && Math.abs(switchRow.querySelector<HTMLElement>(".settings-switch")!.getBoundingClientRect().top - switchRow.querySelector<HTMLElement>(".settings-label")!.getBoundingClientRect().top) < 12, "a switch is not beside its label");
 		// A choice: a row of buttons; clicking one sets the value, the arrow keys move along the row.
 		const choice = (value: string) => panel.querySelector<HTMLButtonElement>(`.settings-choice [data-value="${value}"]`)!;
 		const compactBefore = boot.config.usage.compact;
@@ -1668,7 +1698,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const el = document.getElementById("usage")!;
 			return !el.hidden && el.querySelectorAll(".usage-provider").length === 3 ? el : null;
 		});
-		const names = [...panel.querySelectorAll(".usage-name > span:first-child")].map((el) => el.textContent);
+		const names = [...panel.querySelectorAll(".usage-name > .usage-link")].map((el) => el.textContent);
 		const bars = panel.querySelectorAll<HTMLElement>(".usage-fill");
 		expect(bars.length >= 3 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
 		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
@@ -1686,18 +1716,28 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		toggle().click();
 		expect(document.activeElement === toggle(), "folding the usage panel took the keyboard focus off its heading");
 		await shot("usage-collapsed-bar");
-		const lines = [...panel.querySelectorAll<HTMLElement>(".usage-compact-row")];
+		// One line per meter, not per service: two windows take two lines.
+		const groups = [...panel.querySelectorAll<HTMLElement>(".usage-compact-row")];
+		const lines = [...panel.querySelectorAll<HTMLElement>(".usage-compact-bars .usage-compact-meter")];
+		const meterCount = groups.reduce((sum, group) => sum + group.querySelectorAll(".usage-compact-meter").length, 0);
 		const lineHeight = parseFloat(getComputedStyle(panel).lineHeight) || 17;
 		expect(
-			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && lines.length === 3 && lines.every((line) => line.offsetHeight < lineHeight * 2.2),
-			`folded (bar) panel: collapsed=${boot.config.usage.collapsed}, ${lines.length} rows, heights ${lines.map((line) => line.offsetHeight).join("/")}`,
+			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && groups.length === 3 && lines.length === 5 && lines.length === meterCount && lines.every((line) => line.offsetHeight < lineHeight * 1.5),
+			`folded (bar) panel: collapsed=${boot.config.usage.collapsed}, ${groups.length} services, ${lines.length} lines, heights ${lines.map((line) => line.offsetHeight).join("/")}`,
 		);
-		// One line per service: no meter wraps under the name (it did with "OpenAI Codex").
-		const wrapped = lines.filter((line) => {
-			const tops = [...line.children].map((child) => Math.round((child as HTMLElement).getBoundingClientRect().top));
-			return tops.some((top) => Math.abs(top - tops[0]!) > 2);
-		});
-		expect(wrapped.length === 0, `folded rows wrap onto a second line: ${wrapped.map((line) => line.dataset.provider).join(", ")}`);
+		const lineTops = lines.map((line) => Math.round(line.getBoundingClientRect().top));
+		expect(new Set(lineTops).size === lines.length, `folded meters share a line: tops ${lineTops.join(", ")}`);
+		// Every bar starts and ends at the same x, and the amount's digits do not move it.
+		const barEdges = () => [...panel.querySelectorAll<HTMLElement>(".usage-track.mini")].map((bar) => { const box = bar.getBoundingClientRect(); return `${Math.round(box.left)}-${Math.round(box.right)}`; });
+		const edgesBefore = barEdges();
+		expect(edgesBefore.length === 5 && new Set(edgesBefore).size === 1, `folded bars are not in line: ${edgesBefore.join(", ")}`);
+		const digits = panel.querySelector<HTMLElement>(".usage-compact-bars .usage-percent > span")!;
+		const shownBefore = digits.textContent;
+		for (const text of ["0%", "100%"]) {
+			digits.textContent = text;
+			expect(barEdges().join() === edgesBefore.join(), `the bars moved when an amount became ${text}: ${barEdges().join(", ")}`);
+		}
+		digits.textContent = shownBefore;
 		expect(panel.querySelector(".usage-head .icon-btn") && panel.querySelectorAll(".usage-compact-meter .usage-fill").length >= 3, "the folded panel lost its refresh button or its bars");
 		expect(panel.offsetHeight < openHeight * 0.6, `folding did not save room (${panel.offsetHeight}px of ${openHeight}px)`);
 		expect([...panel.querySelectorAll<HTMLElement>(".usage-compact-meter")].some((meter) => meter.title.includes("リセット")), "the folded meters do not tell the reset time on hover");
@@ -1709,14 +1749,30 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		toggle().click();
 		await shot("usage-collapsed-pie");
 		const columns = panel.querySelectorAll(".usage-compact-column");
-		expect(columns.length === 3 && panel.querySelectorAll("svg.usage-pie").length >= 3, `folded (pie) panel has ${columns.length} columns`);
+		// One cell per meter, all equally wide; only a label too long for its share ("プレミアム" in a
+		// narrow sidebar) widens its own cell. The digits never change a width.
+		const cells = [...panel.querySelectorAll<HTMLElement>(".usage-compact-pies-row .usage-compact-meter")];
+		const cellWidths = () => cells.map((cell) => Math.round(cell.getBoundingClientRect().width));
+		const shortCells = cellWidths().filter((_, index) => (cells[index]!.querySelector(".usage-compact-label")?.textContent ?? "").length <= 3);
+		expect(
+			columns.length === 3 && cells.length === 5 && panel.querySelectorAll("svg.usage-pie").length === 5 && shortCells.length >= 4 && Math.max(...shortCells) - Math.min(...shortCells) <= 1,
+			`folded (pie) panel: ${columns.length} services, cells ${cellWidths().join("/")}`,
+		);
+		const pieDigits = panel.querySelector<HTMLElement>(".usage-compact-pies-row .usage-percent > span")!;
+		const widthsBefore = cellWidths().join("/");
+		const pieShown = pieDigits.textContent;
+		for (const text of ["0%", "100%"]) {
+			pieDigits.textContent = text;
+			expect(cellWidths().join("/") === widthsBefore, `the pies moved when an amount became ${text}: ${cellWidths().join("/")} (was ${widthsBefore})`);
+		}
+		pieDigits.textContent = pieShown;
 		const row = panel.querySelector<HTMLElement>(".usage-compact-pies-row")!;
 		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "the pies do not fit in the sidebar");
 		// Back as it was.
 		boot.config.usage.compact = compactBefore;
 		if (boot.config.usage.collapsed !== collapsedBefore) toggle().click();
 		await api.saveConfig(boot.config);
-		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar) or ${columns.length} pies, state saved`;
+		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar, bars in line whatever the digits) or ${cells.length} equal pies, state saved`;
 	});
 
 	await check("task-queue", async () => {

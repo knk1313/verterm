@@ -210,7 +210,7 @@ export class TaskQueue {
 	blocker(): string | null {
 		if (this.tasks.length === 0 || this.paused) return null;
 		const state = this.terminal.status?.agentState;
-		if (!state) return "Claude Code からの状態の報告を待っています。届かないときは、設定の「エージェント」で「Claude Code の状態を表示する」を登録してください";
+		if (!state) return "Claude Code からの状態の報告を待っています。届かないときは、設定のエージェントにある「Claude Code の状態」を登録してください。";
 		if (state.asking) return "Claude Code が許可を待っています。答えると続きを送ります";
 		return null;
 	}

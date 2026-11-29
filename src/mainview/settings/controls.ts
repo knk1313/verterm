@@ -62,9 +62,9 @@ const resetButton = (label: string, focusKey: string, visible: boolean, run: () 
 /** Where a reset button would be, on a row with nothing to reset: keeps the controls' right edges in line. */
 const resetSlot = () => h("span.settings-reset-slot", { "aria-hidden": "true" });
 
-export const row = (label: string, hint: string | undefined, controls: HTMLElement[]) =>
+export const row = (label: string, hint: string | undefined, controls: HTMLElement[], layout: "inline" | "stack" = "inline") =>
 	h(
-		"div.settings-row",
+		`div.settings-row.${layout}`,
 		null,
 		h("div.settings-label", null, h("span", null, label), hint ? h("small", null, hint) : null),
 		h("div.settings-control", null, ...controls),
@@ -85,7 +85,7 @@ function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 		api.enableAgentHooks(field.agent).then(
 			(result) => {
 				editor.hooksRegistered = result;
-				toast(field.agent === "codex" ? "登録しました。次に開く Codex で /hooks を開き、verTerm のフックを信頼してください" : "登録しました。次に開く Claude Code から反映されます");
+				toast(field.agent === "codex" ? "登録しました。次に開く Codex の /hooks で、verTerm のフックを許可してください" : "登録しました。次に開く Claude Code から反映されます");
 				editor.draw();
 			},
 			(error) => toast(error instanceof Error ? error.message : String(error), "error"),
@@ -156,10 +156,16 @@ function choiceControl(field: ValueField, value: unknown, set: (next: unknown) =
 	return group;
 }
 
-/** A list with one entry per line (entries that may contain commas). */
+/** A list with one entry per line (entries that may contain commas). The box grows with its lines. */
 function linesControl(field: ValueField, value: unknown, set: (next: unknown) => void): HTMLElement {
-	const box = h("textarea.settings-input.settings-lines", { rows: "4", spellcheck: "false", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
+	const box = h("textarea.settings-input.settings-lines", { spellcheck: "false", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
 	box.value = (value as string[]).join("\n");
+	// One empty line below the last entry to type the next one; a scroll bar past 12.
+	const fit = () => {
+		box.rows = Math.min(12, Math.max(3, box.value.split("\n").length + 1));
+	};
+	fit();
+	box.addEventListener("input", fit);
 	box.addEventListener("change", () => set(box.value.split("\n").map((line) => line.trim()).filter(Boolean)));
 	return box;
 }
@@ -178,7 +184,6 @@ function inputControl(editor: SettingsEditor, field: ValueField, value: unknown,
 	if (field.kind === "list") input.value = (value as string[]).join(", ");
 	else if (field.kind === "delay") input.value = String(value === false ? 0 : value);
 	else input.value = value === null ? "" : String(value);
-	if (field.kind === "list" || (field.kind === "text" && field.at[1] === "fontFamily")) input.classList.add("wide");
 	input.addEventListener("change", () => {
 		const raw = input.value.trim();
 		if (field.kind === "list") {

@@ -6,7 +6,7 @@ import { api } from "../api";
 import { h } from "../dom";
 import { focusOwner, keepFocusIn, overlayClosed, overlayOpened, toast } from "../overlay";
 import { fieldControls, keyRow, read, row, type SettingsEditor, type SettingsHost, themeCards, write } from "./controls";
-import { KEYS_PAGE, KEYS_TITLE, type Page, PAGES } from "./pages";
+import { KEYS_PAGE, KEYS_TITLE, type Page, PAGES, rowLayout } from "./pages";
 
 export type { SettingsHost };
 
@@ -26,7 +26,7 @@ function fieldsPage(editor: SettingsEditor, page: Page): HTMLElement[] {
 			editor.draw();
 		}),
 		...(page.note ? [h("p.settings-note", null, page.note)] : []),
-		...page.fields.map((field) => (field.kind === "theme" ? themeCards(editor) : row(field.label, field.hint, fieldControls(editor, field)))),
+		...page.fields.map((field) => (field.kind === "theme" ? themeCards(editor) : row(field.label, field.hint, fieldControls(editor, field), rowLayout(field)))),
 	];
 }
 

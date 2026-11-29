@@ -192,24 +192,32 @@ body.mac .titlebar { height: 38px; }
 .usage.collapsed .usage-chevron { transform: none; }
 .usage.collapsed { gap: var(--space-2); }
 
-/* Folded, "bar": one line per service. */
-.usage-compact-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; color: var(--text-muted); white-space: nowrap; }
-.usage-compact-row > .usage-link { margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
-.usage-compact-meter { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
+/* Folded, "bar": one line per meter, on one grid (name, window, bar, amount) shared by every service. */
+.usage-compact-bars { display: grid; grid-template-columns: auto auto minmax(16px, 1fr) auto; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; color: var(--text-muted); white-space: nowrap; }
+.usage-compact-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; row-gap: inherit; align-items: center; min-width: 0; }
+.usage-compact-name { grid-column: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; align-self: start; }
+.usage-compact-bars .usage-compact-meter { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+.usage-compact-meter { font-variant-numeric: tabular-nums; }
 .usage-compact-label { font-size: var(--font-xs); }
-.usage-compact-amount { color: var(--text); }
-.usage-track.mini { width: 28px; flex: none; }
+.usage-compact-amount { color: var(--text); text-align: right; }
+.usage-compact-amount.wide { grid-column: span 2; overflow: hidden; text-overflow: ellipsis; }
+.usage-compact-amount.wide:only-child { grid-column: 1 / -1; }
+.usage-track.mini { min-width: 16px; }
 .usage-compact-meter.high .usage-fill { background: var(--warning); }
 .usage-compact-meter.full .usage-fill { background: var(--danger); }
+/* A percentage takes the room of "100%" whatever its digits: the number and a hidden "100%" share one cell. */
+.usage-percent { display: inline-grid; justify-items: end; }
+.usage-percent > span, .usage-percent::after { grid-area: 1 / 1; }
+.usage-percent::after { content: "100%"; visibility: hidden; }
 
-/* Folded, "pie": one column per service, side by side. */
-.usage-compact-pies-row { display: flex; justify-content: space-between; gap: var(--space-3); min-width: 0; }
-.usage-compact-column { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); min-width: 0; }
-.usage-compact-column > .usage-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-compact-pies { display: flex; gap: var(--space-3); }
-.usage-compact-pies .usage-compact-meter { flex-direction: column; gap: 0; }
-.usage-compact-pies .usage-compact-amount { font-size: var(--font-xs); }
-.usage-compact-pies .usage-compact-label { color: var(--text-muted); line-height: 1.2; }
+/* Folded, "pie": one cell per meter, all as wide as each other; a service's name spans its own cells. */
+.usage-compact-pies-row { display: grid; column-gap: var(--space-2); min-width: 0; }
+.usage-compact-column { display: grid; grid-template-columns: subgrid; row-gap: var(--space-1); justify-items: center; min-width: 0; }
+.usage-compact-column > .usage-link { grid-column: 1 / -1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-compact-pies-row .usage-compact-meter { display: flex; flex-direction: column; align-items: center; }
+.usage-compact-pies-row .usage-compact-amount { font-size: var(--font-xs); }
+.usage-compact-pies-row .usage-percent { justify-items: center; }
+.usage-compact-pies-row .usage-compact-label { color: var(--text-muted); line-height: 1.2; white-space: nowrap; }
 .usage-pie { width: 16px; height: 16px; margin-bottom: var(--space-1); }
 .usage-pie-track { fill: var(--border-strong); }
 .usage-pie-fill { fill: none; stroke: var(--accent); stroke-width: 8; }
@@ -218,12 +226,15 @@ body.mac .titlebar { height: 38px; }
 .usage-head .icon-btn { width: 20px; height: 20px; margin-right: -4px; }
 .usage-head .icon-btn.busy svg { animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.usage-provider { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+/* Open: every service's meters on one grid (window, bar, amount), so the bars line up across services. */
+.usage-list { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: var(--space-3); min-width: 0; }
+.usage-provider { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; row-gap: 3px; min-width: 0; }
+.usage-name, .usage-note { grid-column: 1 / -1; }
 .usage-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
 .usage-link { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .usage-link:hover { color: var(--accent); text-decoration: underline; }
 .usage-plan { color: var(--text-muted); font-size: var(--font-xs); text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; }
-.usage-meter { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-3); color: var(--text-muted); white-space: nowrap; }
+.usage-meter { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; color: var(--text-muted); white-space: nowrap; }
 .usage-label { overflow: hidden; text-overflow: ellipsis; }
 .usage-track { height: 4px; border-radius: var(--radius-sm); background: var(--border-strong); overflow: hidden; }
 .usage-track.none { background: transparent; }
@@ -234,7 +245,7 @@ body.mac .titlebar { height: 38px; }
 .usage-reset { grid-column: 2 / -1; text-align: right; font-size: var(--font-xs); line-height: 1.2; }
 .usage-reset:empty { display: none; }
 .usage-note { color: var(--text-muted); white-space: normal; }
-.usage-enable { align-self: flex-start; margin-top: var(--space-1); padding: 1px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
+.usage-enable { grid-column: 1 / -1; justify-self: start; margin-top: var(--space-1); padding: 1px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: var(--font-xs); cursor: pointer; }
 .usage-enable:hover { color: var(--text); background: var(--hover); }
 
 /* ── File panel: switcher, tree, search, changes ──── */
@@ -590,8 +601,15 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .settings-note { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--font-sm); }
 /* Top-aligned: a hint that wraps to several lines grows the row downwards and leaves the control beside the label. */
 .settings-row { display: flex; align-items: flex-start; gap: var(--space-5); min-height: 44px; padding: 9px 0; border-top: 1px solid var(--border); }
+/* "inline": label left, control right; the control wraps under the label when both do not fit. "stack": label above, control full width below. */
+.settings-row.inline { flex-wrap: wrap; row-gap: var(--space-2); }
+.settings-row.inline > .settings-control { margin-left: auto; }
+.settings-row.stack { flex-direction: column; align-items: stretch; gap: var(--space-2); }
+.settings-row.stack > .settings-label { flex: none; padding-top: 0; }
+.settings-row.stack > .settings-control { align-items: flex-start; }
+.settings-row.stack .settings-input { flex: 1; width: auto; min-width: 0; }
 /* (control height - label line) / 2: the label sits on the control's centre line. */
-.settings-label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding-top: calc((var(--control-height) - 1.45em) / 2); }
+.settings-label { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); padding-top: calc((var(--control-height) - 1.45em) / 2); }
 .settings-label small { color: var(--text-muted); font-size: var(--font-sm); line-height: 1.5; }
 .settings-control { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--control-height); }
 
@@ -600,9 +618,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .settings-input:hover, .settings-key:hover, .settings-action:not(:disabled):hover, .settings-swatch:hover, .settings-choice:hover { border-color: color-mix(in srgb, var(--border-strong), var(--text) 25%); }
 .settings-input:focus, .settings-input:focus-visible, .settings-key:focus-visible, .settings-action:focus-visible, .settings-swatch:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px; }
 .settings-input { width: 110px; padding: 0 var(--space-3); outline: none; user-select: text; -webkit-user-select: text; }
-.settings-input.wide { width: 300px; }
 .settings-input.code { width: 92px; font-family: var(--mono); }
-.settings-input.settings-lines { width: 300px; height: auto; padding: var(--space-2) var(--space-3); line-height: 1.5; resize: vertical; }
+.settings-input.settings-lines { height: auto; padding: var(--space-2) var(--space-3); line-height: 1.5; resize: vertical; }
 select.settings-input { appearance: none; -webkit-appearance: none; padding-right: var(--space-6); background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 11px, calc(100% - 8px) 11px; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
 .settings-swatch { width: 30px; padding: 0; cursor: pointer; }
 .settings-swatch::-webkit-color-swatch-wrapper { padding: var(--space-1); }
