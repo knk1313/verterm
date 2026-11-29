@@ -1,4 +1,5 @@
 import type {
+	ClaudeModelReport,
 	ClientBootstrap,
 	FileStat,
 	FsOperation,
@@ -11,6 +12,7 @@ import type {
 	RootInfo,
 	SearchResult,
 	SessionState,
+	TaskVerdict,
 	TreeEntry,
 	UsageReport,
 } from "../shared/config";
@@ -98,6 +100,11 @@ export const api = {
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
+	/** Ask the judge (the user's own `claude -p`) which model, context and skill a queued task needs. */
+	judgeTask: (task: string, previous: string) => request<TaskVerdict>("/api/queue/judge", {}, post({ task, previous })),
+	/** What the Claude Code session in `cwd` reported to its status line after `since`. */
+	claudeModel: (cwd: string, since: number, session: string | null) =>
+		request<ClaudeModelReport>("/api/queue/model", { cwd, since: String(since), ...(session ? { session } : {}) }),
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: VertermConfig) =>
 		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),

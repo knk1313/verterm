@@ -46,6 +46,10 @@ export interface TabView {
 	zoom?(direction: 1 | -1 | 0): void;
 	/** Clear the screen (terminals). */
 	clear?(): void;
+	/** Open or close the task queue (Claude Code terminals); absent where there is none. */
+	toggleQueue?(): void;
+	/** Whether this view offers a task queue now (the setting is on, not on Windows). */
+	queueAvailable?(): boolean;
 	/** The settings were edited: pick up what can change while running. */
 	configChanged?(): void;
 	/** Whether this view is the active tab of the focused pane. */
@@ -653,6 +657,7 @@ export class PaneLayout {
 			iconButton(icons.globe, "新しいブラウザーのタブ", act(() => this.open(this.hooks.createBrowser()))),
 			iconButton(icons.splitRight, "右に分割", act(() => this.split("row"))),
 			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
+			iconButton(icons.queue, "タスクのキュー", act(() => pane.active?.view.toggleQueue?.()), { className: "pane-queue" }),
 		);
 		const info = h("div.pane-git");
 		this.drawGitInfo(info);
@@ -785,6 +790,8 @@ export class PaneLayout {
 	}
 
 	private renderTabs(pane: Pane) {
+		// The queue's button is there only while the front tab has a queue to show.
+		pane.el.classList.toggle("queue-available", pane.active?.view.queueAvailable?.() ?? false);
 		pane.tabsEl.replaceChildren(
 			...pane.tabs.map((tab) => {
 				const el = h(

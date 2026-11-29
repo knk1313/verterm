@@ -12,7 +12,7 @@ export interface ValueField {
 	label: string;
 	hint?: string;
 	at: FieldPath;
-	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "choice";
+	kind: "color" | "text" | "number" | "toggle" | "list" | "lines" | "delay" | "theme" | "choice";
 	/** For "choice": the values offered, in order, each with its label. */
 	options?: readonly { value: string; label: string }[];
 	/** Text for an empty optional value. */
@@ -121,6 +121,15 @@ export const PAGES: Page[] = [
 			{ label: "Claude Code の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Claude Code のフック（~/.claude/settings.json）に登録します", kind: "hooks", agent: "claude" },
 			{ label: "Codex CLI の状態を表示する", hint: "実行中・入力待ち・完了をサイドバーに出します。Codex のフック（~/.codex/hooks.json）と notify（~/.codex/config.toml）に登録します。フックは Codex の /hooks で信頼すると動きます", kind: "hooks", agent: "codex" },
 			{ label: "デスクトップ通知", hint: "エージェントの通知を OS の通知にも出します", at: ["notifications", "desktop"], kind: "toggle" },
+			{ label: "タスクのキュー", hint: "Claude Code のターミナルに、ターンが終わるたびに次のタスクを送るキューを出します（ペインの見出しのボタン）。Windows では使えません", at: ["queue", "enabled"], kind: "toggle" },
+			{ label: "既定のモデル", hint: "キューを処理し終えたら、このモデルに戻します", at: ["queue", "defaultModel"], kind: "choice", options: [
+				{ value: "sonnet", label: "Sonnet" },
+				{ value: "opus", label: "Opus" },
+				{ value: "fable", label: "Fable" },
+			] },
+			{ label: "モデルを自動で選ぶ", hint: "タスクを積んだときに、LLM がモデル、文脈の扱い、スキルを選びます。判定にもプランの使用量を使います", at: ["queue", "autoJudge"], kind: "toggle" },
+			{ label: "判定のモデル", hint: "claude --model に渡す名前。外れが多ければ sonnet に上げます", at: ["queue", "judgeModel"], kind: "text", placeholder: "haiku" },
+			{ label: "判定が選べるスキル", hint: "1行に1つ。「送るコマンド：使う場面」の形で書きます（例: /code-review high：PR を出す前の差分の正しさ）", at: ["queue", "skills"], kind: "lines" },
 		],
 	},
 ];

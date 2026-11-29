@@ -37,6 +37,7 @@ src/bun/                 メインプロセス（Bun）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  task-judge.ts          タスクのキューの判定（claude -p）と、セッションのモデルの読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
   osc.ts                 通知とフォルダー変更のエスケープシーケンスの検出
@@ -63,6 +64,7 @@ src/mainview/            画面（WebView）
   findbar.ts             検索欄（プレビュー用のファイル内検索と、ターミナル内の検索で共有）
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
+  task-queue.ts          Claude Code のタスクのキューと、そのパネル
   terminal-input.ts      ターミナルのキー入力と日本語入力
   terminal-render.ts     ターミナルを変化があったときだけ描く
   terminal-links.ts      ターミナルに出たパスのリンク

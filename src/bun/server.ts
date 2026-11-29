@@ -9,6 +9,7 @@
 // request must carry the per-launch random token, and the Host header must be
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
+import { claudeModel, judgeTask } from "./task-judge";
 import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
@@ -265,6 +266,31 @@ export function startServer(options: ServerOptions) {
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));
 				}
+			}
+
+			case "/api/queue/judge": {
+				// Runs the user's own `claude -p` (their login and plan) on their task text, on their request.
+				if (!isPost) return fail(405, "method not allowed");
+				if (options.demo) return fail(400, "見本の表示中は判定しません");
+				const body = (await request.json().catch(() => ({}))) as { task?: unknown; previous?: unknown };
+				if (typeof body.task !== "string" || !body.task.trim()) return fail(400, "task is required");
+				try {
+					const verdict = await judgeTask(
+						{ task: body.task, previous: typeof body.previous === "string" ? body.previous : "", skills: config.queue.skills, model: config.queue.judgeModel },
+						config.queue.defaultModel,
+					);
+					return json(verdict);
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
+			case "/api/queue/model": {
+				// What a Claude Code session in this folder last reported to its status line.
+				const cwd = query.get("cwd") ?? "";
+				const since = Number(query.get("since") ?? "0");
+				if (!cwd.startsWith("/") || !Number.isFinite(since)) return fail(400, "bad query");
+				return json(await claudeModel(cwd, since, query.get("session") || null));
 			}
 
 			case "/api/usage/claude-limits": {
