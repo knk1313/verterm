@@ -5,7 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import { unescapeLsof } from "../shared/lsof-name";
+import { parseLsof, unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
@@ -1994,6 +1994,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			["/u/x^Ay", "/u/x^Ay"],
 		];
 		for (const [printed, real] of lsofNames) expect(unescapeLsof(printed) === real, `lsof's "${printed}" was read as "${unescapeLsof(printed)}", not "${real}"`);
+		// What the main process reads the shells' folders from (lsof -Fpn), as one listing.
+		const listed = parseLsof(`p101\nfcwd\nn${lsofNames[0]![0]}\np202\nfcwd\nn${lsofNames[1]![0]}\n`);
+		expect(listed.get(101)?.[0] === lsofNames[0]![1] && listed.get(202)?.[0] === lsofNames[1]![1], `lsof's listing was read as ${JSON.stringify([...listed])}`);
 		second = workspaces.create(boot.root);
 		const shell = second.terminal;
 		await withTimeout(shell.whenReady, 30_000, "second pty ready");
