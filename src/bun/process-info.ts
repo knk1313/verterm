@@ -8,6 +8,7 @@
 
 import { basename } from "node:path";
 import { runCommand } from "./run";
+import { unescapeLsof } from "../shared/lsof-name";
 
 export interface ProcessInfo {
 	cwd: string | null;
@@ -32,7 +33,7 @@ function parseLsof(output: string): Map<number, string[]> {
 	let pid = 0;
 	for (const line of output.split("\n")) {
 		if (line.startsWith("p")) pid = Number(line.slice(1));
-		else if (line.startsWith("n") && pid) byPid.set(pid, [...(byPid.get(pid) ?? []), line.slice(1)]);
+		else if (line.startsWith("n") && pid) byPid.set(pid, [...(byPid.get(pid) ?? []), unescapeLsof(line.slice(1))]);
 	}
 	return byPid;
 }

@@ -132,6 +132,17 @@ export class PaneLayout {
 		this.render();
 	}
 
+	/**
+	 * This workspace is the one on screen (Workspaces hides the others' layouts).
+	 * Tabs are told they are shown only then: a browser tab puts its native page
+	 * over the window when told, and one in a workspace in the background (a tab
+	 * switched or a pane split there, by a restore or a command) covered the
+	 * workspace the user was looking at.
+	 */
+	private get onScreen(): boolean {
+		return !this.el.hidden;
+	}
+
 	get activeView(): TabView | null {
 		return this.focused.active?.view ?? null;
 	}
@@ -719,7 +730,7 @@ export class PaneLayout {
 		pane.emptyEl.hidden = true;
 		this.renderTabs(pane);
 		this.syncFocus();
-		tab.view.onShow?.();
+		if (this.onScreen) tab.view.onShow?.();
 		tab.view.focus?.();
 		this.hooks.onChange();
 	}
@@ -865,7 +876,7 @@ export class PaneLayout {
 		top.style.flex = "1 1 0";
 		this.el.replaceChildren(top);
 		this.markFocus();
-		for (const pane of this.panes()) pane.active?.view.onShow?.();
+		if (this.onScreen) for (const pane of this.panes()) pane.active?.view.onShow?.();
 	}
 
 	private resizer(split: Split, apply: () => void): HTMLElement {

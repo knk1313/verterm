@@ -5,6 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
+import { unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
@@ -1985,6 +1986,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
 
 	await check("shell-integration", async () => {
+		// lsof's way of writing the shell's folder: Japanese as \xNN bytes when the app
+		// has no UTF-8 locale (opened from Finder), a doubled backslash, "^A" kept as it is.
+		const lsofNames: [string, string][] = [
+			["/u/\\xe3\\x82\\xbd\\xe3\\x83\\x95\\xe3\\x83\\x88", "/u/ソフト"],
+			["/u/ソフト/a\\\\b", "/u/ソフト/a\\b"],
+			["/u/x^Ay", "/u/x^Ay"],
+		];
+		for (const [printed, real] of lsofNames) expect(unescapeLsof(printed) === real, `lsof's "${printed}" was read as "${unescapeLsof(printed)}", not "${real}"`);
 		second = workspaces.create(boot.root);
 		const shell = second.terminal;
 		await withTimeout(shell.whenReady, 30_000, "second pty ready");
@@ -2396,6 +2405,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			Math.abs(page.height - surface.clientHeight) < 2 && page.height > 200,
 			`page area is ${size} inside a ${surface.clientWidth}x${surface.clientHeight} pane`,
 		);
+		// In a workspace in the background, the page stays hidden even when its
+		// tab is selected again there (it covered the workspace on screen).
+		let background = "";
+		if (native) {
+			const other = workspaces.create(boot.root).workspace;
+			try {
+				expect(native.hidden === true, "switching to another workspace left the page on screen");
+				first.layout.revealView(view);
+				await sleep(100);
+				expect(native.hidden === true, "selecting the tab in a workspace in the background put its page over the one on screen");
+			} finally {
+				workspaces.close(other);
+				workspaces.switchTo(first);
+			}
+			await until("page shown again with its workspace", () => native.hidden === false, 5_000);
+			background = "; stays hidden while its workspace is in the background";
+		}
 		const engine = view.engine;
 		// Back to the start page, the page is hidden; if it then moves on by
 		// itself (the back button), it is shown again instead of the start page.
@@ -2429,7 +2455,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(sandboxed === true, `the page is not sandboxed (sandbox=${sandboxed})`);
 		}
 		closeFront();
-		return `start page with ${cards.length} shortcut cards; ${engine} loaded ${url} at ${size}${engine === "webview" ? ", sandboxed, hidden under an overlay and behind another tab during start-up" : ""}`;
+		return `start page with ${cards.length} shortcut cards; ${engine} loaded ${url} at ${size}${engine === "webview" ? `, sandboxed, hidden under an overlay and behind another tab during start-up${background}` : ""}`;
 	});
 
 	await check("terminal-hidden", async () => {
