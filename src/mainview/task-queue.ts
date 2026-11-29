@@ -300,13 +300,16 @@ export class TaskQueue {
 	/** Wait until the terminal has printed nothing for a moment (a slash command finished), or `max` ms. */
 	private async quiet(max: number) {
 		const end = Date.now() + max;
-		let length = this.terminal.output().length;
+		// The text itself, not its length: output() keeps only the last 20,000
+		// characters, so in a long session its length stops changing while
+		// Claude Code is still printing.
+		let seen = this.terminal.output();
 		let still = Date.now();
 		while (Date.now() < end) {
 			await sleep(250);
-			const now = this.terminal.output().length;
-			if (now !== length) {
-				length = now;
+			const now = this.terminal.output();
+			if (now !== seen) {
+				seen = now;
 				still = Date.now();
 			} else if (Date.now() - still >= QUIET_MS) return;
 		}

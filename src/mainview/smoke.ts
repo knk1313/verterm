@@ -10,7 +10,7 @@ import { contrast, hexChannels } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
-import { FABLE_SUFFIX, isModel, promptFor, verdictLabel } from "./task-queue";
+import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./task-queue";
 import { parseVerdict } from "../shared/task-verdict";
 import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
@@ -1722,6 +1722,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// The first task never clears the conversation already in the session.
 		const firstTask = parseVerdict('{"model":"sonnet","context":"clear","skill":""}', skills, "opus", false);
 		expect(firstTask.context === "continue", `the first task was judged to ${firstTask.context}`);
+		// Waiting for /compact to finish: output that keeps changing counts as busy even when the
+		// kept output is at its 20,000-character cap and so keeps the same length.
+		let tick = 0;
+		const busy = new TaskQueue(
+			{ el: document.createElement("div"), send() {}, paste() {}, output: () => `${tick++ % 10}`.padEnd(20_000, "x"), status: null, notify() {} },
+			() => boot.config,
+		);
+		const waitStarted = performance.now();
+		await (busy as unknown as { quiet(max: number): Promise<void> }).quiet(4_000);
+		const waited = performance.now() - waitStarted;
+		expect(waited >= 3_900, `output at its length cap was taken as quiet after ${Math.round(waited)} ms while it was still changing`);
 		// What is typed for a task: a skill takes the text as its argument; Fable alone gets the sub-agent instructions.
 		const verdict = (model: TaskModel, skill: string | null = null) => ({ model, context: "continue" as const, skill, reasons: { model: "", context: "", skill: "" } });
 		expect(promptFor({ text: "直して", verdict: verdict("fable") }).endsWith(FABLE_SUFFIX) && promptFor({ text: "見て", verdict: verdict("opus", "/code-review high") }) === "/code-review high 見て", "the prompt for a task is wrong");
