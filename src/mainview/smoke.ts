@@ -1680,7 +1680,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const { collapsed: collapsedBefore, compact: compactBefore } = boot.config.usage;
 		boot.config.usage.compact = "bar";
 		if (collapsedBefore) toggle().click();
+		toggle().focus();
 		toggle().click();
+		expect(document.activeElement === toggle(), "folding the usage panel took the keyboard focus off its heading");
 		await shot("usage-collapsed-bar");
 		const lines = [...panel.querySelectorAll<HTMLElement>(".usage-compact-row")];
 		const lineHeight = parseFloat(getComputedStyle(panel).lineHeight) || 17;
