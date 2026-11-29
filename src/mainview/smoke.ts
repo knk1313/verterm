@@ -1689,6 +1689,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && lines.length === 3 && lines.every((line) => line.offsetHeight < lineHeight * 2.2),
 			`folded (bar) panel: collapsed=${boot.config.usage.collapsed}, ${lines.length} rows, heights ${lines.map((line) => line.offsetHeight).join("/")}`,
 		);
+		// One line per service: no meter wraps under the name (it did with "OpenAI Codex").
+		const wrapped = lines.filter((line) => {
+			const tops = [...line.children].map((child) => Math.round((child as HTMLElement).getBoundingClientRect().top));
+			return tops.some((top) => Math.abs(top - tops[0]!) > 2);
+		});
+		expect(wrapped.length === 0, `folded rows wrap onto a second line: ${wrapped.map((line) => line.dataset.provider).join(", ")}`);
 		expect(panel.querySelector(".usage-head .icon-btn") && panel.querySelectorAll(".usage-compact-meter .usage-fill").length >= 3, "the folded panel lost its refresh button or its bars");
 		expect(panel.offsetHeight < openHeight * 0.6, `folding did not save room (${panel.offsetHeight}px of ${openHeight}px)`);
 		expect([...panel.querySelectorAll<HTMLElement>(".usage-compact-meter")].some((meter) => meter.title.includes("リセット")), "the folded meters do not tell the reset time on hover");
