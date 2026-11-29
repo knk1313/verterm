@@ -30,6 +30,8 @@ const levelOf = (percent: number | null) => (percent === null ? "" : percent >= 
 const resetTitle = (meter: UsageMeter, now: number) =>
 	meter.resetsAt ? `${meter.label}: ${new Date(meter.resetsAt).toLocaleString()} にリセット（${remaining(meter.resetsAt, now)}）` : meter.label;
 
+const clampPercent = (percent: number) => Math.min(100, Math.max(0, percent));
+
 function meterRow(meter: UsageMeter, now: number): HTMLElement {
 	const percent = meter.usedPercent;
 	const level = levelOf(percent);
@@ -37,7 +39,7 @@ function meterRow(meter: UsageMeter, now: number): HTMLElement {
 		`div.usage-meter${level}`,
 		{ title: meter.resetsAt ? `${new Date(meter.resetsAt).toLocaleString()} にリセット` : undefined },
 		h("span.usage-label", null, meter.label),
-		percent === null ? h("span.usage-track.none") : h("span.usage-track", null, h("span.usage-fill", { style: `width: ${Math.min(100, Math.max(0, percent))}%` })),
+		percent === null ? h("span.usage-track.none") : h("span.usage-track", null, h("span.usage-fill", { style: `width: ${clampPercent(percent)}%` })),
 		h("span.usage-detail", null, meter.detail),
 		h("span.usage-reset", null, meter.resetsAt ? remaining(meter.resetsAt, now) : ""),
 	);
@@ -49,29 +51,39 @@ const providerLink = (provider: UsageProvider, label = provider.name) =>
 /** The short name for the pie layout, where three services share the sidebar's width. */
 const SHORT_NAMES: Record<UsageProvider["id"], string> = { claude: "Claude", openai: "Codex", copilot: "Copilot" };
 
-/** What a folded meter says: the percentage, or the count when there is no percentage to give. */
-const amount = (meter: UsageMeter) => (meter.usedPercent === null ? meter.detail : `${Math.round(meter.usedPercent)}%`);
+/**
+ * What a folded meter says: the percentage, or the count when there is no
+ * percentage to give. A percentage keeps the room of "100%" (see the CSS), so
+ * a bar does not move when its number gains or loses a digit.
+ */
+const amount = (meter: UsageMeter) =>
+	meter.usedPercent === null ? meter.detail : h("span.usage-percent", null, h("span", null, `${Math.round(meter.usedPercent)}%`));
 
-/** Folded, one line per service: its name, then a short bar and the amount for each window. */
-function compactBarRow(provider: UsageProvider, now: number): HTMLElement {
+/**
+ * Folded, "bar": one line per meter, so a service with two windows takes two
+ * lines. Every line shares one grid (name, window, bar, amount), so the bars
+ * start and end at the same x whatever the names and amounts are.
+ */
+function compactBarGroup(provider: UsageProvider, now: number): HTMLElement {
+	const lines = Math.max(1, provider.meters.length);
 	return h(
 		"div.usage-compact-row",
 		{ "data-provider": provider.id, title: provider.note ?? undefined },
-		// The short name, as in the pies: "OpenAI Codex" pushed its second meter onto a line of its own.
-		providerLink(provider, SHORT_NAMES[provider.id]),
+		h("span.usage-compact-name", { style: `grid-row: span ${lines}` }, providerLink(provider, SHORT_NAMES[provider.id])),
 		...(provider.meters.length > 0
 			? provider.meters.map((meter) =>
 					h(
 						`span.usage-compact-meter${levelOf(meter.usedPercent)}`,
 						{ title: resetTitle(meter, now) },
-						provider.meters.length > 1 ? h("span.usage-compact-label", null, meter.label) : null,
+						h("span.usage-compact-label", null, meter.label),
 						meter.usedPercent === null
 							? null
-							: h("span.usage-track.mini", null, h("span.usage-fill", { style: `width: ${Math.min(100, Math.max(0, meter.usedPercent))}%` })),
-						h("span.usage-compact-amount", null, amount(meter)),
+							: h("span.usage-track.mini", null, h("span.usage-fill", { style: `width: ${clampPercent(meter.usedPercent)}%` })),
+						// No percentage: the count takes the bar's place as well.
+						h(`span.usage-compact-amount${meter.usedPercent === null ? ".wide" : ""}`, null, amount(meter)),
 					),
 				)
-			: [h("span.usage-compact-amount", null, "—")]),
+			: [h("span.usage-compact-meter", null, h("span.usage-compact-amount.wide", null, "—"))]),
 	);
 }
 
@@ -103,27 +115,28 @@ function pie(percent: number | null): SVGSVGElement {
 	return svg;
 }
 
-/** Folded, one column per service: a pie and the amount for each window, its name underneath. */
-function compactPieColumn(provider: UsageProvider, now: number): HTMLElement {
+/**
+ * Folded, "pie": one cell per meter, all cells the same width, each service's
+ * name centred over its own cells. Two windows give two cells, and "0%" takes
+ * as much room as "100%".
+ */
+function compactPieGroup(provider: UsageProvider, now: number): HTMLElement {
+	const cells = Math.max(1, provider.meters.length);
 	return h(
 		"div.usage-compact-column",
-		{ "data-provider": provider.id, title: provider.note ?? undefined },
+		{ "data-provider": provider.id, title: provider.note ?? undefined, style: `grid-column: span ${cells}` },
 		providerLink(provider, SHORT_NAMES[provider.id]),
-		h(
-			"div.usage-compact-pies",
-			null,
-			...(provider.meters.length > 0
-				? provider.meters.map((meter) =>
-						h(
-							`span.usage-compact-meter${levelOf(meter.usedPercent)}`,
-							{ title: resetTitle(meter, now) },
-							pie(meter.usedPercent),
-							h("span.usage-compact-amount", null, amount(meter)),
-							h("span.usage-compact-label", null, meter.label),
-						),
-					)
-				: [h("span.usage-compact-amount", null, "—")]),
-		),
+		...(provider.meters.length > 0
+			? provider.meters.map((meter) =>
+					h(
+						`span.usage-compact-meter${levelOf(meter.usedPercent)}`,
+						{ title: resetTitle(meter, now) },
+						pie(meter.usedPercent),
+						h("span.usage-compact-amount", null, amount(meter)),
+						h("span.usage-compact-label", null, meter.label),
+					),
+				)
+			: [h("span.usage-compact-meter", null, h("span.usage-compact-amount", null, "—"))]),
 	);
 }
 
@@ -181,11 +194,13 @@ export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage
 		toggle.setAttribute("aria-expanded", String(!collapsed));
 		toggle.title = collapsed ? "使用量を開く" : "使用量を畳む";
 		const providers = report.providers;
+		// Each layout is one grid over all the services, so the columns line up across them.
+		const cells = providers.reduce((sum, provider) => sum + Math.max(1, provider.meters.length), 0);
 		const body = !collapsed
-			? providers.map((provider) => providerBlock(provider, now, enableLimits))
+			? [h("div.usage-list", null, ...providers.map((provider) => providerBlock(provider, now, enableLimits)))]
 			: style === "pie"
-				? [h("div.usage-compact-pies-row", null, ...providers.map((provider) => compactPieColumn(provider, now)))]
-				: providers.map((provider) => compactBarRow(provider, now));
+				? [h("div.usage-compact-pies-row", { style: `grid-template-columns: repeat(${cells}, minmax(max-content, 1fr))` }, ...providers.map((provider) => compactPieGroup(provider, now)))]
+				: [h("div.usage-compact-bars", null, ...providers.map((provider) => compactBarGroup(provider, now)))];
 		// The heading stays in place: taking it out and back would drop the keyboard focus on its toggle.
 		if (head.parentElement !== el) el.prepend(head);
 		while (head.nextSibling) head.nextSibling.remove();
