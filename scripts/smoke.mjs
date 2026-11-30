@@ -121,10 +121,16 @@ writeFileSync(
 rmSync(resultFile, { force: true });
 // Scratch files an earlier run failed to remove (its "cleanup" check names them)
 // would make this run's edit, file-ops, search and git checks fail as well.
-// Only the names src/mainview/smoke.ts makes: a file of someone's own is left alone.
+// The same rule as the "cleanup" check: every samples/smoke-* entry is the test's
+// own (docs/testing.md says so), except anything checked in.
 const samplesDir = join(root, "samples");
-const SCRATCH = ["smoke-dir", "smoke-edit.md", "smoke-moved.md", "smoke-tex"];
-const leftovers = SCRATCH.filter((name) => existsSync(join(samplesDir, name)));
+const tracked = new Set(
+	(spawnSync("git", ["ls-files", "-z", "samples"], { cwd: root, encoding: "utf8" }).stdout ?? "")
+		.split("\0")
+		.map((path) => path.split("/")[1])
+		.filter(Boolean),
+);
+const leftovers = existsSync(samplesDir) ? readdirSync(samplesDir).filter((name) => name.startsWith("smoke-") && !tracked.has(name)) : [];
 if (leftovers.length > 0) {
 	console.log(`removing scratch files left by an earlier run: ${leftovers.join(", ")}`);
 	for (const name of leftovers) rmSync(join(samplesDir, name), { recursive: true, force: true });
