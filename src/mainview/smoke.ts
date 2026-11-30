@@ -1319,16 +1319,24 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const sidebarBox = document.getElementById("sidebar")!;
 		const widthBefore = sidebarBox.style.width;
 		const edge = resizer.getBoundingClientRect();
-		resizer.dispatchEvent(pointer("mousedown", edge.left, edge.top + 100));
-		window.dispatchEvent(pointer("mousemove", edge.left + 20, edge.top + 100));
-		const resizing = document.body.classList.contains("resizing");
-		window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: edge.left + 40, clientY: edge.top + 100, buttons: 0 }));
-		const stopped = !document.body.classList.contains("resizing");
-		const widthAfter = sidebarBox.getBoundingClientRect().width;
-		window.dispatchEvent(pointer("mousemove", edge.left + 80, edge.top + 100)); // no longer listened to
-		const followed = sidebarBox.getBoundingClientRect().width !== widthAfter;
-		sidebarBox.style.width = widthBefore;
-		expect(resizing && stopped && !followed, `a resizer released outside the window ${!resizing ? "never started" : !stopped ? "kept resizing" : "still followed the pointer"}`);
+		/** Drag the resizer a little, end it with `end`, then move again: whether it stopped there. */
+		const resizerEnds = (how: string, end: () => void) => {
+			resizer.dispatchEvent(pointer("mousedown", edge.left, edge.top + 100));
+			window.dispatchEvent(pointer("mousemove", edge.left + 20, edge.top + 100));
+			const resizing = document.body.classList.contains("resizing");
+			end();
+			const stopped = !document.body.classList.contains("resizing");
+			const widthAfter = sidebarBox.getBoundingClientRect().width;
+			window.dispatchEvent(pointer("mousemove", edge.left + 80, edge.top + 100)); // no longer listened to
+			const followed = sidebarBox.getBoundingClientRect().width !== widthAfter;
+			window.dispatchEvent(pointer("mouseup", edge.left + 80, edge.top + 100));
+			sidebarBox.style.width = widthBefore;
+			expect(resizing && stopped && !followed, `a resizer ${how} ${!resizing ? "never started" : !stopped ? "kept resizing" : "still followed the pointer"}`);
+		};
+		resizerEnds("released outside the window", () =>
+			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: edge.left + 40, clientY: edge.top + 100, buttons: 0 })),
+		);
+		resizerEnds("whose window lost the pointer", () => window.dispatchEvent(new Event("blur")));
 		// Split panes sit on whole pixels, so the divider between them is one crisp line.
 		const offGrid = [...layout.el.querySelectorAll<HTMLElement>(".pane")].filter((pane) => {
 			const rect = pane.getBoundingClientRect();
