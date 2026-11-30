@@ -460,6 +460,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		canvas.dispatchEvent(mouse("mousemove", area.right - 4, area.bottom - 4));
 		document.dispatchEvent(mouse("mouseup", area.right - 4, area.bottom - 4));
 		await sleep(100);
+		// Finishing the selection copies it (copy-on-select). Synthetic mouse events
+		// are not a user gesture, so the Clipboard API refuses and the fallback runs:
+		// it must leave the IME input in the terminal, empty and focused.
+		expect(
+			getComputedStyle(input).position !== "fixed" && input.value === "" && document.activeElement === input,
+			`copying the selection moved the IME input (position ${getComputedStyle(input).position}, ${input.value.length} chars in it, focused ${document.activeElement === input})`,
+		);
 		const copy = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
 		input.dispatchEvent(copy);
 		const copied = copy.clipboardData?.getData("text/plain") ?? "";

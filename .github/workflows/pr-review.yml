@@ -29,7 +29,9 @@ jobs:
     uses: knk1313/pr-review/.github/workflows/review.yml@f3a76d5c75495261a78d2a033b9f7bdc0771d59f
     with:
       pr-review-ref: f3a76d5c75495261a78d2a033b9f7bdc0771d59f
-      # Model thinking counts toward this limit; 4000 ran out on larger diffs (#4)
-      max-tokens: 16000
+      # Model thinking counts toward this limit; 4000 ran out on larger diffs (#4),
+      # and 16000 was all spent thinking on a ~900-line diff (#37: empty reply).
+      # pr-review's request times out after 300 s; 16000 took about 2 minutes.
+      max-tokens: 24000
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

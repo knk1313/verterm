@@ -139,15 +139,26 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 	menu.querySelector<HTMLElement>(".menu-item")?.focus();
 }
 
-export async function copyText(text: string) {
+/** Put text on the clipboard. Leaves the keyboard focus where it was. Resolves to whether it worked. */
+export async function copyText(text: string): Promise<boolean> {
 	try {
 		await navigator.clipboard.writeText(text);
+		return true;
 	} catch {
-		// Clipboard API unavailable: fall back to a temporary selection.
+		// Clipboard API unavailable (no user gesture, as in a synthetic event):
+		// fall back to a temporary selection, then give the focus back, or the
+		// terminal (or editor) the user was in stops taking keys.
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const area = document.body.appendChild(h("textarea.offscreen"));
 		area.value = text;
 		area.select();
-		document.execCommand("copy");
-		area.remove();
+		let copied = false;
+		try {
+			copied = document.execCommand("copy");
+		} finally {
+			area.remove();
+			previous?.focus({ preventScroll: true });
+		}
+		return copied;
 	}
 }

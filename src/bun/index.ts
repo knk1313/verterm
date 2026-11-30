@@ -17,6 +17,7 @@ import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
 import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, saveSession, updateConfig, workspaceFromEnv } from "./settings";
+import { dlopen, FFIType } from "bun:ffi";
 
 // VERTERM_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.VERTERM_SMOKE === "1";
@@ -123,6 +124,7 @@ const mainWindow = new BrowserWindow({
 	// minimize / maximize / close buttons entirely.
 	titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
 });
+floatWindowForSmoke();
 
 /**
  * Smoke runs save screenshots of the window to $VERTERM_SMOKE_SHOTS, so a
@@ -132,14 +134,59 @@ const mainWindow = new BrowserWindow({
 function snapshotWindow(name: string): string | null {
 	const dir = process.env.VERTERM_SMOKE_SHOTS;
 	if (!smoke || !dir || process.platform !== "darwin") return null;
+	const file = join(dir, `${name}.png`);
+	// By window number: captures the window even when another covers it, and
+	// does not bring it to the front. Bringing it to the front took the keyboard
+	// from the app the user was typing in, and their keys (an IME's composition
+	// above all) then landed in the smoke test's terminal and broke its checks.
+	const number = windowNumber();
+	if (number !== null) {
+		const byNumber = Bun.spawnSync(["screencapture", "-x", "-o", "-l", String(number), file]);
+		if (byNumber.exitCode === 0) return file;
+	}
 	// screencapture -R takes whatever is on screen there: bring the window to
 	// the front first, so a window covering it is not captured instead.
 	mainWindow.activate();
 	Bun.sleepSync(300);
 	const { x, y, width, height } = mainWindow.getFrame();
-	const file = join(dir, `${name}.png`);
 	const result = Bun.spawnSync(["screencapture", "-x", "-R", `${Math.round(x)},${Math.round(y)},${Math.round(width)},${Math.round(height)}`, file]);
 	return result.exitCode === 0 ? file : null;
+}
+
+/** Send a message to the main window's NSWindow (macOS, smoke runs only): the result, or null. */
+function messageWindow(selectorName: string, argument?: number): number | null {
+	try {
+		const pointer = mainWindow.ptr;
+		if (!pointer) return null;
+		const objc = dlopen("/usr/lib/libobjc.A.dylib", {
+			sel_registerName: { args: [FFIType.cstring], returns: FFIType.ptr },
+			objc_msgSend: { args: [FFIType.ptr, FFIType.ptr, FFIType.i64], returns: FFIType.i64 },
+		});
+		try {
+			const selector = objc.symbols.sel_registerName(Buffer.from(`${selectorName}\0`));
+			return Number(objc.symbols.objc_msgSend(pointer, selector, argument ?? 0));
+		} finally {
+			objc.close();
+		}
+	} catch {
+		return null;
+	}
+}
+
+/** The main window's number for the window server (NSWindow.windowNumber), or null. */
+function windowNumber(): number | null {
+	const number = messageWindow("windowNumber");
+	return number !== null && Number.isInteger(number) && number > 0 ? number : null;
+}
+
+/**
+ * Smoke runs on macOS: keep the window above the others without taking the
+ * keyboard. A covered window is throttled by WebKit (timers, animation
+ * frames), and the PDF, preview and terminal checks then ran out of time while
+ * the person at the machine used other apps.
+ */
+function floatWindowForSmoke() {
+	if (smoke && process.platform === "darwin") mainWindow.setAlwaysOnTop(true);
 }
 
 console.log(`[verterm] workspace: ${workspace}`);

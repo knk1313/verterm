@@ -4,7 +4,7 @@
 //                    user registers verTerm's script for that (installClaudeHook);
 //                    until then, token counts from its session logs, no percentage.
 //   OpenAI Codex   : the rate limits the Codex CLI records in its session logs
-//                    (~/.codex/sessions). Local files only.
+//                    ($CODEX_HOME/sessions). Local files only.
 //   GitHub Copilot : `gh api /copilot_internal/user` (the gh CLI's own login).
 //                    The only network call here; an undocumented endpoint.
 //
