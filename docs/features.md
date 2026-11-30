@@ -46,7 +46,7 @@ verTerm の機能を、画面の場所ごとに説明します。キーの一覧
 | 対象 | 出る内容 | 取得元 |
 | --- | --- | --- |
 | Claude | 5時間と7日の使用率、リセットまでの時間（下の登録が必要）。未登録なら直近5時間と7日のトークン数 | Claude Code がステータスラインに渡す値。未登録ならログ（`~/.claude/projects`） |
-| OpenAI Codex | 5時間と週の使用率、リセットまでの時間 | Codex CLI のログ（`~/.codex/sessions`） |
+| OpenAI Codex | 5時間と週の使用率、リセットまでの時間 | Codex CLI のログ（`$CODEX_HOME/sessions`、なければ `~/.codex/sessions`） |
 | GitHub Copilot | プレミアムリクエストの使用数と上限、リセット日 | `gh api /copilot_internal/user` |
 
 - Claude の使用率を出すには、Claude Code のステータスラインに verTerm のスクリプトを登録します。未登録のときに出る「使用率を表示する」ボタンを押すと、verTerm が登録します（今のステータスラインの表示は残ります）。`~/.claude/settings.json` の退避と戻し方は、下のエージェントの状態の登録と同じです。手で登録する場合は次のとおりです。Claude Code は、ステータスラインのコマンドにプランの使用率を渡します（公式の仕組み）。スクリプトはそれを `~/.verterm/claude-status.json` に書き、verTerm が読みます。ログイン情報には触れません。`~/.claude/settings.json` に次を足してください。

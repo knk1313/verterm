@@ -8,7 +8,7 @@
 import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
-import { contrast, hexChannels } from "../shared/color";
+import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
@@ -116,7 +116,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	};
 	const closeFront = () => layout.closeActive();
 
-	await check("app-launch", async () => `view loaded, workspace=${boot.root.path}`);
+	await check("app-launch", async () => {
+		// macOS asks before a command run in the terminal uses the microphone only when the
+		// app says why in its Info.plist (scripts/mac-info-plist.mjs); without it the command is killed.
+		if (boot.platform !== "darwin") return `view loaded, workspace=${boot.root.path}`;
+		const { microphone, plist } = await api.smokeInfoPlist();
+		expect(microphone, `the app's Info.plist (${plist}) has no NSMicrophoneUsageDescription`);
+		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used`;
+	});
 
 	await check("startup", async () => {
 		const promptMs = Math.round(
@@ -456,11 +463,29 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const area = canvas.getBoundingClientRect();
 		const mouse = (type: string, x: number, y: number) =>
 			new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "mouseup" ? 0 : 1, bubbles: true, cancelable: true });
+		// Count the fallback's copies (execCommand) during the drag, to know which way the copy went.
+		const execCommand = document.execCommand.bind(document);
+		let fallbackCopies = 0;
+		document.execCommand = (command: string, ...rest: [boolean?, string?]) => {
+			if (command === "copy") fallbackCopies++;
+			return execCommand(command, ...rest);
+		};
 		canvas.dispatchEvent(mouse("mousedown", area.left + 2, area.top + 2));
 		canvas.dispatchEvent(mouse("mousemove", area.left + area.width / 2, area.top + area.height / 2));
 		canvas.dispatchEvent(mouse("mousemove", area.right - 4, area.bottom - 4));
 		document.dispatchEvent(mouse("mouseup", area.right - 4, area.bottom - 4));
 		await sleep(100);
+		document.execCommand = execCommand;
+		// Finishing the selection copies it (copy-on-select). Synthetic mouse events
+		// are not a user gesture, so WebKit's Clipboard API refuses and the fallback
+		// runs: it must leave the IME input in the terminal, empty, and (macOS) focused.
+		// WebView2 (Windows) may take the copy through the Clipboard API, and where
+		// the keyboard is after synthetic mouse events differs there: not checked.
+		expect(
+			getComputedStyle(input).position !== "fixed" && input.value === "" && (isWindows || document.activeElement === input),
+			`copying the selection moved the IME input (position ${getComputedStyle(input).position}, ${input.value.length} chars in it, focused ${document.activeElement === input})`,
+		);
+		expect(isWindows || fallbackCopies > 0, "the selection was not copied through the fallback, so the check above did not test it");
 		const copy = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
 		input.dispatchEvent(copy);
 		const copied = copy.clipboardData?.getData("text/plain") ?? "";
@@ -2123,8 +2148,45 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Every built-in theme's dimmed text reads at 4.5:1 or more where it sits.
 		const low = THEMES.filter((theme) => contrast(theme.colors.textMuted, theme.colors.surfaceRaised) < 4.5).map((theme) => theme.id);
 		expect(low.length === 0, `dimmed text is below 4.5:1 in ${low.join(", ")}`);
+		// The accent, built in or picked by hand: text on it, and the accent used as text, read at 4.5:1 or more.
+		const accents = [...THEMES.map((theme) => ({ id: theme.id, accent: theme.colors.accent, colors: theme.colors })), ...["#1b3a8f", "#808080", "#ff0000", "#2a2a2a"].map((accent) => ({ id: accent, accent, colors: THEMES[0]!.colors }))];
+		const weakAccents = accents
+			.filter(({ accent, colors }) => {
+				const surfaces = [colors.background, colors.surface, colors.surfaceRaised];
+				const asText = readableOn(accent, surfaces);
+				return contrast(onColor(accent), accent) < 4.5 || surfaces.some((surface) => contrast(asText, surface) < 4.5);
+			})
+			.map(({ id }) => id);
+		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
+		// The selected workspace's text is drawn in the full text-on-accent colour, nothing thinned out.
+		const activeRow = document.querySelector<HTMLElement>(".workspace.active");
+		expect(activeRow, "no selected workspace row");
+		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
+		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
+			.filter((el) => el.closest(".workspace-close") === null && [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
+			.filter((el) => {
+				let opacity = 1;
+				for (let at: HTMLElement | null = el; at && at !== activeRow!.parentElement; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+				const [r, g, b, a = 1] = (getComputedStyle(el).color.match(/[\d.]+/g) ?? []).map(Number);
+				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
+			})
+			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
+		expect(thinned.length === 0, `text in the selected workspace row is not full ${onAccent}: ${thinned.join(", ")}`);
+		// What is on screen, not only the formula: a link is drawn in the readable accent.
+		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
+		const probe = document.body.appendChild(document.createElement("button"));
+		probe.className = "link";
+		probe.textContent = "probe";
+		const [lr, lg, lb] = (getComputedStyle(probe).color.match(/[\d.]+/g) ?? []).map(Number);
+		probe.remove();
+		const linkColor = `#${[lr, lg, lb].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}`;
+		const theme = boot.config.theme;
+		expect(
+			linkColor === accentText && accentText === readableOn(theme.accent, [theme.background, theme.surface, theme.surfaceRaised]).toLowerCase(),
+			`a link is drawn in ${linkColor}, not the readable accent ${accentText}`,
+		);
 		expect(document.querySelector(".toasts")?.getAttribute("role") === "status", "toasts are not a live region");
-		done.push("muted text >= 4.5:1");
+		done.push("muted text, text on and in the accent >= 4.5:1; selected workspace text not thinned");
 		return done.join("; ");
 	});
 

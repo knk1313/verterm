@@ -98,6 +98,8 @@ export const api = {
 	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
 	smokeScrollback: (tidy?: SessionState) =>
 		request<{ dirMode: number | null; files: { id: string; mode: number }[] }>("/api/smoke/scrollback", {}, post({ tidy })),
+	/** Smoke runs only: what the running app's Info.plist says (macOS). */
+	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string }>("/api/smoke/info-plist"),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	/** Smoke runs only: stand in for verTerm's prompt hook (src/bun/direct-prompt.ts). */
 	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),

@@ -12,7 +12,7 @@
 import { claudeModel, judgeTask } from "./task-judge";
 import { realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
 	FileStat,
@@ -516,6 +516,15 @@ export function startServer(options: ServerOptions) {
 				await installAgentHook(script);
 				await Bun.write(join(options.promptDir, "on"), "");
 				return json({ home, script });
+			}
+
+			case "/api/smoke/info-plist": {
+				// The running app's Info.plist (macOS): the usage descriptions scripts/mac-info-plist.mjs adds.
+				if (!options.smoke) return fail(404, "not found");
+				if (process.platform !== "darwin") return json({ microphone: null });
+				const plist = resolve(dirname(process.execPath), "..", "Info.plist");
+				const result = Bun.spawnSync(["/usr/bin/plutil", "-extract", "NSMicrophoneUsageDescription", "raw", "-o", "-", plist]);
+				return json({ microphone: result.exitCode === 0 ? result.stdout.toString().trim() : null, plist });
 			}
 
 			case "/api/smoke/snapshot": {

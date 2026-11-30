@@ -24,6 +24,7 @@ src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/direct-prompt.ts 直接打ち込んだプロンプトを判定するか、モデルを切り替えるかの決まり
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
+src/shared/task-verdict.ts タスクのキューの判定の応答の読み取り
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定とセッションの読み書き
@@ -40,6 +41,7 @@ src/bun/                 メインプロセス（Bun）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
   task-judge.ts          タスクのキューの判定（claude -p）と、セッションのモデルの読み取り
   direct-prompt.ts       Claude Code に直接打ち込んだプロンプトの判定（フックとのやり取り）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
@@ -71,7 +73,9 @@ src/mainview/            画面（WebView）
   terminal.ts            ターミナルのタブ
   task-queue.ts          Claude Code のタスクのキューと、そのパネル
   terminal-input.ts      ターミナルのキー入力と日本語入力
+  terminal-glyphs.ts     全角の文字を2セルの中央に描く（変換中の文字と共通）
   terminal-render.ts     ターミナルを変化があったときだけ描く
+  terminal-mouse.ts      ホイールを、マウス報告か矢印キーとしてプログラムに送る
   terminal-links.ts      ターミナルに出たパスのリンク
   terminal-search.ts     ターミナルの画面とスクロールバックの検索
   terminal-scrollback.ts ターミナルの文字の読み出しと、前回の文字の書き戻し
@@ -86,6 +90,7 @@ src/mainview/            画面（WebView）
   smoke.ts               アプリ内の自動テスト
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
 scripts/make-samples.mjs samples/sample.pdf の生成
+scripts/mac-info-plist.mjs macOS の Info.plist にマイクの使用目的を足す（ビルドの postBuild と postWrap）
 scripts/make-icon.swift  assets/icon-source.jpeg からアプリのアイコン（assets/icon.png、icon-256.png、icon.iconset）を作る（macOS）
 assets/                  アプリのアイコンとその元の画像
 samples/                 確認用のファイル
