@@ -1922,6 +1922,21 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(hookMs < 10_000, `the hook waited ${hookMs} ms: verTerm did not answer it`);
 		const printed = terminal.output().split("hook-out[0]")[0]!.split("\n").at(-1) ?? "";
 		expect(!printed.includes("decision"), `the hook stopped a slash command: ${JSON.stringify(printed)}`);
+		// Stopped half-way (Claude Code's Esc or time limit sends a signal): the hook takes its
+		// request away. Its home here is another one, so verTerm never answers and it is still waiting.
+		const trapCommand = [
+			// The interactive shell would take the "!" of $! as a history event.
+			`set +o histexpand 2>/dev/null; T=$(mktemp -d); mkdir -p "$T/.verterm/prompt-judge"; : > "$T/.verterm/prompt-judge/on"`,
+			`printf '%s' ${quote(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "止められるフックの依頼です。止められたら消えること" }))} | HOME="$T" TERM_PROGRAM=verTerm sh ${quote(script)} claude running & HOOK=$!`,
+			`sleep 1; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-before[/;s/$/]/'`,
+			`kill -TERM $HOOK; wait $HOOK 2>/dev/null; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-after[/;s/$/]/'; rm -rf "$T"`,
+		].join("; ");
+		terminal.send(`${trapCommand}\r`);
+		await until("the stopped hook finished", () => /trap-after\[\d+\]/.test(terminal.output()), 15_000).catch((error: Error) => {
+			throw new Error(`${error.message}: ${JSON.stringify(terminal.output().slice(-400))}`);
+		});
+		const trapOut = terminal.output();
+		expect(trapOut.includes("trap-before[1]") && trapOut.includes("trap-after[0]"), `a hook stopped half-way left its request: ${JSON.stringify(trapOut.match(/trap-(before|after)\[\d+\]/g))}`);
 		// A request the hook left, answered through the escape sequence alone.
 		await api.smokePromptRequest("1-1", { hook_event_name: "UserPromptSubmit", prompt: "はい", cwd: boot.root.path });
 		terminal.send("printf '\\033]7777;verterm-prompt;1-1\\007'\r");
@@ -1991,7 +2006,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {
