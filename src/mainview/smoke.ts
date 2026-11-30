@@ -94,6 +94,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
+	// How long to wait for the shell to answer in the terminal checks. Other builds and
+	// smoke runs on the same machine (or a busy CI runner) slowed it past 10 s. Kept
+	// below the raw readers' own limit (stty time 250: 25 s).
+	const TERMINAL_WAIT_MS = 20_000;
 	const files = first.files;
 	const layout = first.layout;
 	let backend = boot.ptyBackend;
@@ -103,11 +107,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Logged as it goes (the main process echoes the view's console), so a
 		// run that never reports still shows which check it stopped in.
 		console.log(`[smoke] ${name} ...`);
+		const started = performance.now();
 		try {
 			checks.push({ name, ok: true, detail: await run() });
 		} catch (error) {
-			checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+			const detail = error instanceof Error ? error.message : String(error);
+			checks.push({ name, ok: false, detail });
+			// Also in the log: a run that overruns its time limit reports none of its results.
+			console.log(`[smoke] ${name} FAILED: ${detail.slice(0, 300)}`);
 		}
+		// How long each took, so a run that overruns its time limit shows where the time went.
+		console.log(`[smoke] ${name} took ${Math.round(performance.now() - started)} ms`);
 	};
 	const open = async (path: string) => {
 		const opened = workspaces.openFile(first, path);
@@ -263,7 +273,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// and the committed text must reach the shell.
 		terminal.focus?.();
 		terminal.send("echo  ime=");
-		await sleep(400);
+		// The cursor is where the composition goes: wait until the shell has echoed the text, not a fixed time.
+		await until("the shell echoed the text before the composition", () => terminal.screenText().includes("echo  ime="), TERMINAL_WAIT_MS);
+		await sleep(100);
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
@@ -274,6 +286,25 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: input.value, bubbles: true }));
 		await sleep(50);
 		await shot("ime-composition");
+		// Taking a shot may bring the window forward, and WebKit then ends the composition
+		// (compositionend) by itself: the keyboard goes back to the terminal and, if it
+		// ended, the same composition starts again. What is checked is how it is drawn.
+		let restarted = 0;
+		const keepComposing = async (text: string) => {
+			terminal.focus?.();
+			const box = host.querySelector<HTMLElement>(".terminal-ime-composition");
+			if (box && getComputedStyle(box).display !== "block") {
+				restarted++;
+				// Ending it emptied the input: put the text back, with the caret at its end.
+				await sleep(20);
+				input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+				input.value = text;
+				input.setSelectionRange(text.length, text.length);
+				input.dispatchEvent(new CompositionEvent("compositionupdate", { data: text, bubbles: true }));
+				await sleep(50);
+			}
+		};
+		await keepComposing("あいう");
 		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
 		const glyphMetrics = terminal.fontMetrics();
 		if (composed && glyphMetrics && committedGlyph) {
@@ -324,6 +355,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
 		await sleep(50);
 		await shot("ime-composition-right-edge");
+		await keepComposing(long);
 		// The wrapping rule itself, with fixed answers: a wide character that
 		// does not fit in the last column starts the next row, and a caret past
 		// the last column goes to the start of the next row.
@@ -413,7 +445,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// still lands on this command line, where the check below sees it.
 		await sleep(300);
 		terminal.send("\r");
-		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), TERMINAL_WAIT_MS);
 		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
@@ -430,7 +462,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.value = "\u3000";
 		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\u3000", bubbles: true }));
 		terminal.send('x"\r');
-		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), 10_000);
+		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), TERMINAL_WAIT_MS);
 		expect(input.value === "", "directly inserted text was left in the input");
 
 		// Shift+Enter sends ESC CR (a new line in Claude Code), not a bare CR.
@@ -441,7 +473,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await sleep(400);
 			terminal.send("shift-enter=");
 			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
-			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), 10_000);
+			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), TERMINAL_WAIT_MS);
 			terminal.send("\x03");
 			shiftEnter = "Shift+Enter sends ESC CR";
 		}
@@ -505,19 +537,22 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			clipboard.setData("text/plain", 'echo "paste=$(40+2)"');
 			input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 			terminal.send("\r");
-			await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
+			await until("pasted command runs", () => terminal.output().includes("paste=42"), TERMINAL_WAIT_MS);
 		} else {
 			const pasted = "verterm-paste";
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
-			// The reader gives up after 15 s without input (`time 150`), longer
-			// than any wait below, so a slow runner cannot leave it gone before
-			// the paste arrives; it still never hangs the shell.
+			// The reader gives up after 25 s without input (`time 250`; stty takes
+			// at most 255), longer than any wait below (TERMINAL_WAIT_MS), so a slow
+			// runner cannot leave it gone before the paste arrives; it still never
+			// hangs the shell.
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
 			const done = `VERTERM_BRACKET_DONE_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
+				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
 			);
-			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
+			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS).catch((error: Error) => {
+				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}`);
+			});
 			clipboard.setData("text/plain", pasted);
 			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
 			input.dispatchEvent(paste);
@@ -525,11 +560,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
 				.map((byte) => byte.toString(16).padStart(2, "0"))
 				.join("");
-			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS);
 			// Send nothing more until the terminal is out of raw mode again. The
 			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 			// so only its leading CR is matched (the echoed command has a backslash).
-			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), 10_000);
+			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), TERMINAL_WAIT_MS);
 
 			// A screenshot on the clipboard has no text: the program gets an empty
 			// bracketed paste, Claude Code's cue to read the image itself.
@@ -537,24 +572,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const imageReady = `VERTERM_IMAGE_READY_${Date.now().toString(36)}`;
 			const imageDone = `VERTERM_IMAGE_DONE_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
+				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
 			);
-			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), 10_000);
+			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), TERMINAL_WAIT_MS);
 			const image = new DataTransfer();
 			image.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" }));
 			const imagePaste = new ClipboardEvent("paste", { clipboardData: image, bubbles: true, cancelable: true });
 			input.dispatchEvent(imagePaste);
 			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
 			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-			await until("empty bracketed paste reaches the PTY", () => terminal.output().includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), 10_000);
-			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), 10_000);
+			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS);
+			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), TERMINAL_WAIT_MS);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
 				terminal.send(
-					`stty raw -echo min 0 time 150; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
+					`stty raw -echo min 0 time 250; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
 				);
-				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
+				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), TERMINAL_WAIT_MS);
 				const ctrlV = new KeyboardEvent("keydown", {
 					key: "v",
 					code: "KeyV",
@@ -564,11 +599,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				});
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().includes("VERTERM_CTRL_RESULT_16_END"), 10_000);
-				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
+				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS);
+				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), TERMINAL_WAIT_MS);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
@@ -1964,6 +1999,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 10_000);
 			const printOut = terminal.output().split("print-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!printOut.includes("decision"), `the hook asked verTerm under claude -p: ${JSON.stringify(printOut)}`);
+			// Outside verTerm's own terminals (another TERM_PROGRAM, e.g. inside tmux) the hook does not ask either.
+			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=tmux sh ${quote(script)} claude running; echo "tmux-hook[$?]"\r`);
+			await until("the hook outside verTerm finished", () => terminal.output().includes("tmux-hook[0]"), 10_000);
+			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
+			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
 			// A prompt the task queue is about to type is judged already: it goes through untouched.
 			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
 			terminal.queue?.terminal.markJudged?.(queued);
@@ -2008,7 +2048,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p and other terminals not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {

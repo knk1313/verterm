@@ -141,6 +141,11 @@ jobs:
       - name: Release build
         if: needs.typecheck.outputs.build == 'true'
         run: npm run build
+      # The smoke test reads the dev app's Info.plist; the release app is wrapped
+      # differently (scripts/mac-info-plist.mjs runs again after wrapping), so check it too.
+      - name: Release app says why it uses the microphone
+        if: needs.typecheck.outputs.build == 'true' && runner.os == 'macOS'
+        run: /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" build/stable-macos-arm64/verTerm.app/Contents/Info.plist
       - uses: actions/upload-artifact@v7
         if: always()
         with:
