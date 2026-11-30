@@ -112,7 +112,11 @@ writeFileSync(
 		"",
 	].join("\n"),
 );
-writeFileSync(join(codexDir, "hooks.json"), `${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-hook" }] }] } }, null, 2)}\n`);
+// A copy of verTerm's hook left elsewhere by an earlier install: registering replaces it.
+writeFileSync(
+	join(codexDir, "hooks.json"),
+	`${JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo user-hook" }] }, { hooks: [{ type: "command", command: "/old/place/agent-hook.sh codex done" }] }] } }, null, 2)}\n`,
+);
 
 rmSync(resultFile, { force: true });
 // Screenshots of key screens (macOS): look at them after a change to the UI.

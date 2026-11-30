@@ -6,7 +6,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
 import { CLAUDE_HOME, readClaudeSettings, writeClaudeSettings } from "../claude-code";
-import { VERTERM_HOME, installScript } from "../verterm-home";
+import { VERTERM_HOME, installScript, runsScript } from "../verterm-home";
 import { DAY, eachJsonLine, HOUR, recentFiles } from "./logs";
 
 /** Where the status line hook (see installClaudeHook) leaves what Claude Code told it. */
@@ -54,13 +54,9 @@ export async function installClaudeHook() {
 
 const HOOK_COMMAND = "~/.verterm/claude-statusline.sh";
 
-// Registered before the app was renamed: ~/.green/claude-statusline.sh, which
-// writes to ~/.green where nothing reads any more. It counts as not
-// registered, so the usage panel offers the button again, and registering
-// points the command at ~/.verterm in place (the wrapped command is kept).
-const LEGACY_SCRIPT = "/.green/claude-statusline.sh";
-const isOurs = (command: unknown): command is string =>
-	typeof command === "string" && command.includes("claude-statusline.sh") && !command.includes(LEGACY_SCRIPT);
+const isOurs = (command: unknown): command is string => runsScript(command, HOOK_COMMAND);
+/** The script's name at the start of a command, wherever it is: a copy left elsewhere by an earlier install no longer reports. */
+const STALE_SCRIPT = /^\S*claude-statusline\.sh['"]?(\s+|$)/;
 
 async function claudeHookRegistered(): Promise<boolean> {
 	return statusLineRegisteredIn(await readClaudeSettings());
@@ -96,12 +92,9 @@ export function addStatusLine(settings: Record<string, unknown>): boolean {
 		throw new Error("ステータスラインに別の種類の設定があります。手で登録してください");
 	}
 	const previous = existing === undefined ? null : String(existing.command);
-	const command =
-		previous === null
-			? HOOK_COMMAND
-			: previous.includes(LEGACY_SCRIPT)
-				? previous.replaceAll(LEGACY_SCRIPT, "/.verterm/claude-statusline.sh")
-				: `${HOOK_COMMAND} ${previous}`;
+	// A stale copy is replaced, and the command it wrapped (its arguments) kept.
+	const wrapped = previous === null ? "" : previous.replace(STALE_SCRIPT, "");
+	const command = wrapped === "" ? HOOK_COMMAND : `${HOOK_COMMAND} ${wrapped}`;
 	settings.statusLine = { ...existing, type: "command", command };
 	return true;
 }

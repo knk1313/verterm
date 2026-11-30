@@ -17,7 +17,7 @@
 import { join } from "node:path";
 import { readClaudeSettings, writeClaudeSettings, writeSettingsText } from "./claude-code";
 import { codexHome, isArgv, parseToml, readText, setTopLevelList } from "./codex-config";
-import { VERTERM_HOME, installScript } from "./verterm-home";
+import { VERTERM_HOME, installScript, runsScript } from "./verterm-home";
 
 const HOOK = join(VERTERM_HOME, "agent-hook.sh");
 const HOOK_COMMAND = "~/.verterm/agent-hook.sh";
@@ -115,26 +115,15 @@ export async function installAgentHook(path = HOOK) {
 
 type HookEntry = { matcher?: string; hooks?: { type?: string; command?: string; async?: boolean; timeout?: number }[] };
 
-// Registered before the app was renamed: ~/.green/agent-hook.sh (the same path
-// spelled out from $HOME too). It still works, from the old folder, but counts
-// as not registered so the settings offer to register again, which points
-// these commands at ~/.verterm in place instead of adding a second hook.
-const LEGACY_SCRIPT = "/.green/agent-hook.sh";
-const isLegacy = (command: string | undefined) => command?.includes(LEGACY_SCRIPT) ?? false;
-const isOurs = (entry: HookEntry) =>
-	(Array.isArray(entry?.hooks) && entry.hooks.some((hook) => typeof hook?.command === "string" && hook.command.includes("agent-hook.sh") && !isLegacy(hook.command)));
-
-/** Point the hooks registered under the old name at the current script. True if anything changed. */
-function renameLegacyHooks(entries: HookEntry[]): boolean {
-	let changed = false;
-	for (const hook of entries.flatMap((entry) => (Array.isArray(entry?.hooks) ? entry.hooks : []))) {
-		if (typeof hook?.command === "string" && isLegacy(hook.command)) {
-			hook.command = hook.command.replaceAll(LEGACY_SCRIPT, "/.verterm/agent-hook.sh");
-			changed = true;
-		}
-	}
-	return changed;
-}
+/** Does `entry` run the script (`script`: as a hook names it)? */
+const isOurs = (entry: HookEntry, script: string) => Array.isArray(entry?.hooks) && entry.hooks.some((hook) => runsScript(hook?.command, script));
+/**
+ * A hook that runs a copy of the script somewhere other than `script`: left
+ * over from an earlier install (the script moved), it no longer reports. It
+ * counts as not registered, and registering replaces it.
+ */
+const isStale = (command: unknown, script: string) =>
+	typeof command === "string" && /agent-hook\.sh['"]? (claude|codex) /.test(command) && !runsScript(command, script);
 
 /** True if Claude Code's settings already call the hook for every event. */
 export async function claudeHooksRegistered(): Promise<boolean> {
@@ -142,9 +131,9 @@ export async function claudeHooksRegistered(): Promise<boolean> {
 }
 
 /** True if `settings` (Claude Code's, or Codex's hooks.json, as read) call the hook for every event. */
-export function hooksRegisteredIn(settings: Record<string, unknown> | null, events: string[] = CLAUDE_EVENTS.map(([event]) => event)): boolean {
+export function hooksRegisteredIn(settings: Record<string, unknown> | null, events: string[] = CLAUDE_EVENTS.map(([event]) => event), script = HOOK_COMMAND): boolean {
 	const hooks = settings?.hooks as Record<string, HookEntry[]> | undefined;
-	return events.every((event) => Array.isArray(hooks?.[event]) && hooks[event]!.some(isOurs));
+	return events.every((event) => Array.isArray(hooks?.[event]) && hooks[event]!.some((entry) => isOurs(entry, script)));
 }
 
 /**
@@ -162,11 +151,15 @@ export async function enableClaudeHooks(): Promise<void> {
 
 /** Add the hook to `settings` in place (see enableClaudeHooks). True if anything changed. */
 export function addClaudeHooks(settings: Record<string, unknown>): boolean {
-	return addHooks(settings, "~/.claude/settings.json", CLAUDE_EVENTS.map(([event, state]) => [event, { type: "command", command: `${HOOK_COMMAND} claude ${state}` }]));
+	return addHooks(settings, "~/.claude/settings.json", HOOK_COMMAND, CLAUDE_EVENTS.map(([event, state]) => [event, { type: "command", command: `${HOOK_COMMAND} claude ${state}` }]));
 }
 
-/** Append `handler` to each event's hooks in `settings`, unless ours is there already. True if anything changed. */
-function addHooks(settings: Record<string, unknown>, file: string, handlers: [event: string, handler: NonNullable<HookEntry["hooks"]>[number]][]): boolean {
+/**
+ * Append `handler` to each event's hooks in `settings`, unless ours (running
+ * `script`) is there already. Stale hooks (see isStale) are taken out first.
+ * True if anything changed.
+ */
+function addHooks(settings: Record<string, unknown>, file: string, script: string, handlers: [event: string, handler: NonNullable<HookEntry["hooks"]>[number]][]): boolean {
 	const current = settings.hooks;
 	if (current !== undefined && (current === null || typeof current !== "object" || Array.isArray(current))) {
 		throw new Error(`${file} の hooks が想定と違う形です。手で登録してください`);
@@ -174,10 +167,15 @@ function addHooks(settings: Record<string, unknown>, file: string, handlers: [ev
 	const hooks = (current ?? {}) as Record<string, HookEntry[]>;
 	let changed = false;
 	for (const [event, handler] of handlers) {
-		const entries = Array.isArray(hooks[event]) ? hooks[event]! : [];
 		if (hooks[event] !== undefined && !Array.isArray(hooks[event])) throw new Error(`${file} の hooks.${event} が想定と違う形です。手で登録してください`);
-		if (renameLegacyHooks(entries)) changed = true;
-		if (entries.some(isOurs)) continue;
+		const entries = (hooks[event] ?? []).flatMap((entry): HookEntry[] => {
+			if (!Array.isArray(entry?.hooks) || !entry.hooks.some((hook) => isStale(hook?.command, script))) return [entry];
+			changed = true;
+			const kept = entry.hooks.filter((hook) => !isStale(hook?.command, script));
+			return kept.length > 0 ? [{ ...entry, hooks: kept }] : [];
+		});
+		if (changed) hooks[event] = entries;
+		if (entries.some((entry) => isOurs(entry, script))) continue;
 		hooks[event] = [...entries, { hooks: [handler] }];
 		changed = true;
 	}
@@ -197,16 +195,18 @@ export interface CodexTarget {
 
 const defaultCodexTarget = async (): Promise<CodexTarget> => ({ home: await codexHome(), hookCommand: HOOK_COMMAND, hookPath: HOOK });
 
-/** True if `notify` (Codex's, as read) runs the script. */
-const isOurNotify = (notify: unknown) => isArgv(notify) && notify.length >= 3 && notify[0]!.endsWith("/agent-hook.sh") && notify[1] === "codex" && notify[2] === "notify";
+/** True if `notify` (Codex's, as read) runs a copy of the script, wherever it is. */
+const isHookNotify = (notify: unknown): notify is string[] => isArgv(notify) && notify.length >= 3 && notify[0]!.endsWith("/agent-hook.sh") && notify[1] === "codex" && notify[2] === "notify";
+/** True if `notify` runs the script at `hookPath`. */
+const isOurNotify = (notify: unknown, hookPath: string) => isHookNotify(notify) && notify[0] === hookPath;
 
 /** True if Codex's hooks.json calls the hook for every event and config.toml's notify runs it. */
 export async function codexHooksRegistered(target?: CodexTarget): Promise<boolean> {
-	const { home } = target ?? (await defaultCodexTarget());
+	const { home, hookCommand, hookPath } = target ?? (await defaultCodexTarget());
 	const hooks = await readClaudeSettings(join(home, "hooks.json"));
 	const config = await readText(join(home, "config.toml"));
 	const parsed = config === null ? null : parseToml(config);
-	return hooksRegisteredIn(hooks, CODEX_EVENTS.map(([event]) => event)) && isOurNotify(parsed?.notify);
+	return hooksRegisteredIn(hooks, CODEX_EVENTS.map(([event]) => event), hookCommand) && isOurNotify(parsed?.notify, hookPath);
 }
 
 /**
@@ -238,13 +238,15 @@ export async function enableCodexHooks(target?: CodexTarget, install = true): Pr
 		event,
 		{ type: "command", command: `${hookCommand} codex ${state}`, ...(async ? { async: true } : {}), timeout: event === "SessionEnd" ? 3 : 10 },
 	]);
-	const hooksChanged = addHooks(hooks, hooksFile, handlers);
-	const nextConfig = isOurNotify(notify)
+	const hooksChanged = addHooks(hooks, hooksFile, hookCommand, handlers);
+	// A copy of the script left elsewhere by an earlier install is replaced; the command it wrapped is kept.
+	const previousNotify = isHookNotify(notify) ? notify.slice(3) : (notify ?? []);
+	const nextConfig = isOurNotify(notify, hookPath)
 		? null
 		: setTopLevelList(
 				config,
 				"notify",
-				[hookPath, "codex", "notify", ...(notify ?? [])],
+				[hookPath, "codex", "notify", ...previousNotify],
 				"verTerm: shows in its sidebar that Codex finished a turn. Any notify\ncommand set before follows the script's own arguments and still runs.",
 			);
 	if (install) await installAgentHook(hookPath);
