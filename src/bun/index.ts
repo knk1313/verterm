@@ -114,7 +114,7 @@ const server = startServer({
 	setUnsaved,
 	// Called only by the view, which mainWindow (created below) loads.
 	windowTitle: { get: () => mainWindow.title, set: (title) => mainWindow.setTitle(title) },
-	// Read and set only in smoke runs (/api/smoke/window-size).
+	// Reached only through /api/smoke/window-size, which the server answers in smoke runs alone.
 	windowSize: {
 		get: () => {
 			const { width, height } = mainWindow.getFrame();

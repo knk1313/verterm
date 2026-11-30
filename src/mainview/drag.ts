@@ -37,16 +37,21 @@ export function dragHandle(handle: HTMLElement, axis: "x" | "y", start: () => (d
 		const classes = ["resizing", axis === "x" ? "resizing-col" : "resizing-row"];
 		document.body.classList.add(...classes);
 		handle.classList.add("dragging");
-		const move = (event: MouseEvent) =>
+		const move = (event: MouseEvent) => {
+			// Released outside the window, where its mouseup never arrives: stop where it is.
+			if ((event.buttons & 1) === 0) return up();
 			onMove(axis === "x" ? event.clientX - down.clientX : event.clientY - down.clientY);
+		};
 		const up = () => {
 			document.body.classList.remove(...classes);
 			handle.classList.remove("dragging");
 			window.removeEventListener("mousemove", move);
 			window.removeEventListener("mouseup", up);
+			window.removeEventListener("blur", up);
 		};
 		window.addEventListener("mousemove", move);
 		window.addEventListener("mouseup", up);
+		window.addEventListener("blur", up);
 	});
 }
 
@@ -97,7 +102,25 @@ export function trackDrag<Target>(down: MouseEvent, drag: PointerDrag<Target>) {
 		document.body.classList.remove("drag-active");
 		overlayClosed();
 	};
+	const cancel = () => {
+		if (!ghost || cancelled) return;
+		cancelled = true;
+		target = null;
+		endDrag();
+	};
+	const stop = () => {
+		window.removeEventListener("mousemove", move, true);
+		window.removeEventListener("mouseup", up, true);
+		window.removeEventListener("keydown", key, true);
+		window.removeEventListener("blur", lost);
+	};
+	/** The button went up where this window could not see it (outside it, or the app lost the pointer): drop nothing. */
+	const lost = () => {
+		cancel();
+		stop();
+	};
 	const move = (event: MouseEvent) => {
+		if ((event.buttons & 1) === 0) return lost();
 		if (cancelled) return;
 		if (!ghost) {
 			if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
@@ -122,14 +145,10 @@ export function trackDrag<Target>(down: MouseEvent, drag: PointerDrag<Target>) {
 		// Not to the terminal or a dialog under the pointer: the key was for the drag.
 		event.preventDefault();
 		event.stopPropagation();
-		cancelled = true;
-		target = null;
-		endDrag();
+		cancel();
 	};
 	const up = () => {
-		window.removeEventListener("mousemove", move, true);
-		window.removeEventListener("mouseup", up, true);
-		window.removeEventListener("keydown", key, true);
+		stop();
 		if (!ghost) return; // a click, not a drag
 		if (!cancelled) endDrag();
 		// The click that ends a drag (or a cancelled one) must not also activate whatever is under it.
@@ -141,4 +160,5 @@ export function trackDrag<Target>(down: MouseEvent, drag: PointerDrag<Target>) {
 	window.addEventListener("mousemove", move, true);
 	window.addEventListener("mouseup", up, true);
 	window.addEventListener("keydown", key, true);
+	window.addEventListener("blur", lost);
 }

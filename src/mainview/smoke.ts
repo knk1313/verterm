@@ -92,9 +92,9 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-/** A left-button mouse event at a point, as the pointer would make it (for drags). */
+/** A left-button mouse event at a point, as the pointer would make it (for drags: the button is held until mouseup). */
 function pointer(type: string, x: number, y: number) {
-	return new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+	return new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "mouseup" || type === "click" ? 0 : 1, clientX: x, clientY: y });
 }
 
 /** Esc pressed with nothing particular focused (a drag listens for it on the window). */
@@ -2444,6 +2444,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(order() === dragged, `Esc did not cancel the drag: order ${dragged} -> ${order()}`);
 			expect(workspaces.current === active, "releasing a cancelled drag switched workspaces");
 
+			// Released outside the window (its mouseup never comes): the next move without the button ends the drag, dropping nothing.
+			const head = rows()[0]!.getBoundingClientRect();
+			const end = rows()[rows().length - 1]!.getBoundingClientRect();
+			rows()[0]!.dispatchEvent(pointer("mousedown", head.left + 40, head.top + 10));
+			window.dispatchEvent(pointer("mousemove", end.left + 40, end.bottom - 4));
+			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: end.left + 40, clientY: end.bottom - 4, buttons: 0 }));
+			expect(!document.querySelector(".drag-ghost, .drag-marker"), "a drag released outside the window left its marker");
+			window.dispatchEvent(pointer("mouseup", end.left + 40, end.bottom - 4));
+			expect(order() === dragged, `a drag released outside the window moved a workspace: ${dragged} -> ${order()}`);
+
 			// Pressing a button in a row (port, pull request, close) is a click, never a drag.
 			const button = rows()[0]!.querySelector<HTMLElement>("button")!;
 			const spot = button.getBoundingClientRect();
@@ -2492,7 +2502,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			arrow("ArrowUp"); // already at the top: stays there
 			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back up: order ${order()}`);
 			await rendered("rows follow the shortcut");
-			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
+			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
 		} finally {
 			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
 			workspaces.switchTo(active);
