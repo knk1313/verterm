@@ -16,6 +16,7 @@
 | Claude の使用率（ステータスライン） | 登録できる | 未対応（トークン数だけ出る） |
 | タスクのキュー（Claude Code） | 使える | 未対応（フックとステータスラインが必要なため、ボタンを出さない） |
 | 直接打ち込んだプロンプトのモデルの判定（Claude Code） | 使える | 未対応（フックのスクリプトが POSIX のシェル。設定をオンにしても何もしない） |
+| アプリのアイコン | `assets/icon.iconset`（`scripts/make-icon.swift` で作り直せる。作り直しは macOS だけ） | `assets/icon-256.png`（ビルドで ICO に変換。256px より大きい PNG は変換できない） |
 | 実行中アプリへの Ctrl+V | 制御文字としてアプリに渡す | OS標準の文字貼り付け |
 | TeX の自動ビルド | 使える（`/Library/TeX/texbin` を PATH に足す） | 確かめていない（MiKTeX や TeX Live のコマンドが PATH にあれば動く見込み） |
 | スモークテストのスクリーンショット | `screencapture` で `smoke-shots/` に保存 | 撮らない |
