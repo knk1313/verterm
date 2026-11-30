@@ -16,6 +16,7 @@ import type {
 	TreeEntry,
 	UsageReport,
 } from "../shared/config";
+import type { TexBuildResult, TexTarget } from "../shared/tex";
 
 // The token arrives in the page's URL. It is taken out of the address at once
 // (so it cannot leak through a referrer or a copied URL) and kept for this
@@ -80,6 +81,10 @@ export interface RootApi {
 	gitStatus(): Promise<GitStatus>;
 	gitDiff(path: string): Promise<string>;
 	pullRequest(): Promise<PullRequest | null>;
+	/** What building this .tex file works on (its `%!TEX root`) and the PDF it makes. */
+	texTarget(path: string): Promise<TexTarget>;
+	/** Build a .tex file with the command in the settings (one build at a time per document). */
+	buildTex(path: string): Promise<TexBuildResult>;
 }
 
 /** The file on disk is newer than the copy being saved. */
@@ -191,6 +196,8 @@ export const api = {
 			gitStatus: () => request<GitStatus>("/api/git/status", { root }),
 			gitDiff: async (path) => (await request<{ diff: string }>("/api/git/diff", { root, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
+			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
+			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),
 			ptySocket(cols, rows, cwd) {
 				const params: Record<string, string | number> = { root, cols, rows };
 				if (cwd) params.cwd = cwd;

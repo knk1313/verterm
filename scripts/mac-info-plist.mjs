@@ -6,8 +6,11 @@
 // ask for permission: it kills the command with SIGABRT the moment it touches
 // the microphone (e.g. a recorder run from the shell).
 //
-// This runs before the app is compressed into the update archive, so both the
-// dev build and the app the installer extracts into /Applications carry it.
+// It runs twice (electrobun.config.ts): after the build, before the app is
+// compressed into the update archive, so the app the installer extracts
+// carries it; and after wrapping, because wrapping writes the outer app's
+// Info.plist anew (without the key), and that app is the one copied into
+// /Applications by hand.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

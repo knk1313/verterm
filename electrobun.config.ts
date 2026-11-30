@@ -70,14 +70,18 @@ export default {
 			"node_modules/bun-pty/rust-pty/target/release/rust_pty_arm64.dll":
 				"native/rust_pty_arm64.dll",
 		},
-		mac: { bundleCEF: false },
-		linux: { bundleCEF: false },
-		win: { bundleCEF: false },
+		// The app icon: made from assets/icon-source.jpeg by scripts/make-icon.swift.
+		mac: { bundleCEF: false, icons: "assets/icon.iconset" },
+		linux: { bundleCEF: false, icon: "assets/icon.png" },
+		// Windows takes a PNG of at most 256 px (Hutch converts it to ICO).
+		win: { bundleCEF: false, icon: "assets/icon-256.png" },
 	},
 	scripts: {
 		// Adds the microphone usage description to Info.plist, so a command run
 		// in the terminal is asked for permission instead of killed (macOS only).
 		postBuild: "scripts/mac-info-plist.mjs",
+		// Again after wrapping: it writes the outer app's Info.plist anew.
+		postWrap: "scripts/mac-info-plist.mjs",
 	},
 	runtime: {
 		exitOnLastWindowClosed: true,

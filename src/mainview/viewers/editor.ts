@@ -58,7 +58,14 @@ const chrome = EditorView.theme(
 	{ dark: true },
 );
 
-export function createFileEditor(path: string, ctx: ViewerContext, onChange: () => void): FileEditor {
+export interface FileEditorHooks {
+	/** The buffer was written to disk (by hand or by auto save). */
+	onSaved?(): void;
+	/** The file changed on disk to other content than the editor last read or wrote (another program, an agent). */
+	onDiskChanged?(): void;
+}
+
+export function createFileEditor(path: string, ctx: ViewerContext, onChange: () => void, hooks: FileEditorHooks = {}): FileEditor {
 	const host = h("div.editor-host");
 	const banner = h("div.editor-banner", { hidden: true, role: "alert" });
 	const el = h("div.editor", null, banner, host);
@@ -127,6 +134,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			saves++;
 			banner.hidden = true;
 			setDirty(view.state.doc.toString() !== savedText);
+			hooks.onSaved?.();
 		} catch (error) {
 			const conflict = error instanceof ConflictError;
 			const reason = conflict ? "ディスク上のファイルが変更されています" : error instanceof Error ? error.message : String(error);
@@ -208,6 +216,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				setDirty(false);
 				return;
 			}
+			// Not the first read, and not just a save of ours coming back.
+			const changedOnDisk = view !== null && disk.text !== savedText;
 			const adopt = () => {
 				savedText = disk.text;
 				mtimeMs = disk.mtimeMs;
@@ -229,6 +239,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 					showBanner("ディスク上のファイルが変更されました。未保存の編集があります。", [
 						["ディスクの内容を読み込む", () => void load(true)],
 					]);
+					hooks.onDiskChanged?.();
 				}
 				return;
 			} else if (disk.text !== view.state.doc.toString()) {
@@ -245,6 +256,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			banner.hidden = true;
 			setDirty(false);
 			showEncodingNotice();
+			if (changedOnDisk) hooks.onDiskChanged?.();
 		} catch (error) {
 			if (!view) {
 				host.replaceChildren(errorBox(error));
