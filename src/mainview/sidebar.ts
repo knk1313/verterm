@@ -1,11 +1,13 @@
 // Left column: the workspace list. Right column: a panel that switches
 // between the file tree, full-text search and git changes.
 
+import { columnMin } from "./columns";
 import { dragHandle } from "./drag";
 import { $, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { SearchPanel } from "./search-panel";
+import { trackTabDrag } from "./tab-drag";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 
 export type SidePanel = "files" | "search" | "git";
@@ -59,7 +61,12 @@ function workspaceRow(
 		: null;
 	const notice = unread ? h("span.workspace-notice", null, unread.body || unread.title) : null;
 	const branch = workspace.root.branch
-		? h("span.workspace-meta", null, h("span.workspace-icon", { html: icons.branch }), `${workspace.root.branch}${workspace.git?.files.length ? "*" : ""}`)
+		? h(
+				"span.workspace-meta.branch",
+				{ title: workspace.root.branch },
+				h("span.workspace-icon", { html: icons.branch }),
+				h("span.workspace-text", null, `${workspace.root.branch}${workspace.git?.files.length ? "*" : ""}`),
+			)
 		: null;
 	const present = (...parts: (HTMLElement | null)[]) => parts.filter((part): part is HTMLElement => part !== null);
 	const headline = present(notice ?? status ?? branch);
@@ -104,6 +111,44 @@ function workspaceRow(
 		manager.switchTo(workspace);
 	});
 	return row;
+}
+
+/** Pixels from the list's top or bottom edge within which a drag scrolls it. */
+const AUTO_SCROLL_EDGE = 28;
+
+function trackWorkspaceDrag(down: MouseEvent, workspace: Workspace, list: HTMLElement, manager: WorkspaceManager) {
+	const rows = () => [...list.children] as HTMLElement[];
+	trackTabDrag<{ before: number }>(down, {
+		label: () => ({ icon: icons.folder, title: workspace.root.display }),
+		targetAt(x, y) {
+			const box = list.getBoundingClientRect();
+			if (x < box.left || x > box.right) return null;
+			// Near an edge of a list taller than the sidebar: bring the rows beyond it into view.
+			if (y < box.top + AUTO_SCROLL_EDGE) list.scrollTop -= 12;
+			else if (y > box.bottom - AUTO_SCROLL_EDGE) list.scrollTop += 12;
+			// Between which rows: before the first row whose middle is below the pointer.
+			const before = rows().filter((row) => {
+				const rect = row.getBoundingClientRect();
+				return rect.top + rect.height / 2 < y;
+			}).length;
+			const from = manager.list.indexOf(workspace);
+			// Either side of the row itself: it would stay where it is.
+			return before === from || before === from + 1 ? null : { before };
+		},
+		marker({ before }) {
+			const all = rows();
+			const row = all[Math.min(before, all.length - 1)]!.getBoundingClientRect();
+			// A line in the gap above that row (below the last one, at the end).
+			// Kept inside the list's visible part: the row may have scrolled out of it.
+			const box = list.getBoundingClientRect();
+			const y = Math.min(Math.max(before < all.length ? row.top - 3 : row.bottom + 1, box.top), box.bottom - 2);
+			return { box: new DOMRect(row.left + 4, y, row.width - 8, 2), bar: true };
+		},
+		drop({ before }) {
+			const from = manager.list.indexOf(workspace);
+			manager.move(workspace, before > from ? before - 1 : before);
+		},
+	});
 }
 
 /** Wire the sidebar's buttons, panels and resizers. */
@@ -171,7 +216,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	dragHandle($("sidebar-resizer"), "x", () => {
 		const start = sidebar.getBoundingClientRect().width;
 		return (delta) => {
-			sidebar.style.width = `${Math.min(640, Math.max(170, start + delta))}px`;
+			sidebar.style.width = `${Math.min(640, Math.max(columnMin("sidebar"), start + delta))}px`;
 		};
 	});
 	const filePanel = $("filepanel");
@@ -179,8 +224,20 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		const start = filePanel.getBoundingClientRect().width;
 		// The handle is on the panel's left edge: dragging left makes it wider.
 		return (delta) => {
-			filePanel.style.width = `${Math.min(720, Math.max(210, start - delta))}px`;
+			filePanel.style.width = `${Math.min(720, Math.max(columnMin("filepanel"), start - delta))}px`;
 		};
+	});
+
+	/** Which workspace each row stands for (rows are rebuilt; the list may have changed since). */
+	const rowOwners = new WeakMap<Element, Workspace>();
+	// Drag a row to reorder the workspaces. Listened for on the list, not the
+	// rows: they are rebuilt whenever anything they show changes, mid-drag too.
+	list.addEventListener("mousedown", (event) => {
+		const target = event.target as Element;
+		const row = target.closest<HTMLElement>(".workspace");
+		if (event.button !== 0 || !row || target.closest("button")) return;
+		const workspace = rowOwners.get(row);
+		if (workspace && manager.list.includes(workspace)) trackWorkspaceDrag(event, workspace, list, manager);
 	});
 
 	const jumpHint = isMac ? "⌘" : "Ctrl+Shift+";
@@ -193,11 +250,18 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 			const focused = document.activeElement as HTMLElement | null;
 			const oldRow = focused && list.contains(focused) ? focused.closest<HTMLElement>(".workspace") : null;
 			const focusables = (row: Element) => [row, ...row.querySelectorAll("button")] as HTMLElement[];
-			const rowAt = oldRow ? [...list.children].indexOf(oldRow) : -1;
+			const oldIndex = oldRow ? [...list.children].indexOf(oldRow) : -1;
 			const inRow = oldRow ? focusables(oldRow).indexOf(focused!) : -1;
+			// The workspace that row stood for: after a reorder it is somewhere else.
+			const owner = oldRow ? rowOwners.get(oldRow) : undefined;
 			list.replaceChildren(
-				...manager.list.map((workspace, index) => workspaceRow(workspace, index, manager, jumpHint, hooks)),
+				...manager.list.map((workspace, index) => {
+					const row = workspaceRow(workspace, index, manager, jumpHint, hooks);
+					rowOwners.set(row, workspace);
+					return row;
+				}),
 			);
+			const rowAt = owner && manager.list.includes(owner) ? manager.list.indexOf(owner) : oldIndex;
 			const newRow = rowAt >= 0 ? list.children[Math.min(rowAt, list.children.length - 1)] : undefined;
 			if (newRow) (focusables(newRow)[inRow] ?? (newRow as HTMLElement)).focus();
 			const current = manager.current;

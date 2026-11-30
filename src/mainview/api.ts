@@ -101,6 +101,9 @@ export const api = {
 	/** Smoke runs only: what the running app's Info.plist says (macOS). */
 	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string }>("/api/smoke/info-plist"),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
+	/** Smoke runs only: resize the native window (its frame afterwards), or just read its frame. */
+	smokeResize: (width: number, height: number) => request<{ width: number; height: number }>("/api/smoke/window-size", {}, post({ width, height })),
+	smokeWindowSize: () => request<{ width: number; height: number }>("/api/smoke/window-size"),
 	/** Smoke runs only: stand in for verTerm's prompt hook (src/bun/direct-prompt.ts). */
 	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),
 	smokePromptReply: (id: string) => request<{ answered: boolean; reply: string | null }>("/api/smoke/prompt", { id }),

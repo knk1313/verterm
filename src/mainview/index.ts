@@ -2,6 +2,7 @@
 
 import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
+import { columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
 import { toast } from "./overlay";
@@ -22,6 +23,8 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	closeWorkspace: "ワークスペースを閉じる",
 	nextWorkspace: "次のワークスペース",
 	prevWorkspace: "前のワークスペース",
+	moveWorkspaceUp: "ワークスペースを上へ移動",
+	moveWorkspaceDown: "ワークスペースを下へ移動",
 	newTab: "新しいターミナル",
 	closeTab: "タブを閉じる",
 	nextTab: "次のタブ",
@@ -101,6 +104,8 @@ async function main() {
 		closeWorkspace: () => workspaces.requestClose(current()),
 		nextWorkspace: () => workspaces.cycle(1),
 		prevWorkspace: () => workspaces.cycle(-1),
+		moveWorkspaceUp: () => workspaces.move(current(), workspaces.list.indexOf(current()) - 1),
+		moveWorkspaceDown: () => workspaces.move(current(), workspaces.list.indexOf(current()) + 1),
 		newTab: () => layout().newTerminal(),
 		closeTab: () => layout().closeActive(),
 		nextTab: () => layout().cycleTab(1),
@@ -215,6 +220,8 @@ async function main() {
 	// With "restore" off, a launch starts clean; the folder's own layout is for reopening it later.
 	first ??= boot.config.session.restore ? await workspaces.open(boot.root) : workspaces.create(boot.root);
 	void workspaces.refreshGit(workspaces.current);
+	// After the restore: the columns it hid were hidden by the person, not for want of room.
+	const columns = fitColumns();
 
 	// Remember the layout whenever it settles, and once more as the window closes.
 	let lastSaved = "";
@@ -223,10 +230,12 @@ async function main() {
 			version: 1,
 			workspaces: workspaces.snapshot(),
 			active: workspaces.list.indexOf(workspaces.current),
-			sidebarWidth: $("sidebar").offsetWidth || null,
-			panelWidth: $("filepanel").offsetWidth || null,
-			sidebarHidden: document.body.classList.contains("sidebar-hidden"),
-			panelHidden: document.body.classList.contains("filepanel-hidden"),
+			// The width the person gave a column, also while a narrow window hides it or lays it over the panes.
+			sidebarWidth: columnWidth($("sidebar")),
+			panelWidth: columnWidth($("filepanel")),
+			// What the person chose, not what a narrow window hid for them.
+			sidebarHidden: columns.hiddenByUser("sidebar"),
+			panelHidden: columns.hiddenByUser("panel"),
 		};
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;
@@ -241,7 +250,7 @@ async function main() {
 	const uiReadyMs = Math.round(performance.now());
 
 	if (boot.smoke) {
-		await runSmoke({ boot, workspaces, sidebar, first: first.workspace, terminal: first.terminal, uiReadyMs });
+		await runSmoke({ boot, workspaces, sidebar, columns, first: first.workspace, terminal: first.terminal, uiReadyMs });
 	}
 }
 
