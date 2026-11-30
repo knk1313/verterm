@@ -94,6 +94,10 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
+	// How long to wait for the shell to answer in the terminal checks. Other builds and
+	// smoke runs on the same machine (or a busy CI runner) slowed it past 10 s. Kept
+	// below the raw readers' own limit (stty time 250: 25 s).
+	const TERMINAL_WAIT_MS = 20_000;
 	const files = first.files;
 	const layout = first.layout;
 	let backend = boot.ptyBackend;
@@ -103,11 +107,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Logged as it goes (the main process echoes the view's console), so a
 		// run that never reports still shows which check it stopped in.
 		console.log(`[smoke] ${name} ...`);
+		const started = performance.now();
 		try {
 			checks.push({ name, ok: true, detail: await run() });
 		} catch (error) {
-			checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+			const detail = error instanceof Error ? error.message : String(error);
+			checks.push({ name, ok: false, detail });
+			// Also in the log: a run that overruns its time limit reports none of its results.
+			console.log(`[smoke] ${name} FAILED: ${detail.slice(0, 300)}`);
 		}
+		// How long each took, so a run that overruns its time limit shows where the time went.
+		console.log(`[smoke] ${name} took ${Math.round(performance.now() - started)} ms`);
 	};
 	const open = async (path: string) => {
 		const opened = workspaces.openFile(first, path);
@@ -263,7 +273,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// and the committed text must reach the shell.
 		terminal.focus?.();
 		terminal.send("echo  ime=");
-		await sleep(400);
+		// The cursor is where the composition goes: wait until the shell has echoed the text, not a fixed time.
+		await until("the shell echoed the text before the composition", () => terminal.screenText().includes("echo  ime="), TERMINAL_WAIT_MS);
+		await sleep(100);
 		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
 		const box = input.getBoundingClientRect();
 		const origin = host.getBoundingClientRect();
@@ -274,6 +286,25 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: input.value, bubbles: true }));
 		await sleep(50);
 		await shot("ime-composition");
+		// Taking a shot may bring the window forward, and WebKit then ends the composition
+		// (compositionend) by itself: the keyboard goes back to the terminal and, if it
+		// ended, the same composition starts again. What is checked is how it is drawn.
+		let restarted = 0;
+		const keepComposing = async (text: string) => {
+			terminal.focus?.();
+			const box = host.querySelector<HTMLElement>(".terminal-ime-composition");
+			if (box && getComputedStyle(box).display !== "block") {
+				restarted++;
+				// Ending it emptied the input: put the text back, with the caret at its end.
+				await sleep(20);
+				input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+				input.value = text;
+				input.setSelectionRange(text.length, text.length);
+				input.dispatchEvent(new CompositionEvent("compositionupdate", { data: text, bubbles: true }));
+				await sleep(50);
+			}
+		};
+		await keepComposing("あいう");
 		const composed = host.querySelector<HTMLCanvasElement>(".terminal-ime-composition canvas");
 		const glyphMetrics = terminal.fontMetrics();
 		if (composed && glyphMetrics && committedGlyph) {
@@ -324,6 +355,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: long, bubbles: true }));
 		await sleep(50);
 		await shot("ime-composition-right-edge");
+		await keepComposing(long);
 		// The wrapping rule itself, with fixed answers: a wide character that
 		// does not fit in the last column starts the next row, and a caret past
 		// the last column goes to the start of the next row.
@@ -413,7 +445,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// still lands on this command line, where the check below sees it.
 		await sleep(300);
 		terminal.send("\r");
-		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), 10_000);
+		await until("committed text reaches the shell", () => terminal.output().includes("ime=日本語"), TERMINAL_WAIT_MS);
 		expect(!terminal.output().includes("ime=日本語日本語"), "committed text was typed twice");
 		expect(visible, "composition box is not visible while composing");
 		const at = `+${Math.round(box.left - origin.left)}, +${Math.round(box.top - origin.top)}px`;
@@ -430,7 +462,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		input.value = "\u3000";
 		input.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "\u3000", bubbles: true }));
 		terminal.send('x"\r');
-		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), 10_000);
+		await until("a full-width space typed without composing reaches the shell", () => terminal.output().includes("zen=\u3000x"), TERMINAL_WAIT_MS);
 		expect(input.value === "", "directly inserted text was left in the input");
 
 		// Shift+Enter sends ESC CR (a new line in Claude Code), not a bare CR.
@@ -441,7 +473,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			await sleep(400);
 			terminal.send("shift-enter=");
 			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
-			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), 10_000);
+			await until("Shift+Enter reaches the shell as ESC CR", () => terminal.output().includes("shift-enter=^["), TERMINAL_WAIT_MS);
 			terminal.send("\x03");
 			shiftEnter = "Shift+Enter sends ESC CR";
 		}
@@ -505,19 +537,22 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			clipboard.setData("text/plain", 'echo "paste=$(40+2)"');
 			input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }));
 			terminal.send("\r");
-			await until("pasted command runs", () => terminal.output().includes("paste=42"), 10_000);
+			await until("pasted command runs", () => terminal.output().includes("paste=42"), TERMINAL_WAIT_MS);
 		} else {
 			const pasted = "verterm-paste";
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
-			// The reader gives up after 15 s without input (`time 150`), longer
-			// than any wait below, so a slow runner cannot leave it gone before
-			// the paste arrives; it still never hangs the shell.
+			// The reader gives up after 25 s without input (`time 250`; stty takes
+			// at most 255), longer than any wait below (TERMINAL_WAIT_MS), so a slow
+			// runner cannot leave it gone before the paste arrives; it still never
+			// hangs the shell.
 			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
 			const done = `VERTERM_BRACKET_DONE_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
+				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
 			);
-			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), 10_000);
+			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS).catch((error: Error) => {
+				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}`);
+			});
 			clipboard.setData("text/plain", pasted);
 			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
 			input.dispatchEvent(paste);
@@ -525,11 +560,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
 				.map((byte) => byte.toString(16).padStart(2, "0"))
 				.join("");
-			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), 10_000);
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS);
 			// Send nothing more until the terminal is out of raw mode again. The
 			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 			// so only its leading CR is matched (the echoed command has a backslash).
-			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), 10_000);
+			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), TERMINAL_WAIT_MS);
 
 			// A screenshot on the clipboard has no text: the program gets an empty
 			// bracketed paste, Claude Code's cue to read the image itself.
@@ -537,24 +572,24 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const imageReady = `VERTERM_IMAGE_READY_${Date.now().toString(36)}`;
 			const imageDone = `VERTERM_IMAGE_DONE_${Date.now().toString(36)}`;
 			terminal.send(
-				`stty raw -echo min 0 time 150; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
+				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
 			);
-			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), 10_000);
+			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), TERMINAL_WAIT_MS);
 			const image = new DataTransfer();
 			image.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" }));
 			const imagePaste = new ClipboardEvent("paste", { clipboardData: image, bubbles: true, cancelable: true });
 			input.dispatchEvent(imagePaste);
 			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
 			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-			await until("empty bracketed paste reaches the PTY", () => terminal.output().includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), 10_000);
-			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), 10_000);
+			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS);
+			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), TERMINAL_WAIT_MS);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
 				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
 				terminal.send(
-					`stty raw -echo min 0 time 150; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
+					`stty raw -echo min 0 time 250; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
 				);
-				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), 10_000);
+				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), TERMINAL_WAIT_MS);
 				const ctrlV = new KeyboardEvent("keydown", {
 					key: "v",
 					code: "KeyV",
@@ -564,11 +599,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				});
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().includes("VERTERM_CTRL_RESULT_16_END"), 10_000);
-				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), 10_000);
+				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS);
+				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), TERMINAL_WAIT_MS);
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at}), composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("terminal-mouse", async () => {
@@ -1341,9 +1376,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 		// Something else (an agent) rewrites the file: the preview must follow by itself.
 		await files.writeText("smoke-edit.md", text.replace("Smoke edit", "Changed outside"));
-		await until("preview follows an outside change", () => view.el.querySelector(".markdown-body h1")?.textContent === "Changed outside", 8000);
+		await until("preview follows an outside change", () => view.el.querySelector(".markdown-body h1")?.textContent === "Changed outside", 15_000);
 		await files.writeText("smoke-edit.md", text);
-		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 8000);
+		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 15_000);
 
 		// Conflicts. A save based on an old version of the file is refused...
 		const readBack = async () => new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
@@ -1360,7 +1395,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		view.setText(`${text}local\n`);
 		await sleep(50);
 		await files.writeText("smoke-edit.md", `${text}outside\n`);
-		await until("outside-change notice", () => notice("未保存の編集があります"), 8000);
+		await until("outside-change notice", () => notice("未保存の編集があります"), 15_000);
 		expect(editorText().includes("local"), "the unsaved edit was replaced by the file on disk");
 		await view.save?.();
 		expect(notice("保存できません"), "saving over an outside change did not ask first");
@@ -1384,14 +1419,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const reloadButton = () =>
 			[...view.el.querySelectorAll<HTMLButtonElement>(".editor-banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
 		reloadButton()?.click();
-		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 5000);
+		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 15_000);
 		// A save that fails on a tab out of sight (its banner cannot be seen) also says so in a toast.
 		const toastsAbout = () => [...document.querySelectorAll(".toast")].filter((el) => el.textContent?.includes("smoke-edit.md")).length;
 		const toastsBefore = toastsAbout();
 		await view.save?.(); // a clean save in front: no toast
 		view.setText(`${text}behind\n`);
 		await files.writeText("smoke-edit.md", `${text}outside behind\n`);
-		await until("outside-change notice behind", () => notice("未保存の編集があります"), 8000);
+		await until("outside-change notice behind", () => notice("未保存の編集があります"), 15_000);
 		view.el.style.display = "none"; // as when another tab is in front of it
 		try {
 			await view.save?.();
@@ -1401,13 +1436,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(toastsAbout() === toastsBefore + 1, "a save that failed out of sight was not told in a toast");
 		expect((await readBack()) === `${text}outside behind\n`, "saving out of sight wrote over the outside change");
 		reloadButton()?.click();
-		await until("reloaded from disk behind", () => view.dirty === false && editorText().includes("outside behind"), 5000);
+		await until("reloaded from disk behind", () => view.dirty === false && editorText().includes("outside behind"), 15_000);
 		// Auto save: one queued before an outside change must not write over it.
 		const autoSaveDelay = boot.config.editor.autoSaveDelay;
 		boot.config.editor.autoSaveDelay = 400;
 		try {
 			view.setText(`${text}auto\n`);
-			for (let tries = 0; tries < 30 && (await readBack()) !== `${text}auto\n`; tries++) await sleep(150);
+			// Up to 15 s: a busy machine (other builds and smoke runs) delays the save.
+			for (let tries = 0; tries < 100 && (await readBack()) !== `${text}auto\n`; tries++) await sleep(150);
 			expect((await readBack()) === `${text}auto\n`, "auto save did not save");
 			view.setText(`${text}auto local\n`);
 			await files.writeText("smoke-edit.md", `${text}outside again\n`);
@@ -1419,9 +1455,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.editor.autoSaveDelay = autoSaveDelay;
 		}
 		reloadButton()?.click();
-		await until("reloaded from disk again", () => view.dirty === false, 5000);
+		await until("reloaded from disk again", () => view.dirty === false, 15_000);
 		await files.writeText("smoke-edit.md", text);
-		await until("editor follows the restored file", () => !editorText().includes("outside"), 8000);
+		await until("editor follows the restored file", () => !editorText().includes("outside"), 15_000);
 
 		// An image path that is not valid percent-encoding must not stop the preview.
 		view.setText(`# Percent\n\n<img src="50%.png" alt="half">\n`);
@@ -1439,7 +1475,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const banner = await until("missing-file notice", () => {
 			const el = view.el.querySelector<HTMLElement>(".editor-banner");
 			return el && !el.hidden ? el : null;
-		}, 8000);
+		}, 15_000);
 		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);
 		expect(banner.getClientRects().length > 0, "the notice is hidden behind the preview");
 		view.setMode("source");
@@ -1903,11 +1939,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			JSON.stringify(sent) === JSON.stringify(["send:\x15\x15\x15\x15", "paste:一行目\n二行目", "send:\r"]),
 			`sending again typed ${JSON.stringify(sent)}`,
 		);
+		// What the user is told (docs/features.md quotes these).
+		const toasts = () => document.querySelector(".toasts")?.textContent ?? "";
+		expect(toasts().includes("Sonnet に切り替わったかを確かめられませんでした。本文はそのまま送りました"), `the unconfirmed switch was not told: ${JSON.stringify(toasts())}`);
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		sent.length = 0;
 		fakeTerminal.status = null;
 		await resender.resendDirect("一行目", "sonnet", "小さな修正");
 		expect(sent.length === 0, `sending again without Claude Code typed ${JSON.stringify(sent)}`);
+		expect(toasts().includes("Claude Code が終わっていたため、プロンプトを送り直しませんでした"), `sending again without Claude Code was not told: ${JSON.stringify(toasts())}`);
+		// Requests a killed hook left behind are removed at launch once they are a minute old; fresh ones are kept.
+		const tidied = await api.smokePromptTidy();
+		expect(tidied.removed.includes("1-100.req") && !tidied.removed.includes("1-200.req") && tidied.left.includes("1-200.req"), `tidying the prompt folder removed ${JSON.stringify(tidied.removed)}, left ${JSON.stringify(tidied.left)}`);
 		// The hook's way in and out, with verTerm's real hook script in a made-up home: the
 		// prompt reaches verTerm through the terminal, and its answer reaches the hook.
 		if (isWindows) return "rules and resend checked; the hook is not used on Windows";
@@ -1961,9 +2004,20 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			// (Claude Code tells hooks CLAUDE_CODE_ENTRYPOINT=sdk-cli), even for a prompt that would switch.
 			const printInput = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "smoke-session", cwd: boot.root.path, prompt: "claude -p で送った SMOKE-SWITCH の本文です" });
 			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=verTerm CLAUDE_CODE_ENTRYPOINT=sdk-cli sh ${quote(script)} claude running; echo "print-hook[$?]"\r`);
-			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 10_000);
+			// Longer than the hook's own wait (30 s), so a hook that asked shows as asking, not as a time-out.
+			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 35_000).catch((error: Error) => {
+				throw new Error(`${error.message}: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-4))}`);
+			});
 			const printOut = terminal.output().split("print-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!printOut.includes("decision"), `the hook asked verTerm under claude -p: ${JSON.stringify(printOut)}`);
+			// Outside verTerm's own terminals (another TERM_PROGRAM, e.g. inside tmux) the hook does not ask either.
+			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=tmux sh ${quote(script)} claude running; echo "tmux-hook[$?]"\r`);
+			// Longer than the hook's own wait (30 s), so a hook that asked shows as asking, not as a time-out.
+			await until("the hook outside verTerm finished", () => terminal.output().includes("tmux-hook[0]"), 35_000).catch((error: Error) => {
+				throw new Error(`${error.message}: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-4))}`);
+			});
+			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
+			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
 			// A prompt the task queue is about to type is judged already: it goes through untouched.
 			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
 			terminal.queue?.terminal.markJudged?.(queued);
@@ -1992,6 +2046,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const decision = JSON.parse(stopped.reply || "{}") as { decision?: string; reason?: string };
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
+			expect(toasts().includes("Sonnet に切り替えて送りました（スモークテスト）"), `the switch was not told: ${JSON.stringify(toasts())}`);
 			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");
 			// Still waiting for the resent text (the shell ran it, so no hook came back): another prompt
 			// that would switch is let through, so the model never goes back and forth.
@@ -2008,7 +2063,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept, the user told), left requests tidied, the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p and other terminals not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {
@@ -3168,6 +3223,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			tex.setText(good);
 			await tex.save?.();
 			await settle("fixed build");
+			// The reload replaces the pages a moment after the build is reported done.
+			await until("the PDF reloaded after the build succeeded", () => !oldPage.isConnected, 15_000).catch(() => {});
 			expect(!oldPage.isConnected, "the PDF was not reloaded after the build succeeded");
 			expect(Math.abs(scroller.scrollTop - scrolled) <= 2, `reloading moved the PDF from ${scrolled}px to ${scroller.scrollTop}px`);
 			expect(!banner.hidden && title() === "警告 1 件", `after the fix the banner shows "${title()}"`);

@@ -31,16 +31,30 @@ export const JUDGED_MS = 60_000;
 const REQUEST_ID = /^\d{1,10}-\d{1,12}$/;
 
 /** Turn the hook's part on or off: it only asks while the flag file is there. */
-export function syncPromptJudge(config: VertermConfig, dir = PROMPT_JUDGE) {
-	if (process.platform === "win32") return;
-	// Requests and answers left over (a hook or verTerm that stopped half-way): they hold prompts in full.
+/**
+ * Requests and answers left over (a hook killed half-way, or a verTerm that
+ * stopped): they hold prompts in full. Anything older than a minute goes;
+ * a hook still waiting has at most 30 s. Returns the names removed.
+ */
+export function tidyPromptRequests(dir = PROMPT_JUDGE): string[] {
+	const removed: string[] = [];
 	try {
 		for (const name of readdirSync(dir)) {
-			if (/\.(req|res|tmp)$/.test(name) && Date.now() - statSync(join(dir, name)).mtimeMs > 60_000) rmSync(join(dir, name), { force: true });
+			if (/\.(req|res|tmp)$/.test(name) && Date.now() - statSync(join(dir, name)).mtimeMs > 60_000) {
+				rmSync(join(dir, name), { force: true });
+				removed.push(name);
+			}
 		}
 	} catch {
 		// No folder yet.
 	}
+	return removed;
+}
+
+/** At launch and when the setting changes: tidy up, and turn the hook's part on or off. */
+export function syncPromptJudge(config: VertermConfig, dir = PROMPT_JUDGE) {
+	if (process.platform === "win32") return;
+	tidyPromptRequests(dir);
 	try {
 		if (config.queue.directJudge) {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
