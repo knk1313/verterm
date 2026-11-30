@@ -3,10 +3,9 @@
 
 import { type LayoutState, sameJson, type TabState } from "../shared/config";
 import { h, iconButton } from "./dom";
-import { dragHandle } from "./drag";
+import { dragHandle, type DropSide, dropSide, sideBox, trackDrag } from "./drag";
 import { icons } from "./icons";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
-import { type DropSide, dropSide, sideBox, trackTabDrag } from "./tab-drag";
 
 /** Where a dragged tab would land: in a strip, or on a pane (an edge splits it, the middle joins it). */
 type DropTarget =
@@ -336,7 +335,7 @@ export class PaneLayout {
 	 * to split that pane.
 	 */
 	private trackTabDrag(down: MouseEvent, view: TabView) {
-		trackTabDrag<DropTarget>(down, {
+		trackDrag<DropTarget>(down, {
 			label: () => view,
 			targetAt: (x, y) => this.dropTargetAt(x, y, view),
 			marker: (target) =>

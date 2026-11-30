@@ -59,8 +59,9 @@ src/mainview/            画面（WebView）
   api.ts                 サーバーの API の呼び出し（トークンの受け取り）
   workspaces.ts          ワークスペースの追加・切り替え、タブを開く処理
   layout.ts              ペインの分割ツリーとタブ
-  tab-drag.ts            タブのドラッグ（ポインターの追跡と、落とす先の表示）
+  drag.ts                ポインターでのドラッグ（境界の幅の変更と、タブやワークスペースの行の移動。落とす先の表示）
   sidebar.ts             左のワークスペース一覧と、右のパネルの切り替え
+  columns.ts             ウィンドウが狭いときに、左右の列を自動で隠す・ペインの上に重ねる
   explorer.ts            ファイルツリーとファイル操作
   search-panel.ts        全文検索のパネル
   git-panel.ts           変更一覧のパネル

@@ -61,7 +61,7 @@
 	--pdf-backdrop: #141414;
 	--checker: #252525;
 	--paper: #ffffff;
-	--shadow: rgba(0, 0, 0, 0.5); /* menus, find bar, toasts, dragged tab */
+	--shadow: rgba(0, 0, 0, 0.5); /* menus, find bar, toasts, dragged tab or row */
 	--shadow-strong: rgba(0, 0, 0, 0.6); /* dialogs, PDF pages */
 	--shadow-soft: rgba(0, 0, 0, 0.25); /* the start page's search box */
 	--find-match: rgba(255, 213, 79, 0.45);
@@ -362,11 +362,11 @@ body.mac .titlebar { height: 38px; }
 .tab-close:hover { opacity: 1; background: var(--hover); color: inherit; }
 .tab-dirty { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--text); opacity: 0.8; }
 
-.tab-ghost { position: fixed; z-index: 61; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: var(--space-2) 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text); font-size: var(--font-sm); white-space: nowrap; overflow: hidden; box-shadow: 0 6px 20px var(--shadow); pointer-events: none; }
-.tab-drop { position: fixed; z-index: 60; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
-.tab-drop.bar { border: 0; border-radius: var(--radius-sm); background: var(--accent); }
-.tab-drop[hidden] { display: none; }
-body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
+.drag-ghost { position: fixed; z-index: 61; display: flex; align-items: center; gap: 6px; max-width: 240px; padding: var(--space-2) 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text); font-size: var(--font-sm); white-space: nowrap; overflow: hidden; box-shadow: 0 6px 20px var(--shadow); pointer-events: none; }
+.drag-marker { position: fixed; z-index: 60; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
+.drag-marker.bar { border: 0; border-radius: var(--radius-sm); background: var(--accent); }
+.drag-marker[hidden] { display: none; }
+body.drag-active, body.drag-active * { cursor: grabbing !important; }
 
 .pane-body { flex: 1; position: relative; min-height: 0; }
 /* Clipped: a view wider than its pane must never paint over the neighbours. */

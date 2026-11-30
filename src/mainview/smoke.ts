@@ -92,6 +92,16 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
+/** A left-button mouse event at a point, as the pointer would make it (for drags: the button is held until mouseup). */
+function pointer(type: string, x: number, y: number) {
+	return new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "mouseup" || type === "click" ? 0 : 1, clientX: x, clientY: y });
+}
+
+/** Esc pressed with nothing particular focused (a drag listens for it on the window). */
+function pressEscape() {
+	window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+}
+
 export async function runSmoke({ boot, workspaces, sidebar, columns, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
@@ -1273,12 +1283,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const tabEl = (title: string) => [...layout.el.querySelectorAll<HTMLElement>(".tab")].find((el) => el.querySelector(".tab-title")?.textContent === title)!;
 		const drag = async (from: HTMLElement, x: number, y: number) => {
 			const start = from.getBoundingClientRect();
-			const at = (type: string, clientX: number, clientY: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY });
-			from.dispatchEvent(at("mousedown", start.left + 8, start.top + 8));
-			window.dispatchEvent(at("mousemove", start.left + 30, start.top + 30));
-			window.dispatchEvent(at("mousemove", x, y));
-			const shown = !!document.querySelector(".tab-ghost") && !document.querySelector<HTMLElement>(".tab-drop")?.hidden;
-			window.dispatchEvent(at("mouseup", x, y));
+			from.dispatchEvent(pointer("mousedown", start.left + 8, start.top + 8));
+			window.dispatchEvent(pointer("mousemove", start.left + 30, start.top + 30));
+			window.dispatchEvent(pointer("mousemove", x, y));
+			const shown = !!document.querySelector(".drag-ghost") && !document.querySelector<HTMLElement>(".drag-marker")?.hidden;
+			window.dispatchEvent(pointer("mouseup", x, y));
 			await sleep(150);
 			return shown;
 		};
@@ -1286,11 +1295,48 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const marked = await drag(tabEl(pdf.title), body.right - 12, body.top + body.height / 2);
 		expect(marked, "dragging a tab shows no drop marker");
 		expect(layout.paneCount === before + 1, `dropping a tab on a pane's edge gave ${layout.paneCount} panes`);
-		expect(!document.querySelector(".tab-ghost, .tab-drop"), "the drag marker was left behind");
+		expect(!document.querySelector(".drag-ghost, .drag-marker"), "the drag marker was left behind");
 		const onto = tabEl(markdown.title).getBoundingClientRect();
 		await drag(tabEl(pdf.title), onto.left + 6, onto.top + onto.height / 2);
 		const dragged = layout.views().filter((view) => view === pdf || view === markdown).map((view) => view.title);
 		expect(layout.paneCount === before && dragged[0] === pdf.title, `dropping it back on a tab gave ${layout.paneCount} panes, order ${dragged.join(", ")}`);
+		// Released outside the window (no mouseup arrives): the next move without the button, or
+		// the window losing the pointer, ends the drag and drops nothing.
+		const released = (end: () => void) => {
+			const from = tabEl(pdf.title).getBoundingClientRect();
+			tabEl(pdf.title).dispatchEvent(pointer("mousedown", from.left + 8, from.top + 8));
+			window.dispatchEvent(pointer("mousemove", body.right - 12, body.top + body.height / 2));
+			end();
+			const left = !!document.querySelector(".drag-ghost, .drag-marker") || document.body.classList.contains("drag-active");
+			window.dispatchEvent(pointer("mouseup", body.right - 12, body.top + body.height / 2));
+			return left;
+		};
+		const movedWithoutButton = () => window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: body.right - 12, clientY: body.top + 20, buttons: 0 }));
+		expect(!released(movedWithoutButton) && !released(() => window.dispatchEvent(new Event("blur"))), "a tab drag released outside the window left its marker");
+		expect(layout.paneCount === before, `a tab drag released outside the window split the pane (${layout.paneCount} panes)`);
+		// The same for a resizer: it stops following the pointer.
+		const resizer = document.getElementById("sidebar-resizer")!;
+		const sidebarBox = document.getElementById("sidebar")!;
+		const widthBefore = sidebarBox.style.width;
+		const edge = resizer.getBoundingClientRect();
+		/** Drag the resizer a little, end it with `end`, then move again: whether it stopped there. */
+		const resizerEnds = (how: string, end: () => void) => {
+			resizer.dispatchEvent(pointer("mousedown", edge.left, edge.top + 100));
+			window.dispatchEvent(pointer("mousemove", edge.left + 20, edge.top + 100));
+			const resizing = document.body.classList.contains("resizing");
+			end();
+			const stopped = !document.body.classList.contains("resizing");
+			const widthAfter = sidebarBox.getBoundingClientRect().width;
+			window.dispatchEvent(pointer("mousemove", edge.left + 80, edge.top + 100)); // no longer listened to
+			const followed = sidebarBox.getBoundingClientRect().width !== widthAfter;
+			window.dispatchEvent(pointer("mouseup", edge.left + 80, edge.top + 100));
+			sidebarBox.style.width = widthBefore;
+			expect(resizing && stopped && !followed, `a resizer ${how} ${!resizing ? "never started" : !stopped ? "kept resizing" : "still followed the pointer"}`);
+		};
+		resizerEnds("released outside the window", () =>
+			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: edge.left + 40, clientY: edge.top + 100, buttons: 0 })),
+		);
+		resizerEnds("whose window lost the pointer", () => window.dispatchEvent(new Event("blur")));
 		// Split panes sit on whole pixels, so the divider between them is one crisp line.
 		const offGrid = [...layout.el.querySelectorAll<HTMLElement>(".pane")].filter((pane) => {
 			const rect = pane.getBoundingClientRect();
@@ -1309,7 +1355,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		strip.closest(".pane")!.querySelector<HTMLElement>('.pane-actions [title="新しいブラウザーのタブ"]')!.click();
 		expect(layout.activeView?.kind === "browser" && layout.tabCount === tabsBefore + 1 && layout.paneCount === before, "the browser button did not open a browser tab in its pane");
 		closeFront();
-		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; ${layout.paneCount} panes`;
+		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; drags released outside the window (tab, resizer, lost focus) dropped nothing; ${layout.paneCount} panes`;
 	});
 
 	await check("terminal-links", async () => {
@@ -2399,26 +2445,25 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const order = () => workspaces.list.map(name).join(",");
 		const rows = () => [...document.querySelectorAll<HTMLElement>("#workspaces .workspace")];
 		const rendered = (what: string) => until(what, () => rows().length === workspaces.list.length && rows().every((row, index) => row.textContent?.includes(workspaces.list[index]!.layout.activeView?.title ?? workspaces.list[index]!.root.display)));
-		const at = (type: string, x: number, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
 		const active = workspaces.current;
 		try {
 			// Drag the last row above the first: the marker shows the gap, the drop moves it there.
 			const last = workspaces.list[workspaces.list.length - 1]!;
 			const from = rows()[rows().length - 1]!.getBoundingClientRect();
 			const onto = rows()[0]!.getBoundingClientRect();
-			rows()[rows().length - 1]!.dispatchEvent(at("mousedown", from.left + 40, from.top + 10));
-			window.dispatchEvent(at("mousemove", from.left + 40, from.top - 20));
-			window.dispatchEvent(at("mousemove", onto.left + 40, onto.top + 4));
-			const marker = document.querySelector<HTMLElement>(".tab-drop");
+			rows()[rows().length - 1]!.dispatchEvent(pointer("mousedown", from.left + 40, from.top + 10));
+			window.dispatchEvent(pointer("mousemove", from.left + 40, from.top - 20));
+			window.dispatchEvent(pointer("mousemove", onto.left + 40, onto.top + 4));
+			const marker = document.querySelector<HTMLElement>(".drag-marker");
 			const line = marker && !marker.hidden ? marker.getBoundingClientRect() : null;
-			expect(document.querySelector(".tab-ghost") && line, "dragging a workspace row shows no drop marker");
+			expect(document.querySelector(".drag-ghost") && line, "dragging a workspace row shows no drop marker");
 			expect(line.height <= 3 && Math.abs(line.top - onto.top) < 8, `the drop marker is at ${Math.round(line.top)} (${Math.round(line.height)}px tall), the first row at ${Math.round(onto.top)}`);
 			await shot("workspace-drag");
-			window.dispatchEvent(at("mouseup", onto.left + 40, onto.top + 4));
-			rows()[0]?.dispatchEvent(at("click", onto.left + 40, onto.top + 4)); // the click that ends the drag
+			window.dispatchEvent(pointer("mouseup", onto.left + 40, onto.top + 4));
+			rows()[0]?.dispatchEvent(pointer("click", onto.left + 40, onto.top + 4)); // the click that ends the drag
 			expect(workspaces.list[0] === last, `dropping the last row on top gave order ${order()}`);
 			expect(workspaces.current === active, "the click that ends a drag switched workspaces");
-			expect(!document.querySelector(".tab-ghost, .tab-drop"), "the drag marker was left behind");
+			expect(!document.querySelector(".drag-ghost, .drag-marker"), "the drag marker was left behind");
 			expect(workspaces.snapshot()[0]!.root === last.root.path, "the saved session does not follow the new order");
 			await rendered("rows follow the new order");
 			const dragged = order();
@@ -2426,23 +2471,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Esc cancels: nothing moves, and the release is not a click on the row under it.
 			const top = rows()[0]!.getBoundingClientRect();
 			const bottom = rows()[rows().length - 1]!.getBoundingClientRect();
-			rows()[0]!.dispatchEvent(at("mousedown", top.left + 40, top.top + 10));
-			window.dispatchEvent(at("mousemove", top.left + 40, top.top + 30));
-			window.dispatchEvent(at("mousemove", bottom.left + 40, bottom.bottom - 4));
-			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-			expect(!document.querySelector(".tab-ghost, .tab-drop"), "Esc left the drag marker on screen");
-			window.dispatchEvent(at("mouseup", bottom.left + 40, bottom.bottom - 4));
-			rows()[rows().length - 1]?.dispatchEvent(at("click", bottom.left + 40, bottom.bottom - 4));
+			rows()[0]!.dispatchEvent(pointer("mousedown", top.left + 40, top.top + 10));
+			window.dispatchEvent(pointer("mousemove", top.left + 40, top.top + 30));
+			window.dispatchEvent(pointer("mousemove", bottom.left + 40, bottom.bottom - 4));
+			pressEscape();
+			expect(!document.querySelector(".drag-ghost, .drag-marker"), "Esc left the drag marker on screen");
+			window.dispatchEvent(pointer("mouseup", bottom.left + 40, bottom.bottom - 4));
+			rows()[rows().length - 1]?.dispatchEvent(pointer("click", bottom.left + 40, bottom.bottom - 4));
 			expect(order() === dragged, `Esc did not cancel the drag: order ${dragged} -> ${order()}`);
 			expect(workspaces.current === active, "releasing a cancelled drag switched workspaces");
+
+			// Released outside the window (its mouseup never comes): the next move without the button ends the drag, dropping nothing.
+			const head = rows()[0]!.getBoundingClientRect();
+			const end = rows()[rows().length - 1]!.getBoundingClientRect();
+			rows()[0]!.dispatchEvent(pointer("mousedown", head.left + 40, head.top + 10));
+			window.dispatchEvent(pointer("mousemove", end.left + 40, end.bottom - 4));
+			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: end.left + 40, clientY: end.bottom - 4, buttons: 0 }));
+			expect(!document.querySelector(".drag-ghost, .drag-marker"), "a drag released outside the window left its marker");
+			window.dispatchEvent(pointer("mouseup", end.left + 40, end.bottom - 4));
+			expect(order() === dragged, `a drag released outside the window moved a workspace: ${dragged} -> ${order()}`);
 
 			// Pressing a button in a row (port, pull request, close) is a click, never a drag.
 			const button = rows()[0]!.querySelector<HTMLElement>("button")!;
 			const spot = button.getBoundingClientRect();
-			button.dispatchEvent(at("mousedown", spot.left + 2, spot.top + 2));
-			window.dispatchEvent(at("mousemove", spot.left + 2, spot.top + 60));
-			const fromButton = !!document.querySelector(".tab-ghost");
-			window.dispatchEvent(at("mouseup", spot.left + 2, spot.top + 60));
+			button.dispatchEvent(pointer("mousedown", spot.left + 2, spot.top + 2));
+			window.dispatchEvent(pointer("mousemove", spot.left + 2, spot.top + 60));
+			const fromButton = !!document.querySelector(".drag-ghost");
+			window.dispatchEvent(pointer("mouseup", spot.left + 2, spot.top + 60));
 			expect(!fromButton, "pressing a button in a workspace row started a drag");
 
 			// A list taller than the sidebar scrolls while a row is held near its bottom edge.
@@ -2452,18 +2507,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			try {
 				list.scrollTop = 0;
 				const box = list.getBoundingClientRect();
-				rows()[0]!.dispatchEvent(at("mousedown", box.left + 40, box.top + 10));
+				rows()[0]!.dispatchEvent(pointer("mousedown", box.left + 40, box.top + 10));
 				// Held there until the list is scrolled to its end: the first row can then
 				// only land after the last one, so the line has to be drawn.
 				let last = -1;
 				for (let step = 0; step < 40 && list.scrollTop !== last; step++) {
 					last = list.scrollTop;
-					window.dispatchEvent(at("mousemove", box.left + 40, box.bottom - 6));
+					window.dispatchEvent(pointer("mousemove", box.left + 40, box.bottom - 6));
 				}
 				const scrolled = list.scrollTop;
-				const line = document.querySelector<HTMLElement>(".tab-drop:not([hidden])")?.getBoundingClientRect();
-				window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-				window.dispatchEvent(at("mouseup", box.left + 40, box.bottom - 6));
+				const line = document.querySelector<HTMLElement>(".drag-marker:not([hidden])")?.getBoundingClientRect();
+				pressEscape();
+				window.dispatchEvent(pointer("mouseup", box.left + 40, box.bottom - 6));
 				expect(scrolled > 0, "holding a dragged row at the bottom of the list did not scroll it");
 				expect(line, "no drop line after the last row with the list scrolled to its end");
 				expect(line.top >= box.top - 1 && line.bottom <= box.bottom + 1, `the drop line (${Math.round(line.top)}..${Math.round(line.bottom)}) was drawn outside the list (${Math.round(box.top)}..${Math.round(box.bottom)})`);
@@ -2484,7 +2539,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			arrow("ArrowUp"); // already at the top: stays there
 			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back up: order ${order()}`);
 			await rendered("rows follow the shortcut");
-			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
+			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
 		} finally {
 			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
 			workspaces.switchTo(active);
@@ -3273,7 +3328,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(squeezed.length === 0, `after closing and opening the sidebar at 560px: ${squeezed.join(", ")}`);
 			}
 			// Hidden for want of room is not hidden by the person: the session remembers them shown, at their width.
-			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("panel"), "columns hidden for want of room would be saved as closed");
+			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("filepanel"), "columns hidden for want of room would be saved as closed");
 			expect(columnWidth(sidebarEl) === 300, `the hidden sidebar's width would be saved as ${columnWidth(sidebarEl)}px, not 300px`);
 			// Opened by hand while there is no room: over the panes, inside the window.
 			body.classList.remove("filepanel-hidden");
@@ -3283,7 +3338,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(first.layout.el.getBoundingClientRect().width >= 290, "opening the file panel squeezed the panes");
 			await shot("window-overlay");
 			body.classList.add("filepanel-hidden");
-			expect(columns.hiddenByUser("panel"), "the file panel the person closed would be saved as shown");
+			expect(columns.hiddenByUser("filepanel"), "the file panel the person closed would be saved as shown");
 			// Wide again: what stepped aside comes back; what the person closed stays closed.
 			await resize(Math.round(before.width), Math.round(before.height));
 			expect(visible("sidebar"), "the sidebar did not come back with the room for it");
