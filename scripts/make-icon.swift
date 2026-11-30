@@ -1,6 +1,7 @@
 // Makes the app icon files from assets/icon-source.jpeg (macOS only):
 //
-//   assets/icon.png        1024 px, for Windows and Linux (electrobun.config.ts)
+//   assets/icon.png        1024 px, for Linux (electrobun.config.ts)
+//   assets/icon-256.png    256 px, for Windows (its PNG to ICO conversion takes no more)
 //   assets/icon.iconset/   every size macOS wants, turned into .icns by the build
 //
 // The source is a dark rounded square on a dark background. The square is scaled onto the
@@ -18,6 +19,7 @@ import UniformTypeIdentifiers
 
 let SOURCE = "assets/icon-source.jpeg"
 let OUT_PNG = "assets/icon.png"
+let OUT_WIN = "assets/icon-256.png"
 let OUT_SET = "assets/icon.iconset"
 
 // The rounded square in the 1024 px source (measured): from 163 px, 698 px wide, corner radius about 155 px.
@@ -72,4 +74,9 @@ for points in [16, 32, 128, 256, 512] {
 		write(resized, to: "\(OUT_SET)/icon_\(points)x\(points)\(suffix).png")
 	}
 }
-print("make-icon: wrote \(OUT_PNG) and \(OUT_SET)")
+// Windows: Hutch turns a PNG into an ICO only up to 256 px ("PngTooLarge" above that).
+let win = context(256)
+win.draw(icon, in: CGRect(x: 0, y: 0, width: 256, height: 256))
+guard let winIcon = win.makeImage() else { fail("resizing failed") }
+write(winIcon, to: OUT_WIN)
+print("make-icon: wrote \(OUT_PNG), \(OUT_WIN) and \(OUT_SET)")

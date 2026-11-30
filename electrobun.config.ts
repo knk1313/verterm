@@ -73,7 +73,8 @@ export default {
 		// The app icon: made from assets/icon-source.jpeg by scripts/make-icon.swift.
 		mac: { bundleCEF: false, icons: "assets/icon.iconset" },
 		linux: { bundleCEF: false, icon: "assets/icon.png" },
-		win: { bundleCEF: false, icon: "assets/icon.png" },
+		// Windows takes a PNG of at most 256 px (Hutch converts it to ICO).
+		win: { bundleCEF: false, icon: "assets/icon-256.png" },
 	},
 	runtime: {
 		exitOnLastWindowClosed: true,
