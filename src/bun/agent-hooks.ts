@@ -26,7 +26,11 @@ const HOOK_SCRIPT = `#!/bin/sh
 # Written by verTerm. Usage: agent-hook.sh <agent> <running|waiting|done|exit>
 #   or, as Codex's notify command: agent-hook.sh codex notify [command...] <json>
 # Tells the verTerm terminal this agent runs in what the agent is doing.
-# Never fails and never prints to stdout (hooks treat output as data).
+# Never fails. Prints to stdout only one thing (hooks treat output as data):
+# verTerm's answer to a prompt typed into Claude Code, when "直接の入力もモデルを
+# 選ぶ" is on (~/.verterm/prompt-judge/on): the prompt is left in a file there,
+# verTerm is told through the terminal, and its answer (nothing, or a JSON
+# "block" while it switches the model and sends the prompt again) is printed.
 # For Claude Code it also passes on the session transcript's path, taken from
 # the hook's JSON on stdin, so verTerm can show what the agent asks or last said.
 # verTerm's own background Claude Code (the task queue's judge) reports nothing.
@@ -47,7 +51,8 @@ if [ "$state" = notify ]; then
 	*) state= ;;
 	esac
 elif [ "$agent" = claude ] && [ ! -t 0 ]; then
-	transcript=$(sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
+	input=$(cat 2>/dev/null)
+	transcript=$(printf '%s\\n' "$input" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
 elif [ "$agent" = codex ] && [ ! -t 0 ]; then
 	cat > /dev/null 2>&1 # take the hook's JSON, so that Codex's write to stdin completes
 fi
@@ -69,6 +74,25 @@ if ! { : > /dev/tty; } 2>/dev/null; then
 fi
 if [ -n "$state" ] && [ -n "$tty" ]; then
 	{ printf '\\033]7777;verterm-agent;%s;%s;%s\\007' "$agent" "$state" "$transcript" > "$tty"; } 2>/dev/null
+fi
+judge="$HOME/.verterm/prompt-judge"
+if [ "$agent" = claude ] && [ "$TERM_PROGRAM" = verTerm ] && [ -n "$tty" ] && [ -f "$judge/on" ]; then
+	case $input in
+	*'"hook_event_name":"UserPromptSubmit"'*)
+		id="$$-$(date +%s)"
+		if (umask 077 && printf '%s' "$input" > "$judge/$id.req") 2>/dev/null; then
+			{ printf '\\033]7777;verterm-prompt;%s\\007' "$id" > "$tty"; } 2>/dev/null
+			# Up to 30 s; without an answer the prompt goes through as it is.
+			tries=0
+			while [ "$tries" -lt 300 ] && [ ! -f "$judge/$id.res" ]; do
+				sleep 0.1
+				tries=$((tries + 1))
+			done
+			[ -f "$judge/$id.res" ] && cat "$judge/$id.res" 2>/dev/null
+			rm -f "$judge/$id.req" "$judge/$id.res" 2>/dev/null
+		fi
+		;;
+	esac
 fi
 if [ -n "$notify" ] && [ "$#" -gt 1 ]; then
 	exec "$@"

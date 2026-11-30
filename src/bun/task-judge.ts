@@ -72,7 +72,7 @@ ${task.slice(0, MAX_TASK)}
 }
 
 /** Ask the judge about one task. Throws an Error with a user-facing message. */
-export async function judgeTask(input: JudgeInput, fallbackModel: TaskModel): Promise<TaskVerdict> {
+export async function judgeTask(input: JudgeInput, fallbackModel: TaskModel, timeoutMs = JUDGE_TIMEOUT_MS): Promise<TaskVerdict> {
 	if (process.platform === "win32") throw new Error("Windows では未対応です");
 	const model = /^[A-Za-z0-9._\-[\]]{1,80}$/.test(input.model) ? input.model : "haiku";
 	// The judge is a Claude Code of its own: without this session's markers (it
@@ -88,7 +88,7 @@ export async function judgeTask(input: JudgeInput, fallbackModel: TaskModel): Pr
 		cwd: JUDGE_FOLDER,
 		env,
 		replaceEnv: true,
-		timeoutMs: JUDGE_TIMEOUT_MS,
+		timeoutMs,
 	});
 	if (result.code === NOT_FOUND) throw new Error("claude コマンドが見つかりません");
 	if (result.code === TIMED_OUT) throw new Error("判定が時間内に終わりませんでした");

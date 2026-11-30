@@ -9,6 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
+import { answerPrompt, PROMPT_JUDGE, readPromptRequest, type Resend, writePromptReply } from "./direct-prompt";
 import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
@@ -42,6 +43,8 @@ interface Terminal {
 	reportedCwd: string | null;
 	status: TerminalStatus;
 	sentStatus: string;
+	/** The prompt this terminal's view is about to send again after switching the model. */
+	resent: { current: Resend | null };
 }
 
 /** How often to look at the shells while something is happening in a terminal. */
@@ -128,6 +131,9 @@ export function terminalSocketHandler(
 	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
+	/** Where verTerm's hook leaves prompts typed into Claude Code (a scratch folder in smoke runs). */
+	promptDir = PROMPT_JUDGE,
+	demo = smoke,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -267,6 +273,7 @@ export function terminalSocketHandler(
 					reportedCwd: null,
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
+					resent: { current: null },
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -285,6 +292,13 @@ export function terminalSocketHandler(
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
+						} else if (event.type === "prompt") {
+							const request = readPromptRequest(event.id, promptDir);
+							if (request === null) continue;
+							void answerPrompt(request, config, terminal.resent, demo).then((answer) => {
+								writePromptReply(event.id, answer.reply, promptDir);
+								if (answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
+							});
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };

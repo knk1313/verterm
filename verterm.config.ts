@@ -66,6 +66,10 @@ export default defineConfig({
 		defaultModel: "opus",
 		// 判定が選べるスキル。1行に「送るコマンド：使う場面」
 		skills: ["/code-review：PR を出す前の差分の正しさのレビュー", "/security-review：PR を出す前の差分のセキュリティのレビュー"],
+		// Claude Code に直接打ち込んだプロンプトも判定し、違うモデルなら切り替えてから送る
+		directJudge: false,
+		// これより短い入力（文字数）は判定しない
+		directMinChars: 20,
 	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {

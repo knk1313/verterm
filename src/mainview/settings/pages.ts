@@ -141,6 +141,13 @@ export const PAGES: Page[] = [
 			{ label: "モデルの自動選択", hint: "モデルを選ぶときにも、プランの使用量を消費します。", at: ["queue", "autoJudge"], kind: "toggle" },
 			{ label: "判定のモデル", at: ["queue", "judgeModel"], kind: "text", placeholder: "haiku" },
 			{ label: "判定で選べるスキル", hint: "1行に1つずつ、/コマンド：使う場面 の形で入力します。", at: ["queue", "skills"], kind: "lines" },
+			{
+				label: "直接の入力もモデルを選ぶ",
+				hint: "Claude Code に打ち込んだプロンプトも判定し、違うモデルなら切り替えてから送り直します。判定の数秒は送信を待ちます。Claude Code の状態の表示と、使用率の表示（ステータスライン）の登録が要ります。Windows では使えません。",
+				at: ["queue", "directJudge"],
+				kind: "toggle",
+			},
+			{ label: "判定しない短い入力", hint: "この文字数より短いプロンプトは判定しません。", at: ["queue", "directMinChars"], kind: "number", min: 1, max: 1000 },
 		],
 	},
 ];

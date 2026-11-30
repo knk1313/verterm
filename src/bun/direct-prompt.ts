@@ -1,0 +1,118 @@
+// Prompts typed straight into Claude Code (Issue #43). With the option on,
+// verTerm's UserPromptSubmit hook (agent-hook.sh) leaves each prompt in
+// PROMPT_JUDGE/<id>.req, tells the terminal (OSC 7777;verterm-prompt;<id>)
+// and waits for <id>.res: empty to let the prompt through, or Claude Code's
+// "block" JSON. A block stops the prompt (Claude Code puts it back in its
+// input box and keeps it out of the conversation); the view then clears the
+// box, switches with /model, and sends the same text again, which the next
+// call recognises and lets through (src/mainview/task-queue.ts).
+//
+// Anything that goes wrong lets the prompt through as it is: the user's input
+// is never lost. POSIX only, like the hooks (docs/platforms.md).
+
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { TaskModel, VertermConfig } from "../shared/config";
+import { skipJudging, switchTo } from "../shared/direct-prompt";
+import { claudeModel, judgeTask } from "./task-judge";
+import { VERTERM_HOME } from "./verterm-home";
+
+/** Where the hook leaves prompts (the hook script names the same folder). */
+export const PROMPT_JUDGE = join(VERTERM_HOME, "prompt-judge");
+
+/** The hook waits 30 s; the judge gets less, so its answer still arrives. */
+const JUDGE_TIMEOUT_MS = 20_000;
+/** How long a prompt verTerm is about to send again is recognised. */
+const RESEND_MS = 60_000;
+const REQUEST_ID = /^\d{1,10}-\d{1,12}$/;
+
+/** Turn the hook's part on or off: it only asks while the flag file is there. */
+export function syncPromptJudge(config: VertermConfig, dir = PROMPT_JUDGE) {
+	if (process.platform === "win32") return;
+	try {
+		if (config.queue.directJudge) {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			writeFileSync(join(dir, "on"), "");
+		} else {
+			rmSync(join(dir, "on"), { force: true });
+		}
+	} catch (error) {
+		console.error("[verterm] could not switch prompt judging:", error);
+	}
+}
+
+/** One terminal's memory of the prompt it is about to send again. */
+export interface Resend {
+	prompt: string;
+	until: number;
+}
+
+export interface PromptAnswer {
+	/** The text for <id>.res ("" lets the prompt through). */
+	reply: string;
+	/** Set when the view is to switch the model and send the prompt again. */
+	resend: { prompt: string; model: TaskModel; reason: string } | null;
+	/** Why it went through or was stopped (logged, and shown in smoke runs). */
+	note: string;
+}
+
+const pass = (note: string): PromptAnswer => ({ reply: "", resend: null, note });
+
+/** Decide about one prompt the hook handed over. `resent` is the terminal's (and is cleared when used). */
+export async function answerPrompt(request: string, config: VertermConfig, resent: { current: Resend | null }, demo: boolean): Promise<PromptAnswer> {
+	let input: { prompt?: unknown; cwd?: unknown; session_id?: unknown };
+	try {
+		input = JSON.parse(request) as typeof input;
+	} catch {
+		return pass("読み取れない依頼");
+	}
+	if (typeof input.prompt !== "string") return pass("本文がない");
+	const prompt = input.prompt;
+	const pending = resent.current && resent.current.until > Date.now() ? resent.current.prompt : null;
+	const skip = skipJudging(prompt, config.queue.directMinChars, pending);
+	if (prompt === pending) resent.current = null;
+	if (skip) return pass(skip);
+	if (!config.queue.directJudge) return pass("オフ");
+	if (demo) return pass("見本の表示中");
+	const cwd = typeof input.cwd === "string" ? input.cwd : "";
+	const session = typeof input.session_id === "string" && /^[A-Za-z0-9-]{1,80}$/.test(input.session_id) ? input.session_id : null;
+	let verdict;
+	try {
+		// Model only: a prompt typed by hand is not cleared, compacted or given a skill.
+		verdict = await judgeTask({ task: prompt, previous: "", skills: [], model: config.queue.judgeModel }, config.queue.defaultModel, JUDGE_TIMEOUT_MS);
+	} catch (error) {
+		return pass(`判定に失敗: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	const current = cwd.startsWith("/") ? await claudeModel(cwd, 0, session).catch(() => null) : null;
+	const target = switchTo(verdict.model, current);
+	if (!target) return pass(current?.id ? `${verdict.model} のまま` : "今のモデルが分からない（ステータスラインが未登録）");
+	resent.current = { prompt, until: Date.now() + RESEND_MS };
+	const reason = verdict.reasons.model || "判定による";
+	return {
+		reply: JSON.stringify({ decision: "block", reason: `verTerm: ${target} に切り替えてから送り直します（${reason}）` }),
+		resend: { prompt, model: target, reason },
+		note: `${target} に切り替え`,
+	};
+}
+
+/** Read the hook's request; null for an id that is not one of ours or a missing file. */
+export function readPromptRequest(id: string, dir = PROMPT_JUDGE): string | null {
+	if (!REQUEST_ID.test(id)) return null;
+	try {
+		return readFileSync(join(dir, `${id}.req`), "utf8");
+	} catch {
+		return null;
+	}
+}
+
+/** Hand the answer to the waiting hook, whole (it reads the file as soon as it exists). */
+export function writePromptReply(id: string, reply: string, dir = PROMPT_JUDGE) {
+	if (!REQUEST_ID.test(id)) return;
+	try {
+		const temporary = join(dir, `${id}.tmp`);
+		writeFileSync(temporary, reply, { mode: 0o600 });
+		renameSync(temporary, join(dir, `${id}.res`));
+	} catch (error) {
+		console.error("[verterm] could not answer the prompt hook:", error);
+	}
+}

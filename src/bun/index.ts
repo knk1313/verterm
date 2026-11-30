@@ -13,6 +13,7 @@ import { initLog } from "./log";
 import { VERTERM_HOME } from "./verterm-home";
 import { ScrollbackStore, scrollbackEnabled, tidyScrollback } from "./scrollback";
 import { extendPath } from "./path-env";
+import { PROMPT_JUDGE, syncPromptJudge } from "./direct-prompt";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
@@ -54,8 +55,17 @@ const workspace = initialWorkspace(config);
 // Terminal text kept between launches. Smoke runs keep theirs in a scratch
 // folder of their own (removed as they exit), never in ~/.verterm.
 const scrollback = new ScrollbackStore(smoke ? mkdtempSync(join(tmpdir(), "verterm-smoke-scrollback-")) : join(VERTERM_HOME, "scrollback"));
+// Prompts typed into Claude Code that verTerm's hook hands over (src/bun/direct-prompt.ts).
+// Smoke runs: a made-up home folder, so the real hook script can be run against it (HOME=<it>).
+const smokeHome = smoke ? mkdtempSync(join(tmpdir(), "verterm-smoke-home-")) : null;
+const promptDir = smokeHome ? join(smokeHome, ".verterm", "prompt-judge") : PROMPT_JUDGE;
+if (smokeHome) mkdirSync(promptDir, { recursive: true, mode: 0o700 });
+if (!smoke) syncPromptJudge(config);
 if (smoke) {
-	process.on("exit", () => scrollback.clear());
+	process.on("exit", () => {
+		scrollback.clear();
+		if (smokeHome) rmSync(smokeHome, { recursive: true, force: true });
+	});
 } else {
 	try {
 		tidyScrollback(scrollback, config, loadSession());
@@ -72,12 +82,14 @@ const server = startServer({
 		updateConfig(config, edited, smoke);
 		// Turning the option off deletes what was kept, at once.
 		if (!scrollbackEnabled(config)) scrollback.clear();
+		if (!smoke) syncPromptJudge(config);
 	},
 	root: workspace,
 	viewsDir: join(PATHS.VIEWS_FOLDER, "mainview"),
 	token: crypto.randomUUID().replaceAll("-", ""),
 	smoke,
 	demo: smoke || process.env.VERTERM_DEMO === "1",
+	promptDir,
 	pickFolder,
 	openExternal: (url) => void Utils.openExternal(url),
 	// Smoke runs must not pop real notifications on the developer's desktop.

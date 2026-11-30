@@ -5,6 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
+import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
 import { contrast, hexChannels } from "../shared/color";
@@ -1853,6 +1854,50 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		terminal.toggleQueue!();
 		boot.config.queue.autoJudge = autoJudge;
 		return "verdicts read and labelled; tasks added, reordered, corrected and removed; nothing sent without Claude Code";
+	});
+
+	await check("direct-prompt", async () => {
+		// The rules (src/shared/direct-prompt.ts): what is not judged, and when to switch.
+		expect(skipJudging("/model sonnet", 20, null) === "コマンド" && skipJudging("!ls -la のあとで確認して", 5, null) === "シェルの実行", "a command or a shell escape would be judged");
+		expect(skipJudging("はい", 20, null) === "短い入力" && skipJudging("認証まわりを全部見直して、テストも足してください", 20, null) === null, "the length rule is wrong");
+		const typed = "認証まわりを全部見直して、テストも足してください";
+		expect(skipJudging(typed, 20, typed) === "verTerm が送り直した本文" && skipJudging(typed, 20, "別の本文") === null, "the prompt verTerm sends again is not recognised");
+		expect(switchTo("sonnet", { id: "claude-opus-5-5", displayName: null }) === "sonnet" && switchTo("opus", { id: "claude-opus-5-5", displayName: null }) === null && switchTo("sonnet", null) === null, "when to switch is decided wrongly");
+		// Sending it again: the box is cleared line by line, then the same text is typed and
+		// sent, even when the switch cannot be confirmed (no status line here).
+		const sent: string[] = [];
+		const resender = new TaskQueue(
+			{ el: document.createElement("div"), send: (text) => sent.push(`send:${text}`), paste: (text) => sent.push(`paste:${text}`), output: () => "", status: null, notify() {} },
+			() => boot.config,
+		);
+		await resender.resendDirect("一行目\n二行目", "sonnet", "小さな修正");
+		expect(
+			JSON.stringify(sent) === JSON.stringify(["send:\x15\x15\x15\x15", "paste:一行目\n二行目", "send:\r"]),
+			`sending again typed ${JSON.stringify(sent)}`,
+		);
+		// The hook's way in and out, with verTerm's real hook script in a made-up home: the
+		// prompt reaches verTerm through the terminal, and its answer reaches the hook.
+		if (isWindows) return "rules and resend checked; the hook is not used on Windows";
+		const { home, script } = await api.smokePromptHook();
+		const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+		const hookInput = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "smoke-session", cwd: boot.root.path, prompt: "/help" });
+		const hookStarted = performance.now();
+		terminal.send(`printf '%s' ${quote(hookInput)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "hook-out[$?]"\r`);
+		await until("the hook got verTerm's answer", () => terminal.output().includes("hook-out[0]"), 35_000);
+		// Without an answer the hook gives up after 30 s and lets the prompt through: that must not be how it ended.
+		const hookMs = Math.round(performance.now() - hookStarted);
+		expect(hookMs < 10_000, `the hook waited ${hookMs} ms: verTerm did not answer it`);
+		const printed = terminal.output().split("hook-out[0]")[0]!.split("\n").at(-1) ?? "";
+		expect(!printed.includes("decision"), `the hook stopped a slash command: ${JSON.stringify(printed)}`);
+		// A request the hook left, answered through the escape sequence alone.
+		await api.smokePromptRequest("1-1", { hook_event_name: "UserPromptSubmit", prompt: "はい", cwd: boot.root.path });
+		terminal.send("printf '\\033]7777;verterm-prompt;1-1\\007'\r");
+		const answer = await until("verTerm answered the request", async () => {
+			const reply = await api.smokePromptReply("1-1");
+			return reply.answered ? reply : null;
+		}, 10_000);
+		expect(answer.reply === "", `a short reply was not let through: ${JSON.stringify(answer.reply)}`);
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), and the real hook script's round trip through the terminal (${hookMs} ms)`;
 	});
 
 	await check("quick-open", async () => {

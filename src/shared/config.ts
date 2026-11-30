@@ -87,6 +87,10 @@ export interface VertermConfig {
 		defaultModel: TaskModel;
 		/** Skills the judge may pick, one per entry: the command to send, then what it is for ("/code-review high：PR を出す前の差分の正しさ"). */
 		skills: string[];
+		/** Judge prompts typed straight into Claude Code too, and switch its model before they are sent (src/bun/direct-prompt.ts). */
+		directJudge: boolean;
+		/** Prompts shorter than this (in characters) go through without being judged. */
+		directMinChars: number;
 	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
@@ -301,7 +305,9 @@ export type TerminalServerMessage =
 	| { type: "exit"; code: number | null }
 	| { type: "error"; message: string }
 	| { type: "notify"; title: string; body: string }
-	| { type: "status"; status: TerminalStatus };
+	| { type: "status"; status: TerminalStatus }
+	/** A prompt typed into Claude Code was stopped: switch to `model` and send it again (src/bun/direct-prompt.ts). */
+	| { type: "resend"; prompt: string; model: TaskModel; reason: string };
 
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =

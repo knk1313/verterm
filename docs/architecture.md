@@ -22,6 +22,7 @@ src/shared/config.ts     設定と、メインプロセス・画面の間でや�
 src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
+src/shared/direct-prompt.ts 直接打ち込んだプロンプトを判定するか、モデルを切り替えるかの決まり
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
@@ -40,6 +41,7 @@ src/bun/                 メインプロセス（Bun）
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
   task-judge.ts          タスクのキューの判定（claude -p）と、セッションのモデルの読み取り
+  direct-prompt.ts       Claude Code に直接打ち込んだプロンプトの判定（フックとのやり取り）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
