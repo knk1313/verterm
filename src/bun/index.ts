@@ -105,11 +105,6 @@ const server = startServer({
 	},
 	onSmokeReport: finishSmoke,
 	onSmokeSnapshot: (name) => snapshotWindow(name),
-	onSmokeResize: (size) => {
-		if (size) mainWindow.setSize(size.width, size.height);
-		const frame = mainWindow.getFrame();
-		return { width: frame.width, height: frame.height };
-	},
 	// An explicit VERTERM_WORKSPACE means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
 	loadSession: () => (smoke || workspaceFromEnv || !config.session.restore ? null : loadSession()),
@@ -119,6 +114,14 @@ const server = startServer({
 	setUnsaved,
 	// Called only by the view, which mainWindow (created below) loads.
 	windowTitle: { get: () => mainWindow.title, set: (title) => mainWindow.setTitle(title) },
+	// Read and set only in smoke runs (/api/smoke/window-size).
+	windowSize: {
+		get: () => {
+			const { width, height } = mainWindow.getFrame();
+			return { width, height };
+		},
+		set: (width, height) => mainWindow.setSize(width, height),
+	},
 	projectLayout: (path) => projectLayout(path, smoke),
 	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
 	scrollback,

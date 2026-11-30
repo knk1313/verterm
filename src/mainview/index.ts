@@ -235,7 +235,7 @@ async function main() {
 			panelWidth: columnWidth($("filepanel")),
 			// What the person chose, not what a narrow window hid for them.
 			sidebarHidden: columns.hiddenByUser("sidebar"),
-			panelHidden: columns.hiddenByUser("panel"),
+			panelHidden: columns.hiddenByUser("filepanel"),
 		};
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;

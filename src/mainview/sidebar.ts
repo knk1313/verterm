@@ -2,12 +2,11 @@
 // between the file tree, full-text search and git changes.
 
 import { columnMin } from "./columns";
-import { dragHandle } from "./drag";
+import { dragHandle, trackDrag } from "./drag";
 import { $, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { SearchPanel } from "./search-panel";
-import { trackTabDrag } from "./tab-drag";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 
 export type SidePanel = "files" | "search" | "git";
@@ -118,7 +117,7 @@ const AUTO_SCROLL_EDGE = 28;
 
 function trackWorkspaceDrag(down: MouseEvent, workspace: Workspace, list: HTMLElement, manager: WorkspaceManager) {
 	const rows = () => [...list.children] as HTMLElement[];
-	trackTabDrag<{ before: number }>(down, {
+	trackDrag<{ before: number }>(down, {
 		label: () => ({ icon: icons.folder, title: workspace.root.display }),
 		targetAt(x, y) {
 			const box = list.getBoundingClientRect();

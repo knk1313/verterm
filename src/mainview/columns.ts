@@ -16,9 +16,12 @@ export function columnWidth(column: HTMLElement): number | null {
 /** The 1px resizer beside each side column. */
 const RESIZER = 1;
 
-type Column = "sidebar" | "panel";
-const HIDDEN: Record<Column, string> = { sidebar: "sidebar-hidden", panel: "filepanel-hidden" };
-const OVERLAY: Record<Column, string> = { sidebar: "sidebar-overlay", panel: "filepanel-overlay" };
+/** A side column, by the name its element, classes and CSS settings use (#sidebar, .sidebar-hidden, --sidebar-min). */
+type Column = "sidebar" | "filepanel";
+const COLUMNS: readonly Column[] = ["sidebar", "filepanel"];
+const hiddenClass = (column: Column) => `${column}-hidden`;
+/** Opened by hand without room for it: laid over the panes, not beside them. */
+const overlayClass = (column: Column) => `${column}-overlay`;
 
 export interface Columns {
 	/** Whether the person hid the column (as opposed to the window being too narrow): what to remember. */
@@ -33,24 +36,28 @@ export function fitColumns(): Columns {
 	const set = (name: string, on: boolean) => {
 		if (body.classList.contains(name) !== on) body.classList.toggle(name, on);
 	};
-	const shown = (column: Column) => !body.classList.contains(HIDDEN[column]);
+	const shown = (column: Column) => !body.classList.contains(hiddenClass(column));
+
+	/** Whether there is room for each column beside the panes at this window width. */
+	const room = (width: number): Record<Column, boolean> => {
+		const stage = columnMin("stage");
+		const sidebar = width >= columnMin("sidebar") + RESIZER + stage;
+		// The file panel shares what the sidebar, if it is (or will be back) beside the panes, leaves.
+		const besideSidebar = sidebar && (shown("sidebar") || autoHidden.has("sidebar")) ? columnMin("sidebar") + RESIZER : 0;
+		return { sidebar, filepanel: width >= besideSidebar + columnMin("filepanel") + RESIZER + stage };
+	};
 
 	const fit = () => {
-		const width = window.innerWidth;
-		const [SIDEBAR_MIN, PANEL_MIN, STAGE_MIN] = [columnMin("sidebar"), columnMin("filepanel"), columnMin("stage")];
-		const roomForSidebar = width >= SIDEBAR_MIN + RESIZER + STAGE_MIN;
-		const sidebarWidth = (roomForSidebar && (shown("sidebar") || autoHidden.has("sidebar")) ? SIDEBAR_MIN + RESIZER : 0);
-		const roomForPanel = width >= sidebarWidth + PANEL_MIN + RESIZER + STAGE_MIN;
-		for (const [column, room] of [["sidebar", roomForSidebar], ["panel", roomForPanel]] as const) {
-			if (!room && shown(column) && !body.classList.contains(OVERLAY[column])) {
+		const fits = room(window.innerWidth);
+		for (const column of COLUMNS) {
+			if (!fits[column] && shown(column) && !body.classList.contains(overlayClass(column))) {
 				autoHidden.add(column);
-				set(HIDDEN[column], true);
-			} else if (room && autoHidden.has(column)) {
+				set(hiddenClass(column), true);
+			} else if (fits[column] && autoHidden.has(column)) {
 				autoHidden.delete(column);
-				set(HIDDEN[column], false);
+				set(hiddenClass(column), false);
 			}
-			// Opened by hand without room for it: over the panes, not beside them.
-			set(OVERLAY[column], !room);
+			set(overlayClass(column), !fits[column]);
 		}
 	};
 
@@ -59,7 +66,7 @@ export function fitColumns(): Columns {
 	// room left for the others changed: fit again. fit() only changes classes that differ, so
 	// the mutations it makes itself settle after one more pass.
 	new MutationObserver(() => {
-		for (const column of ["sidebar", "panel"] as const) {
+		for (const column of COLUMNS) {
 			if (autoHidden.has(column) && shown(column)) autoHidden.delete(column);
 		}
 		fit();

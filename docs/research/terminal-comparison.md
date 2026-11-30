@@ -29,7 +29,7 @@ cmux から移行するときは、まず日本語入力・クリップボード
 | テキスト／画像貼り付け、コピー・選択 | `mainview/terminal-input.ts`、`mainview/terminal.ts`、`bun/menu.ts`。ブラケット貼り付け、文字なしで空のブラケット、全角コピー補正 | `terminal-input`。合成 paste/copy、POSIX でブラケット・画像合図のバイト列。OS の貼り付け操作や画像取り込みまでは未検査 | テキストは経路あり。画像は未確認。Ctrl+V は OS 貼り付け |
 | 通常履歴・代替画面・マウス | `mainview/terminal-mouse.ts`、`mainview/terminal.ts`、ghostty-web。SGR＋追跡モードでホイールを報告、それ以外は依存先処理 | `terminal-input` の長い出力、`terminal-mouse` のモード分岐と PTY 到達 | 共通経路。PTY 到達部分は POSIX コマンドを使うため省略 |
 | カーソル・描画・フォント | `mainview/{terminal,terminal-input,terminal-render}.ts`、`shared/{config,themes}.ts`。フォーカス時のみ点滅、ghostty-web の Canvas 2D、表示状態に応じた描画抑制 | `terminal-hidden`、`terminal-input`、`settings`。速度・合字・実フォント外観の計測なし | 共通経路。フォールバックは端末環境に依存 |
-| ワークスペース・タブ・分割・ドラッグ | `mainview/{workspaces,layout,tab-drag,drag,sidebar}.ts` | `tabs`、`panes`、`layout`、`keyboard`、`accessibility` | 共通経路 |
+| ワークスペース・タブ・分割・ドラッグ | `mainview/{workspaces,layout,drag,sidebar,columns}.ts` | `tabs`、`panes`、`layout`、`keyboard`、`accessibility` | 共通経路 |
 | セッション／プロジェクト配置の保存 | `mainview/{workspaces,layout,index}.ts`、`bun/{settings,server}.ts`。作業フォルダーとタブ配置を保存 | `session`。保存・読み戻しと配置の再構成 | 共通経路。端末出力・実行中プロセスは全 OS で対象外 |
 | プロセス・作業フォルダー・ポート・PR | `bun/{process-info,terminals,osc,git}.ts`、`mainview/sidebar.ts` | `sidebar-info`、`shell-integration` | ps/lsof での検出なし。作業フォルダーは OSC 7/9;9 依存。git／gh 連携はそれぞれのコマンドに依存 |
 | エージェント状態・フック・直近応答 | `bun/{agent-hooks,agent-transcript,claude-code,terminals,osc}.ts`、`mainview/sidebar.ts`。Claude Code の登録、OSC 7777、出力ベースの推定 | `agent-state`、`agent-detail`。状態と詳細、プロンプトに戻った時の消去 | POSIX フックの登録とプロセス推定なし。OSC の状態表示経路あり。詳細・プロンプト復帰の一部を省略 |
