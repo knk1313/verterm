@@ -7,7 +7,7 @@
 
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
-import { contrast, hexChannels } from "../shared/color";
+import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
@@ -2052,8 +2052,32 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Every built-in theme's dimmed text reads at 4.5:1 or more where it sits.
 		const low = THEMES.filter((theme) => contrast(theme.colors.textMuted, theme.colors.surfaceRaised) < 4.5).map((theme) => theme.id);
 		expect(low.length === 0, `dimmed text is below 4.5:1 in ${low.join(", ")}`);
+		// The accent, built in or picked by hand: text on it, and the accent used as text, read at 4.5:1 or more.
+		const accents = [...THEMES.map((theme) => ({ id: theme.id, accent: theme.colors.accent, colors: theme.colors })), ...["#1b3a8f", "#808080", "#ff0000", "#2a2a2a"].map((accent) => ({ id: accent, accent, colors: THEMES[0]!.colors }))];
+		const weakAccents = accents
+			.filter(({ accent, colors }) => {
+				const surfaces = [colors.background, colors.surface, colors.surfaceRaised];
+				const asText = readableOn(accent, surfaces);
+				return contrast(onColor(accent), accent) < 4.5 || surfaces.some((surface) => contrast(asText, surface) < 4.5);
+			})
+			.map(({ id }) => id);
+		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
+		// The selected workspace's text is drawn in the full text-on-accent colour, nothing thinned out.
+		const activeRow = document.querySelector<HTMLElement>(".workspace.active");
+		expect(activeRow, "no selected workspace row");
+		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
+		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
+			.filter((el) => el.closest(".workspace-close") === null && [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
+			.filter((el) => {
+				let opacity = 1;
+				for (let at: HTMLElement | null = el; at && at !== activeRow!.parentElement; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+				const [r, g, b, a = 1] = (getComputedStyle(el).color.match(/[\d.]+/g) ?? []).map(Number);
+				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
+			})
+			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
+		expect(thinned.length === 0, `text in the selected workspace row is not full ${onAccent}: ${thinned.join(", ")}`);
 		expect(document.querySelector(".toasts")?.getAttribute("role") === "status", "toasts are not a live region");
-		done.push("muted text >= 4.5:1");
+		done.push("muted text, text on and in the accent >= 4.5:1; selected workspace text not thinned");
 		return done.join("; ");
 	});
 
