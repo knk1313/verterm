@@ -10,7 +10,7 @@
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
 import { claudeModel, judgeTask } from "./task-judge";
-import { realpath, stat } from "node:fs/promises";
+import { readdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
@@ -28,7 +28,7 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
-import { realJudging, SMOKE_JUDGING } from "./direct-prompt";
+import { realJudging, SMOKE_JUDGING, tidyPromptRequests } from "./direct-prompt";
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
@@ -506,6 +506,21 @@ export function startServer(options: ServerOptions) {
 				}
 				const reply = Bun.file(join(options.promptDir, `${id}.res`));
 				return json({ answered: await reply.exists(), reply: (await reply.exists()) ? await reply.text() : null });
+			}
+
+			case "/api/smoke/prompt-tidy": {
+				// What launch does with requests left behind: an old one is removed, a fresh one kept.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const old = join(options.promptDir, "1-100.req");
+				const fresh = join(options.promptDir, "1-200.req");
+				await Bun.write(old, "{}");
+				await Bun.write(fresh, "{}");
+				const twoMinutesAgo = new Date(Date.now() - 120_000);
+				await utimes(old, twoMinutesAgo, twoMinutesAgo);
+				const removed = tidyPromptRequests(options.promptDir);
+				const left = await readdir(options.promptDir);
+				await rm(fresh, { force: true });
+				return json({ removed, left });
 			}
 
 			case "/api/smoke/prompt-hook": {

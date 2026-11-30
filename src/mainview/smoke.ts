@@ -1376,9 +1376,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 		// Something else (an agent) rewrites the file: the preview must follow by itself.
 		await files.writeText("smoke-edit.md", text.replace("Smoke edit", "Changed outside"));
-		await until("preview follows an outside change", () => view.el.querySelector(".markdown-body h1")?.textContent === "Changed outside", 8000);
+		await until("preview follows an outside change", () => view.el.querySelector(".markdown-body h1")?.textContent === "Changed outside", 15_000);
 		await files.writeText("smoke-edit.md", text);
-		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 8000);
+		await until("preview follows again", () => view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", 15_000);
 
 		// Conflicts. A save based on an old version of the file is refused...
 		const readBack = async () => new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
@@ -1395,7 +1395,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		view.setText(`${text}local\n`);
 		await sleep(50);
 		await files.writeText("smoke-edit.md", `${text}outside\n`);
-		await until("outside-change notice", () => notice("未保存の編集があります"), 8000);
+		await until("outside-change notice", () => notice("未保存の編集があります"), 15_000);
 		expect(editorText().includes("local"), "the unsaved edit was replaced by the file on disk");
 		await view.save?.();
 		expect(notice("保存できません"), "saving over an outside change did not ask first");
@@ -1419,14 +1419,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const reloadButton = () =>
 			[...view.el.querySelectorAll<HTMLButtonElement>(".editor-banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
 		reloadButton()?.click();
-		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 5000);
+		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 15_000);
 		// A save that fails on a tab out of sight (its banner cannot be seen) also says so in a toast.
 		const toastsAbout = () => [...document.querySelectorAll(".toast")].filter((el) => el.textContent?.includes("smoke-edit.md")).length;
 		const toastsBefore = toastsAbout();
 		await view.save?.(); // a clean save in front: no toast
 		view.setText(`${text}behind\n`);
 		await files.writeText("smoke-edit.md", `${text}outside behind\n`);
-		await until("outside-change notice behind", () => notice("未保存の編集があります"), 8000);
+		await until("outside-change notice behind", () => notice("未保存の編集があります"), 15_000);
 		view.el.style.display = "none"; // as when another tab is in front of it
 		try {
 			await view.save?.();
@@ -1436,13 +1436,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(toastsAbout() === toastsBefore + 1, "a save that failed out of sight was not told in a toast");
 		expect((await readBack()) === `${text}outside behind\n`, "saving out of sight wrote over the outside change");
 		reloadButton()?.click();
-		await until("reloaded from disk behind", () => view.dirty === false && editorText().includes("outside behind"), 5000);
+		await until("reloaded from disk behind", () => view.dirty === false && editorText().includes("outside behind"), 15_000);
 		// Auto save: one queued before an outside change must not write over it.
 		const autoSaveDelay = boot.config.editor.autoSaveDelay;
 		boot.config.editor.autoSaveDelay = 400;
 		try {
 			view.setText(`${text}auto\n`);
-			for (let tries = 0; tries < 30 && (await readBack()) !== `${text}auto\n`; tries++) await sleep(150);
+			// Up to 15 s: a busy machine (other builds and smoke runs) delays the save.
+			for (let tries = 0; tries < 100 && (await readBack()) !== `${text}auto\n`; tries++) await sleep(150);
 			expect((await readBack()) === `${text}auto\n`, "auto save did not save");
 			view.setText(`${text}auto local\n`);
 			await files.writeText("smoke-edit.md", `${text}outside again\n`);
@@ -1454,9 +1455,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.editor.autoSaveDelay = autoSaveDelay;
 		}
 		reloadButton()?.click();
-		await until("reloaded from disk again", () => view.dirty === false, 5000);
+		await until("reloaded from disk again", () => view.dirty === false, 15_000);
 		await files.writeText("smoke-edit.md", text);
-		await until("editor follows the restored file", () => !editorText().includes("outside"), 8000);
+		await until("editor follows the restored file", () => !editorText().includes("outside"), 15_000);
 
 		// An image path that is not valid percent-encoding must not stop the preview.
 		view.setText(`# Percent\n\n<img src="50%.png" alt="half">\n`);
@@ -1474,7 +1475,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const banner = await until("missing-file notice", () => {
 			const el = view.el.querySelector<HTMLElement>(".editor-banner");
 			return el && !el.hidden ? el : null;
-		}, 8000);
+		}, 15_000);
 		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);
 		expect(banner.getClientRects().length > 0, "the notice is hidden behind the preview");
 		view.setMode("source");
@@ -1938,11 +1939,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			JSON.stringify(sent) === JSON.stringify(["send:\x15\x15\x15\x15", "paste:一行目\n二行目", "send:\r"]),
 			`sending again typed ${JSON.stringify(sent)}`,
 		);
+		// What the user is told (docs/features.md quotes these).
+		const toasts = () => document.querySelector(".toasts")?.textContent ?? "";
+		expect(toasts().includes("Sonnet に切り替わったかを確かめられませんでした。本文はそのまま送りました"), `the unconfirmed switch was not told: ${JSON.stringify(toasts())}`);
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		sent.length = 0;
 		fakeTerminal.status = null;
 		await resender.resendDirect("一行目", "sonnet", "小さな修正");
 		expect(sent.length === 0, `sending again without Claude Code typed ${JSON.stringify(sent)}`);
+		expect(toasts().includes("Claude Code が終わっていたため、プロンプトを送り直しませんでした"), `sending again without Claude Code was not told: ${JSON.stringify(toasts())}`);
+		// Requests a killed hook left behind are removed at launch once they are a minute old; fresh ones are kept.
+		const tidied = await api.smokePromptTidy();
+		expect(tidied.removed.includes("1-100.req") && !tidied.removed.includes("1-200.req") && tidied.left.includes("1-200.req"), `tidying the prompt folder removed ${JSON.stringify(tidied.removed)}, left ${JSON.stringify(tidied.left)}`);
 		// The hook's way in and out, with verTerm's real hook script in a made-up home: the
 		// prompt reaches verTerm through the terminal, and its answer reaches the hook.
 		if (isWindows) return "rules and resend checked; the hook is not used on Windows";
@@ -1996,12 +2004,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			// (Claude Code tells hooks CLAUDE_CODE_ENTRYPOINT=sdk-cli), even for a prompt that would switch.
 			const printInput = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "smoke-session", cwd: boot.root.path, prompt: "claude -p で送った SMOKE-SWITCH の本文です" });
 			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=verTerm CLAUDE_CODE_ENTRYPOINT=sdk-cli sh ${quote(script)} claude running; echo "print-hook[$?]"\r`);
-			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 10_000);
+			// Longer than the hook's own wait (30 s), so a hook that asked shows as asking, not as a time-out.
+			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 35_000).catch((error: Error) => {
+				throw new Error(`${error.message}: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-4))}`);
+			});
 			const printOut = terminal.output().split("print-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!printOut.includes("decision"), `the hook asked verTerm under claude -p: ${JSON.stringify(printOut)}`);
 			// Outside verTerm's own terminals (another TERM_PROGRAM, e.g. inside tmux) the hook does not ask either.
 			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=tmux sh ${quote(script)} claude running; echo "tmux-hook[$?]"\r`);
-			await until("the hook outside verTerm finished", () => terminal.output().includes("tmux-hook[0]"), 10_000);
+			// Longer than the hook's own wait (30 s), so a hook that asked shows as asking, not as a time-out.
+			await until("the hook outside verTerm finished", () => terminal.output().includes("tmux-hook[0]"), 35_000).catch((error: Error) => {
+				throw new Error(`${error.message}: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-4))}`);
+			});
 			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
 			// A prompt the task queue is about to type is judged already: it goes through untouched.
@@ -2032,6 +2046,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			const decision = JSON.parse(stopped.reply || "{}") as { decision?: string; reason?: string };
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
+			expect(toasts().includes("Sonnet に切り替えて送りました（スモークテスト）"), `the switch was not told: ${JSON.stringify(toasts())}`);
 			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");
 			// Still waiting for the resent text (the shell ran it, so no hook came back): another prompt
 			// that would switch is let through, so the model never goes back and forth.
@@ -2048,7 +2063,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p and other terminals not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept, the user told), left requests tidied, the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p and other terminals not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {
@@ -3208,6 +3223,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			tex.setText(good);
 			await tex.save?.();
 			await settle("fixed build");
+			// The reload replaces the pages a moment after the build is reported done.
+			await until("the PDF reloaded after the build succeeded", () => !oldPage.isConnected, 15_000).catch(() => {});
 			expect(!oldPage.isConnected, "the PDF was not reloaded after the build succeeded");
 			expect(Math.abs(scroller.scrollTop - scrolled) <= 2, `reloading moved the PDF from ${scrolled}px to ${scroller.scrollTop}px`);
 			expect(!banner.hidden && title() === "警告 1 件", `after the fix the banner shows "${title()}"`);

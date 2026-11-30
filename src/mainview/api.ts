@@ -104,6 +104,8 @@ export const api = {
 	/** Smoke runs only: stand in for verTerm's prompt hook (src/bun/direct-prompt.ts). */
 	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),
 	smokePromptReply: (id: string) => request<{ answered: boolean; reply: string | null }>("/api/smoke/prompt", { id }),
+	/** Smoke runs only: tidy the prompt folder as launch does (an old request and a fresh one). */
+	smokePromptTidy: () => request<{ removed: string[]; left: string[] }>("/api/smoke/prompt-tidy", {}, post()),
 	/** Smoke runs only: the real hook script in a made-up home, with prompt judging on. */
 	smokePromptHook: () => request<{ home: string; script: string }>("/api/smoke/prompt-hook", {}, post()),
 	/** Smoke runs only: register the agent hook with the made-up $CODEX_HOME of scripts/smoke.mjs (`fresh`: a folder inside it that does not exist yet). */
