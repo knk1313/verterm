@@ -158,7 +158,8 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		const slot = slots[index];
 		const down = slot && slot.offsetHeight > 0 ? (middle - slot.offsetTop) / slot.offsetHeight : 0;
 		const across = scroller.scrollWidth > 0 ? (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth : 0.5;
-		return { index, down: Math.min(1, Math.max(0, down)), across };
+		// Not clamped to 0..1: the middle may be in the gap between two pages, and stays there.
+		return { index, down, across };
 	};
 
 	const restoreAnchor = (anchor: ReturnType<typeof viewAnchor>) => {
