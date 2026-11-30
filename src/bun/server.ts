@@ -253,7 +253,6 @@ export function startServer(options: ServerOptions) {
 				// Runs the user's own build command (from their settings) on a .tex file of an open folder.
 				const building = pathname === "/api/tex/build";
 				if (building && !isPost) return fail(405, "method not allowed");
-				if (options.demo) return fail(400, "見本の表示中は組みません");
 				if (!config.tex.build) return fail(400, "TeX のビルドはオフです");
 				const root = roots.path(rootId);
 				const target = roots.resolve(rootId, relative);

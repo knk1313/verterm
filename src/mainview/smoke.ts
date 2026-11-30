@@ -2888,7 +2888,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			// The first build opens the PDF beside the editor, which keeps the focus.
 			await tex.save?.();
 			await settle("first build");
-			const pdf = (await until("the PDF opened beside", () => layout.findByKey(fileKey(files.id, "smoke-tex/main.pdf")))) as PdfTab;
+			const pdf = (await until("the PDF opened beside", () => layout.findByKey(fileKey(files.id, "smoke-tex/main.pdf")), 5000).catch(() => {
+				throw new Error(`the PDF did not open after the first build (banner: "${build.banner.textContent}")`);
+			})) as PdfTab;
 			opened.push(pdf);
 			expect(layout.visibleViews().includes(tex) && layout.visibleViews().includes(pdf), "the PDF covered the editor");
 			expect(layout.activeView === tex, `the focus moved off the editor to ${layout.activeView?.title}`);
