@@ -1333,11 +1333,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await view.save?.();
 		expect(notice("保存できません"), "saving over an outside change did not ask first");
 		// The banner's buttons stay on one line however narrow the pane is: the message wraps instead.
+		// notice() returns the .editor-banner itself, so the width narrows the whole bar.
 		const conflictBanner = notice("保存できません")!;
 		conflictBanner.style.width = "280px";
-		for (const button of conflictBanner.querySelectorAll<HTMLButtonElement>("button")) {
-			const lineHeight = parseFloat(getComputedStyle(button).lineHeight) || 20;
-			expect(button.getBoundingClientRect().height < lineHeight * 1.5, `the banner button "${button.textContent}" wraps onto two lines`);
+		const buttons = [...conflictBanner.querySelectorAll<HTMLButtonElement>("button")];
+		expect(buttons.length > 0, "the conflict banner has no buttons");
+		for (const button of buttons) {
+			// Count the lines the label's text sits on, so the button's padding does not matter.
+			const range = document.createRange();
+			range.selectNodeContents(button);
+			const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+			expect(lines === 1, `the banner button "${button.textContent}" wraps onto ${lines} lines`);
 		}
 		await shot("editor-banner-narrow");
 		conflictBanner.style.width = "";
