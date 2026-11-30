@@ -47,8 +47,10 @@ export function texRootComment(text: string): string | null {
 
 /**
  * Split a command line into its arguments, without a shell: spaces separate,
- * single or double quotes keep spaces in one argument, a backslash escapes
- * the next character outside single quotes. Nothing is expanded.
+ * single or double quotes keep spaces in one argument, and a backslash
+ * escapes a space or a quote (in double quotes, a double quote). Any other
+ * backslash is kept, so Windows paths (C:\texlive\bin\lualatex.exe) work
+ * unquoted. Nothing is expanded.
  */
 export function splitCommand(command: string): string[] {
 	const args: string[] = [];
@@ -59,12 +61,12 @@ export function splitCommand(command: string): string[] {
 		const ch = command[i]!;
 		if (quote) {
 			if (ch === quote) quote = null;
-			else if (ch === "\\" && quote === '"' && i + 1 < command.length) current += command[++i];
+			else if (ch === "\\" && quote === '"' && command[i + 1] === '"') current += command[++i];
 			else current += ch;
 		} else if (ch === "'" || ch === '"') {
 			quote = ch;
 			started = true;
-		} else if (ch === "\\" && i + 1 < command.length) {
+		} else if (ch === "\\" && i + 1 < command.length && /[\s'"]/.test(command[i + 1]!)) {
 			current += command[++i];
 			started = true;
 		} else if (/\s/.test(ch)) {

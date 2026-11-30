@@ -2859,6 +2859,11 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(parsed.warnings[1]!.message.includes("removing `math shift'"), "a warning's continuation line was lost");
 		const args = splitCommand(`latexmk -lualatex "my dir/a b" c\\ d 'e f'`);
 		expect(JSON.stringify(args) === JSON.stringify(["latexmk", "-lualatex", "my dir/a b", "c d", "e f"]), `the command was split as ${JSON.stringify(args)}`);
+		const windowsPath = splitCommand(String.raw`C:\texlive\bin\lualatex.exe -synctex=1 "C:\My Files\run.cmd"`);
+		expect(
+			JSON.stringify(windowsPath) === JSON.stringify([String.raw`C:\texlive\bin\lualatex.exe`, "-synctex=1", String.raw`C:\My Files\run.cmd`]),
+			`a Windows path was split as ${JSON.stringify(windowsPath)}`,
+		);
 		expect(texRootComment("% !TeX root = ../main.tex\n\\section{x}") === "../main.tex" && texRootComment("\\section{x}") === null, "the %!TEX root comment was not read");
 		// The build itself needs a stand-in for TeX (CI has none): a sh script.
 		if (isWindows) return "log, command line and %!TEX root read; the build is not run on Windows (its stand-in for TeX is a sh script)";

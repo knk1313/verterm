@@ -23,6 +23,12 @@ const MAX_LISTED = 50;
  * watcher, marked as updating) until the last one ends.
  */
 const holds = new Map<TabView, number>();
+/**
+ * A PDF that a build made while another build still held its tab, so it
+ * could not be shown yet: its modification time. If the build after it fails
+ * without touching the PDF, this one is still on disk and is shown then.
+ */
+const unshown = new Map<TabView, number>();
 
 function hold(pdf: PdfTab) {
 	holds.set(pdf, (holds.get(pdf) ?? 0) + 1);
@@ -154,9 +160,11 @@ export function createTexBuild(path: string, view: TabView, editor: FileEditor, 
 			failure = error;
 		} finally {
 			if (held) {
-				// Whatever the build left on disk is what the tab has seen: the
-				// watcher must not load a failed build's PDF behind our back.
-				held.mtimeMs = (await ctx.files.stat(target.pdf).catch(() => null))?.mtimeMs ?? held.mtimeMs;
+				const onDisk = (await ctx.files.stat(target.pdf).catch(() => null))?.mtimeMs;
+				if (result?.ok && (holds.get(held) ?? 0) > 1 && onDisk !== undefined) unshown.set(held, onDisk);
+				// The watcher must not load what the build left behind our back
+				// (a failed build's PDF): this tab decides what it shows.
+				held.mtimeMs = onDisk ?? held.mtimeMs;
 				release(held);
 			}
 		}
@@ -166,11 +174,15 @@ export function createTexBuild(path: string, view: TabView, editor: FileEditor, 
 			showErrors([{ message: failure instanceof Error ? failure.message : String(failure), file: path, line: null }]);
 			return;
 		}
+		const pdf = pdfTab(result);
+		const goodBefore = pdf ? unshown.get(pdf) : undefined;
+		if (pdf && !holds.has(pdf)) unshown.delete(pdf);
 		if (!result.ok) {
+			// An earlier build's good PDF that was not shown yet, still on disk: show it.
+			if (pdf && goodBefore !== undefined && !holds.has(pdf) && pdf.mtimeMs === goodBefore) await pdf.reload?.();
 			showErrors(result.errors);
 			return;
 		}
-		const pdf = pdfTab(result);
 		if (pdf) {
 			if (!holds.has(pdf)) await pdf.reload?.();
 		} else if (!opened) {
