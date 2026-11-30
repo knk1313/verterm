@@ -2440,13 +2440,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				list.scrollTop = 0;
 				const box = list.getBoundingClientRect();
 				rows()[0]!.dispatchEvent(at("mousedown", box.left + 40, box.top + 10));
-				for (let step = 0; step < 6; step++) window.dispatchEvent(at("mousemove", box.left + 40, box.bottom - 6));
+				// Held there until the list is scrolled to its end: the first row can then
+				// only land after the last one, so the line has to be drawn.
+				let last = -1;
+				for (let step = 0; step < 40 && list.scrollTop !== last; step++) {
+					last = list.scrollTop;
+					window.dispatchEvent(at("mousemove", box.left + 40, box.bottom - 6));
+				}
 				const scrolled = list.scrollTop;
 				const line = document.querySelector<HTMLElement>(".tab-drop:not([hidden])")?.getBoundingClientRect();
 				window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
 				window.dispatchEvent(at("mouseup", box.left + 40, box.bottom - 6));
 				expect(scrolled > 0, "holding a dragged row at the bottom of the list did not scroll it");
-				expect(!line || (line.top >= box.top - 1 && line.bottom <= box.bottom + 1), "the drop line was drawn outside the list");
+				expect(line, "no drop line after the last row with the list scrolled to its end");
+				expect(line.top >= box.top - 1 && line.bottom <= box.bottom + 1, `the drop line (${Math.round(line.top)}..${Math.round(line.bottom)}) was drawn outside the list (${Math.round(box.top)}..${Math.round(box.bottom)})`);
 			} finally {
 				list.style.flex = "";
 				list.style.height = "";
