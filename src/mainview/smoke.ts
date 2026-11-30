@@ -1300,6 +1300,35 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await drag(tabEl(pdf.title), onto.left + 6, onto.top + onto.height / 2);
 		const dragged = layout.views().filter((view) => view === pdf || view === markdown).map((view) => view.title);
 		expect(layout.paneCount === before && dragged[0] === pdf.title, `dropping it back on a tab gave ${layout.paneCount} panes, order ${dragged.join(", ")}`);
+		// Released outside the window (no mouseup arrives): the next move without the button, or
+		// the window losing the pointer, ends the drag and drops nothing.
+		const released = (end: () => void) => {
+			const from = tabEl(pdf.title).getBoundingClientRect();
+			tabEl(pdf.title).dispatchEvent(pointer("mousedown", from.left + 8, from.top + 8));
+			window.dispatchEvent(pointer("mousemove", body.right - 12, body.top + body.height / 2));
+			end();
+			const left = !!document.querySelector(".drag-ghost, .drag-marker") || document.body.classList.contains("drag-active");
+			window.dispatchEvent(pointer("mouseup", body.right - 12, body.top + body.height / 2));
+			return left;
+		};
+		const movedWithoutButton = () => window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: body.right - 12, clientY: body.top + 20, buttons: 0 }));
+		expect(!released(movedWithoutButton) && !released(() => window.dispatchEvent(new Event("blur"))), "a tab drag released outside the window left its marker");
+		expect(layout.paneCount === before, `a tab drag released outside the window split the pane (${layout.paneCount} panes)`);
+		// The same for a resizer: it stops following the pointer.
+		const resizer = document.getElementById("sidebar-resizer")!;
+		const sidebarBox = document.getElementById("sidebar")!;
+		const widthBefore = sidebarBox.style.width;
+		const edge = resizer.getBoundingClientRect();
+		resizer.dispatchEvent(pointer("mousedown", edge.left, edge.top + 100));
+		window.dispatchEvent(pointer("mousemove", edge.left + 20, edge.top + 100));
+		const resizing = document.body.classList.contains("resizing");
+		window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: edge.left + 40, clientY: edge.top + 100, buttons: 0 }));
+		const stopped = !document.body.classList.contains("resizing");
+		const widthAfter = sidebarBox.getBoundingClientRect().width;
+		window.dispatchEvent(pointer("mousemove", edge.left + 80, edge.top + 100)); // no longer listened to
+		const followed = sidebarBox.getBoundingClientRect().width !== widthAfter;
+		sidebarBox.style.width = widthBefore;
+		expect(resizing && stopped && !followed, `a resizer released outside the window ${!resizing ? "never started" : !stopped ? "kept resizing" : "still followed the pointer"}`);
 		// Split panes sit on whole pixels, so the divider between them is one crisp line.
 		const offGrid = [...layout.el.querySelectorAll<HTMLElement>(".pane")].filter((pane) => {
 			const rect = pane.getBoundingClientRect();
@@ -1318,7 +1347,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		strip.closest(".pane")!.querySelector<HTMLElement>('.pane-actions [title="新しいブラウザーのタブ"]')!.click();
 		expect(layout.activeView?.kind === "browser" && layout.tabCount === tabsBefore + 1 && layout.paneCount === before, "the browser button did not open a browser tab in its pane");
 		closeFront();
-		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; ${layout.paneCount} panes`;
+		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; drags released outside the window (tab, resizer, lost focus) dropped nothing; ${layout.paneCount} panes`;
 	});
 
 	await check("terminal-links", async () => {
