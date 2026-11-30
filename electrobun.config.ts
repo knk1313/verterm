@@ -70,9 +70,10 @@ export default {
 			"node_modules/bun-pty/rust-pty/target/release/rust_pty_arm64.dll":
 				"native/rust_pty_arm64.dll",
 		},
-		mac: { bundleCEF: false },
-		linux: { bundleCEF: false },
-		win: { bundleCEF: false },
+		// The app icon: made from assets/icon-source.jpeg by scripts/make-icon.swift.
+		mac: { bundleCEF: false, icons: "assets/icon.iconset" },
+		linux: { bundleCEF: false, icon: "assets/icon.png" },
+		win: { bundleCEF: false, icon: "assets/icon.png" },
 	},
 	runtime: {
 		exitOnLastWindowClosed: true,
