@@ -1,10 +1,10 @@
 // OpenAI Codex: the rate limits the Codex CLI records in its session logs
-// (~/.codex/sessions). Local files only.
+// ($CODEX_HOME/sessions, ~/.codex by default). Local files only.
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
 import { DAY, eachJsonLine, recentFiles } from "./logs";
+import { codexHome } from "../codex-config";
 
 interface CodexWindow {
 	used_percent?: number;
@@ -35,7 +35,8 @@ async function latestLimits(file: { path: string; mtimeMs: number }): Promise<Co
 
 export async function codex(now: number): Promise<UsageProvider> {
 	const base: UsageProvider = { id: "openai", name: "OpenAI Codex", plan: null, meters: [], note: null };
-	const files = await recentFiles(join(homedir(), ".codex", "sessions"), now - 30 * DAY, (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"));
+	// $CODEX_HOME when the user moved Codex's folder (as the hook registration does).
+	const files = await recentFiles(join(await codexHome(), "sessions"), now - 30 * DAY, (name) => name.startsWith("rollout-") && name.endsWith(".jsonl"));
 	const recent = files.slice(0, 8);
 	const live = new Set(recent.map((file) => file.path));
 	for (const path of limitsCache.keys()) if (!live.has(path)) limitsCache.delete(path);

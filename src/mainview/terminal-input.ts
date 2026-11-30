@@ -9,6 +9,7 @@
 
 import type { Terminal } from "ghostty-web";
 import { glyphX, rendererMetrics } from "./terminal-glyphs";
+import { copyText } from "./overlay";
 
 /** Keys of the macOS application menu (src/bun/menu.ts): Cmd+Q, Cmd+H, Cmd+Option+H, Cmd+M. */
 const MENU_KEYS = new Set(["KeyQ", "KeyH", "KeyM"]);
@@ -301,11 +302,14 @@ export function attachTerminalInput(
 		event.preventDefault();
 	};
 	// ghostty-web also copies by itself when a selection is finished; give
-	// that path the same correction. (Private API: skipped if it is not there.)
+	// that path the same correction, and the app's own clipboard writer:
+	// ghostty-web's fallback (used when the Clipboard API refuses) moves the
+	// IME input to a fixed spot off screen and fills it with the copied text,
+	// and leaves it there. (Private API: skipped if it is not there.)
 	const selection = (term as unknown as { selectionManager?: { copyToClipboard?: (text: string) => unknown } })
 		.selectionManager;
-	const copyToClipboard = selection?.copyToClipboard?.bind(selection);
-	if (selection && copyToClipboard) selection.copyToClipboard = (text) => copyToClipboard(fixWideSpacing(text));
+	const copyToClipboard = selection?.copyToClipboard;
+	if (selection && copyToClipboard) selection.copyToClipboard = (text) => copyText(fixWideSpacing(text));
 	// A blinking cursor in a terminal you are not typing into is just noise.
 	const onFocusChange = () => term.renderer?.setCursorBlink(paneFocused && inputFocused && cursorBlink);
 	const onFocus = () => {
