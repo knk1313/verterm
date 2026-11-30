@@ -185,6 +185,17 @@ export class WorkspaceManager {
 		this.switchTo(this.list[Math.min(index, this.list.length - 1)]!);
 	}
 
+	/** Put a workspace at `index` in the sidebar's order (as it is without it). */
+	move(workspace: Workspace, index: number) {
+		const from = this.list.indexOf(workspace);
+		if (from < 0) return;
+		const to = Math.max(0, Math.min(index, this.list.length - 1));
+		if (to === from) return;
+		this.list.splice(from, 1);
+		this.list.splice(to, 0, workspace);
+		this.notify();
+	}
+
 	cycle(delta: number) {
 		const next = (this.list.indexOf(this.current) + delta + this.list.length) % this.list.length;
 		this.switchTo(this.list[next]!);

@@ -77,6 +77,9 @@ export default defineConfig({
 		closeWorkspace: ["cmd+shift+w"],
 		nextWorkspace: ["ctrl+cmd+]"],
 		prevWorkspace: ["ctrl+cmd+["],
+		// Windows/Linux では Ctrl+Shift+↑ / ↓ になり、ターミナルの中のアプリには届かなくなる
+		moveWorkspaceUp: ["ctrl+cmd+up"],
+		moveWorkspaceDown: ["ctrl+cmd+down"],
 		newTab: ["cmd+t"],
 		closeTab: ["cmd+w"],
 		nextTab: ["cmd+shift+]", "ctrl+tab"],

@@ -59,6 +59,8 @@ export interface ServerOptions {
 	onSmokeReport: (report: SmokeReport) => void;
 	/** Save a screenshot of the window as <name>.png for a person or agent to look at (smoke runs, macOS). */
 	onSmokeSnapshot: (name: string) => string | null;
+	/** Resize the window as a user would (smoke runs; null: leave it): its frame afterwards. */
+	onSmokeResize: (size: { width: number; height: number } | null) => { width: number; height: number };
 	/** Previous session to offer to the view, or null (first run, smoke run, explicit workspace). */
 	loadSession: () => SessionState | null;
 	saveSession: (session: SessionState) => void;
@@ -547,6 +549,15 @@ export function startServer(options: ServerOptions) {
 				const { name } = (await request.json()) as { name?: unknown };
 				if (typeof name !== "string" || !/^[a-z0-9-]{1,40}$/.test(name)) return fail(400, "bad name");
 				return json({ path: options.onSmokeSnapshot(name) });
+			}
+
+			case "/api/smoke/window-size": {
+				if (!options.smoke) return fail(404, "not found");
+				if (!isPost) return json(options.onSmokeResize(null));
+				const { width, height } = (await request.json()) as { width?: unknown; height?: unknown };
+				const valid = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 200 && value <= 4000;
+				if (!valid(width) || !valid(height)) return fail(400, "bad size");
+				return json(options.onSmokeResize({ width, height }));
 			}
 		}
 		return null;

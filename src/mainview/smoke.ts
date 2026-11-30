@@ -12,6 +12,7 @@ import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
+import { type Columns, columnMin, columnWidth } from "./columns";
 import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./task-queue";
 import { parseVerdict } from "../shared/task-verdict";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
@@ -37,6 +38,7 @@ export interface SmokeTargets {
 	boot: ClientBootstrap;
 	workspaces: WorkspaceManager;
 	sidebar: Sidebar;
+	columns: Columns;
 	first: Workspace;
 	terminal: TerminalTab;
 	uiReadyMs: number;
@@ -90,7 +92,7 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiReadyMs }: SmokeTargets) {
+export async function runSmoke({ boot, workspaces, sidebar, columns, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
@@ -2377,6 +2379,105 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
 	});
 
+	await check("workspace-order", async () => {
+		expect(second, "no second workspace");
+		const original = [...workspaces.list];
+		const name = (workspace: Workspace) => original.indexOf(workspace);
+		const order = () => workspaces.list.map(name).join(",");
+		const rows = () => [...document.querySelectorAll<HTMLElement>("#workspaces .workspace")];
+		const rendered = (what: string) => until(what, () => rows().length === workspaces.list.length && rows().every((row, index) => row.textContent?.includes(workspaces.list[index]!.layout.activeView?.title ?? workspaces.list[index]!.root.display)));
+		const at = (type: string, x: number, y: number) => new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+		const active = workspaces.current;
+		try {
+			// Drag the last row above the first: the marker shows the gap, the drop moves it there.
+			const last = workspaces.list[workspaces.list.length - 1]!;
+			const from = rows()[rows().length - 1]!.getBoundingClientRect();
+			const onto = rows()[0]!.getBoundingClientRect();
+			rows()[rows().length - 1]!.dispatchEvent(at("mousedown", from.left + 40, from.top + 10));
+			window.dispatchEvent(at("mousemove", from.left + 40, from.top - 20));
+			window.dispatchEvent(at("mousemove", onto.left + 40, onto.top + 4));
+			const marker = document.querySelector<HTMLElement>(".tab-drop");
+			const line = marker && !marker.hidden ? marker.getBoundingClientRect() : null;
+			expect(document.querySelector(".tab-ghost") && line, "dragging a workspace row shows no drop marker");
+			expect(line.height <= 3 && Math.abs(line.top - onto.top) < 8, `the drop marker is at ${Math.round(line.top)} (${Math.round(line.height)}px tall), the first row at ${Math.round(onto.top)}`);
+			await shot("workspace-drag");
+			window.dispatchEvent(at("mouseup", onto.left + 40, onto.top + 4));
+			rows()[0]?.dispatchEvent(at("click", onto.left + 40, onto.top + 4)); // the click that ends the drag
+			expect(workspaces.list[0] === last, `dropping the last row on top gave order ${order()}`);
+			expect(workspaces.current === active, "the click that ends a drag switched workspaces");
+			expect(!document.querySelector(".tab-ghost, .tab-drop"), "the drag marker was left behind");
+			expect(workspaces.snapshot()[0]!.root === last.root.path, "the saved session does not follow the new order");
+			await rendered("rows follow the new order");
+			const dragged = order();
+
+			// Esc cancels: nothing moves, and the release is not a click on the row under it.
+			const top = rows()[0]!.getBoundingClientRect();
+			const bottom = rows()[rows().length - 1]!.getBoundingClientRect();
+			rows()[0]!.dispatchEvent(at("mousedown", top.left + 40, top.top + 10));
+			window.dispatchEvent(at("mousemove", top.left + 40, top.top + 30));
+			window.dispatchEvent(at("mousemove", bottom.left + 40, bottom.bottom - 4));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+			expect(!document.querySelector(".tab-ghost, .tab-drop"), "Esc left the drag marker on screen");
+			window.dispatchEvent(at("mouseup", bottom.left + 40, bottom.bottom - 4));
+			rows()[rows().length - 1]?.dispatchEvent(at("click", bottom.left + 40, bottom.bottom - 4));
+			expect(order() === dragged, `Esc did not cancel the drag: order ${dragged} -> ${order()}`);
+			expect(workspaces.current === active, "releasing a cancelled drag switched workspaces");
+
+			// Pressing a button in a row (port, pull request, close) is a click, never a drag.
+			const button = rows()[0]!.querySelector<HTMLElement>("button")!;
+			const spot = button.getBoundingClientRect();
+			button.dispatchEvent(at("mousedown", spot.left + 2, spot.top + 2));
+			window.dispatchEvent(at("mousemove", spot.left + 2, spot.top + 60));
+			const fromButton = !!document.querySelector(".tab-ghost");
+			window.dispatchEvent(at("mouseup", spot.left + 2, spot.top + 60));
+			expect(!fromButton, "pressing a button in a workspace row started a drag");
+
+			// A list taller than the sidebar scrolls while a row is held near its bottom edge.
+			const list = document.getElementById("workspaces")!;
+			const rowHeight = rows()[0]!.getBoundingClientRect().height;
+			Object.assign(list.style, { flex: "none", height: `${Math.round(rowHeight + 20)}px` });
+			try {
+				list.scrollTop = 0;
+				const box = list.getBoundingClientRect();
+				rows()[0]!.dispatchEvent(at("mousedown", box.left + 40, box.top + 10));
+				// Held there until the list is scrolled to its end: the first row can then
+				// only land after the last one, so the line has to be drawn.
+				let last = -1;
+				for (let step = 0; step < 40 && list.scrollTop !== last; step++) {
+					last = list.scrollTop;
+					window.dispatchEvent(at("mousemove", box.left + 40, box.bottom - 6));
+				}
+				const scrolled = list.scrollTop;
+				const line = document.querySelector<HTMLElement>(".tab-drop:not([hidden])")?.getBoundingClientRect();
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+				window.dispatchEvent(at("mouseup", box.left + 40, box.bottom - 6));
+				expect(scrolled > 0, "holding a dragged row at the bottom of the list did not scroll it");
+				expect(line, "no drop line after the last row with the list scrolled to its end");
+				expect(line.top >= box.top - 1 && line.bottom <= box.bottom + 1, `the drop line (${Math.round(line.top)}..${Math.round(line.bottom)}) was drawn outside the list (${Math.round(box.top)}..${Math.round(box.bottom)})`);
+			} finally {
+				list.style.flex = "";
+				list.style.height = "";
+				list.scrollTop = 0;
+			}
+			expect(order() === dragged, `holding a row at the edge and cancelling changed the order to ${order()}`);
+
+			// The keyboard moves the current workspace (⌃⌘↑ / ⌃⌘↓; Ctrl+Shift+↑ / ↓ elsewhere).
+			workspaces.switchTo(last);
+			const arrow = (key: "ArrowUp" | "ArrowDown") =>
+				window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, ctrlKey: true, metaKey: isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
+			arrow("ArrowDown");
+			expect(workspaces.list[1] === last, `the shortcut did not move the workspace down: order ${order()}`);
+			arrow("ArrowUp");
+			arrow("ArrowUp"); // already at the top: stays there
+			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back up: order ${order()}`);
+			await rendered("rows follow the shortcut");
+			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
+		} finally {
+			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
+			workspaces.switchTo(active);
+		}
+	});
+
 	await check("agent-state", async () => {
 		expect(second, "no second workspace");
 		const shell = second.terminal;
@@ -3101,6 +3202,88 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		}
 		expect(problems.length === 0, `${problems.length} problem(s): ${[...new Map(problems.map((text) => [text.replace(/^[^:]+: /, "").replace(/\d+/g, "#"), text])).values()].slice(0, 8).join(" | ")}`);
 		return `${sizes.length} window sizes x ${arrangements.length} column widths with ${first.layout.paneCount} panes: nothing leaves its box, no sideways scroll, terminal grids match their panes`;
+	});
+
+	await check("window-resize", async () => {
+		// The real window, resized as a user does (the "layout" check only sizes the
+		// page): the page follows it, and nothing ends up outside it. Too narrow for
+		// all three columns, the file panel and then the sidebar step aside.
+		const before = await api.smokeWindowSize();
+		// The frame includes the window's own border and title bar (Windows keeps the system ones).
+		const border = { width: before.width - window.innerWidth, height: before.height - window.innerHeight };
+		const body = document.body;
+		const hiddenBefore = [body.classList.contains("sidebar-hidden"), body.classList.contains("filepanel-hidden")];
+		body.classList.remove("sidebar-hidden", "filepanel-hidden");
+		const outside = () =>
+			["sidebar", "stage", "filepanel"]
+				.map((id) => document.getElementById(id)!)
+				.filter((el) => getComputedStyle(el).display !== "none")
+				.filter((el) => el.getBoundingClientRect().left < -1 || el.getBoundingClientRect().right > window.innerWidth + 1 || el.getBoundingClientRect().bottom > window.innerHeight + 1)
+				.map((el) => `#${el.id} ends at ${Math.round(el.getBoundingClientRect().right)}x${Math.round(el.getBoundingClientRect().bottom)}`);
+		const resize = async (width: number, height: number) => {
+			const frame = await api.smokeResize(width, height);
+			const followed = await until(`the page follows the window resized to ${width}x${height}`, () => Math.abs(window.innerWidth - (frame.width - border.width)) <= 2, 5000).catch(() => false);
+			await sleep(350); // resize observers, the terminal refit
+			expect(followed, `the window is ${frame.width}x${frame.height} but the page is still ${window.innerWidth}x${window.innerHeight}`);
+		};
+		const visible = (id: string) => getComputedStyle(document.getElementById(id)!).display !== "none";
+		const results: string[] = [];
+		const sidebarEl = document.getElementById("sidebar")!;
+		const sidebarStyle = sidebarEl.style.width;
+		try {
+			// Right at the edge of what fits (the widths come from the stylesheet): 2px either side.
+			const fitsAll = columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
+			await resize(fitsAll + border.width + 2, 420);
+			expect(visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
+			await resize(fitsAll + border.width - 2, 420);
+			expect(!visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
+			results.push(`edge of ${fitsAll}px respected`);
+			// A width the person gave the sidebar outlives its being hidden for want of room.
+			sidebarEl.style.width = "300px";
+			// [width, sidebar shown, file panel shown]
+			for (const [width, sidebar, panel] of [[720, true, true], [560, true, false], [440, false, false]] as const) {
+				await resize(width, 420);
+				await shot(`window-${width}`);
+				const problems = outside();
+				expect(problems.length === 0, `at ${width}px: ${problems.join(", ")}`);
+				expect(visible("sidebar") === sidebar && visible("filepanel") === panel, `at ${width}px the sidebar is ${visible("sidebar") ? "shown" : "hidden"} and the file panel ${visible("filepanel") ? "shown" : "hidden"}`);
+				const panes = first.layout.el.getBoundingClientRect().width;
+				expect(panes >= 290, `at ${width}px the panes are only ${Math.round(panes)}px wide`);
+				results.push(`${width}px: ${[sidebar && "sidebar", panel && "file panel", `panes ${Math.round(panes)}px`].filter(Boolean).join(", ")}`);
+				if (width !== 560) continue;
+				// Closing the sidebar by hand makes room for the file panel; opening it again takes that back.
+				body.classList.add("sidebar-hidden");
+				await until("the file panel comes back when the sidebar is closed", () => visible("filepanel"), 3000);
+				body.classList.remove("sidebar-hidden");
+				await until("the file panel steps aside when the sidebar is opened", () => !visible("filepanel") && visible("sidebar"), 3000);
+				const squeezed = outside();
+				expect(squeezed.length === 0, `after closing and opening the sidebar at 560px: ${squeezed.join(", ")}`);
+			}
+			// Hidden for want of room is not hidden by the person: the session remembers them shown, at their width.
+			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("panel"), "columns hidden for want of room would be saved as closed");
+			expect(columnWidth(sidebarEl) === 300, `the hidden sidebar's width would be saved as ${columnWidth(sidebarEl)}px, not 300px`);
+			// Opened by hand while there is no room: over the panes, inside the window.
+			body.classList.remove("filepanel-hidden");
+			await sleep(200);
+			const overlay = document.getElementById("filepanel")!.getBoundingClientRect();
+			expect(visible("filepanel") && overlay.right <= window.innerWidth + 1 && overlay.left >= 0, `the file panel opened at 440px spans ${Math.round(overlay.left)}..${Math.round(overlay.right)}`);
+			expect(first.layout.el.getBoundingClientRect().width >= 290, "opening the file panel squeezed the panes");
+			await shot("window-overlay");
+			body.classList.add("filepanel-hidden");
+			expect(columns.hiddenByUser("panel"), "the file panel the person closed would be saved as shown");
+			// Wide again: what stepped aside comes back; what the person closed stays closed.
+			await resize(Math.round(before.width), Math.round(before.height));
+			expect(visible("sidebar"), "the sidebar did not come back with the room for it");
+			expect(!visible("filepanel"), "the file panel the person closed came back");
+			results.push("a file panel opened at 440px lay over the panes; widening brought the sidebar back");
+		} finally {
+			await api.smokeResize(Math.round(before.width), Math.round(before.height)).catch(() => null);
+			sidebarEl.style.width = sidebarStyle;
+			body.classList.toggle("sidebar-hidden", hiddenBefore[0]);
+			body.classList.toggle("filepanel-hidden", hiddenBefore[1]);
+			await sleep(350);
+		}
+		return results.join("; ");
 	});
 
 	await check("tex-build", async () => {
