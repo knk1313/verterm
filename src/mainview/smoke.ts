@@ -1332,6 +1332,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(editorText().includes("local"), "the unsaved edit was replaced by the file on disk");
 		await view.save?.();
 		expect(notice("保存できません"), "saving over an outside change did not ask first");
+		// The banner's buttons stay on one line however narrow the pane is: the message wraps instead.
+		const conflictBanner = notice("保存できません")!;
+		conflictBanner.style.width = "280px";
+		for (const button of conflictBanner.querySelectorAll<HTMLButtonElement>("button")) {
+			const lineHeight = parseFloat(getComputedStyle(button).lineHeight) || 20;
+			expect(button.getBoundingClientRect().height < lineHeight * 1.5, `the banner button "${button.textContent}" wraps onto two lines`);
+		}
+		await shot("editor-banner-narrow");
+		conflictBanner.style.width = "";
 		expect((await readBack()) === `${text}outside\n`, "saving wrote over the outside change");
 		expect(view.dirty === true, "the refused save cleared the unsaved state");
 		const reloadButton = () =>
