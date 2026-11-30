@@ -1,6 +1,6 @@
 // Main process: start the local backend, open the window.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { BrowserWindow, PATHS, Utils } from "electrobun/main";
@@ -142,7 +142,8 @@ function snapshotWindow(name: string): string | null {
 	const number = windowNumber();
 	if (number !== null) {
 		const byNumber = Bun.spawnSync(["screencapture", "-x", "-o", "-l", String(number), file]);
-		if (byNumber.exitCode === 0) return file;
+		// The exit code alone is not enough: an image that could not be made can still leave it at 0.
+		if (byNumber.exitCode === 0 && existsSync(file) && statSync(file).size > 0) return file;
 	}
 	// screencapture -R takes whatever is on screen there: bring the window to
 	// the front first, so a window covering it is not captured instead.

@@ -455,18 +455,29 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		const area = canvas.getBoundingClientRect();
 		const mouse = (type: string, x: number, y: number) =>
 			new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "mouseup" ? 0 : 1, bubbles: true, cancelable: true });
+		// Count the fallback's copies (execCommand) during the drag, to know which way the copy went.
+		const execCommand = document.execCommand.bind(document);
+		let fallbackCopies = 0;
+		document.execCommand = (command: string, ...rest: [boolean?, string?]) => {
+			if (command === "copy") fallbackCopies++;
+			return execCommand(command, ...rest);
+		};
 		canvas.dispatchEvent(mouse("mousedown", area.left + 2, area.top + 2));
 		canvas.dispatchEvent(mouse("mousemove", area.left + area.width / 2, area.top + area.height / 2));
 		canvas.dispatchEvent(mouse("mousemove", area.right - 4, area.bottom - 4));
 		document.dispatchEvent(mouse("mouseup", area.right - 4, area.bottom - 4));
 		await sleep(100);
+		document.execCommand = execCommand;
 		// Finishing the selection copies it (copy-on-select). Synthetic mouse events
-		// are not a user gesture, so the Clipboard API refuses and the fallback runs:
-		// it must leave the IME input in the terminal, empty and focused.
+		// are not a user gesture, so WebKit's Clipboard API refuses and the fallback
+		// runs: it must leave the IME input in the terminal, empty, and (macOS) focused.
+		// WebView2 (Windows) may take the copy through the Clipboard API, and where
+		// the keyboard is after synthetic mouse events differs there: not checked.
 		expect(
-			getComputedStyle(input).position !== "fixed" && input.value === "" && document.activeElement === input,
+			getComputedStyle(input).position !== "fixed" && input.value === "" && (isWindows || document.activeElement === input),
 			`copying the selection moved the IME input (position ${getComputedStyle(input).position}, ${input.value.length} chars in it, focused ${document.activeElement === input})`,
 		);
+		expect(isWindows || fallbackCopies > 0, "the selection was not copied through the fallback, so the check above did not test it");
 		const copy = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
 		input.dispatchEvent(copy);
 		const copied = copy.clipboardData?.getData("text/plain") ?? "";
