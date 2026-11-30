@@ -19,22 +19,34 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 	let tick = 0;
 	/** When the pull request of each folder (keyed by its RootApi) was last looked up; missing = look it up now. */
 	const prCheckedAt = new WeakMap<object, number>();
-	/** A round still in progress (slow disk, a large repository): skip the beat rather than pile up requests. */
-	let running = false;
-	setInterval(async () => {
-		if (running || document.hidden) return;
-		running = true;
-		try {
-			await poll(++tick % SLOW_EVERY === 0);
-		} finally {
-			running = false;
+	/**
+	 * Rounds still in progress (slow disk, a large repository, the network):
+	 * skip the beat rather than pile up requests. The two kinds run apart, so
+	 * a slow git or pull request lookup (up to 10 s) never holds up the
+	 * previews following their files.
+	 */
+	let following = false;
+	let refreshing = false;
+	setInterval(() => {
+		if (document.hidden) return;
+		const slow = ++tick % SLOW_EVERY === 0;
+		if (!following) {
+			following = true;
+			void followFiles(slow).finally(() => {
+				following = false;
+			});
+		}
+		if (slow && !refreshing) {
+			refreshing = true;
+			void refreshWorkspace().finally(() => {
+				refreshing = false;
+			});
 		}
 	}, POLL_MS);
 
-	async function poll(slow: boolean) {
+	/** Re-read the visible tabs whose files changed on disk. */
+	async function followFiles(slow: boolean) {
 		const workspace = manager.current;
-		const files = workspace.files;
-
 		if (autoReload()) {
 			for (const view of workspace.layout.visibleViews()) {
 				// Diffs have no single mtime to watch; re-read them on the slow beat.
@@ -62,10 +74,16 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 			}
 		}
 
-		// The tree, branch and git status only matter while the window is being
-		// used; previews above keep following the disk even in the background
-		// (that is the point of watching an agent work).
-		if (!slow || !document.hasFocus()) return;
+	}
+
+	/** Branch, file tree, git status and pull request of the current workspace. */
+	async function refreshWorkspace() {
+		// These only matter while the window is being used; previews keep
+		// following the disk even in the background (that is the point of
+		// watching an agent work).
+		if (!document.hasFocus()) return;
+		const workspace = manager.current;
+		const files = workspace.files;
 		try {
 			const info = await files.info();
 			if (workspace.files !== files) return; // the workspace moved to another folder meanwhile

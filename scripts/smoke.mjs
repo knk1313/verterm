@@ -119,6 +119,15 @@ writeFileSync(
 );
 
 rmSync(resultFile, { force: true });
+// Scratch files an earlier run failed to remove (its "cleanup" check names them)
+// would make this run's edit, file-ops, search and git checks fail as well.
+// Every samples/smoke-* entry is the smoke test's own; none is checked in.
+const samplesDir = join(root, "samples");
+const leftovers = readdirSync(samplesDir).filter((name) => name.startsWith("smoke-"));
+if (leftovers.length > 0) {
+	console.log(`removing scratch files left by an earlier run: ${leftovers.join(", ")}`);
+	for (const name of leftovers) rmSync(join(samplesDir, name), { recursive: true, force: true });
+}
 // Screenshots of key screens (macOS): look at them after a change to the UI.
 const shotsDir = join(root, "smoke-shots");
 rmSync(shotsDir, { recursive: true, force: true });
@@ -134,7 +143,7 @@ const child = spawn(launcher, [], {
 		VERTERM_SMOKE: "1",
 		VERTERM_SMOKE_OUT: resultFile,
 		VERTERM_SMOKE_SHOTS: shotsDir,
-		VERTERM_WORKSPACE: join(root, "samples"),
+		VERTERM_WORKSPACE: samplesDir,
 		CLAUDE_CONFIG_DIR: claudeDir,
 		CODEX_HOME: codexDir,
 		VERTERM_SMOKE_TRANSCRIPTS: transcripts,
