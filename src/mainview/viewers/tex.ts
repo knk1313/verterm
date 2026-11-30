@@ -18,8 +18,9 @@ const MAX_LISTED = 50;
 
 /**
  * Builds in progress per PDF tab. Two .tex tabs of one document (a chapter
- * and its `%!TEX root`) may build it at once: the tab stays held (not
- * reloaded by the watcher, marked as updating) until the last one ends.
+ * and its `%!TEX root`) may each be waiting for a build of it (the server
+ * runs them one after the other): the tab stays held (not reloaded by the
+ * watcher, marked as updating) until the last one ends.
  */
 const holds = new Map<TabView, number>();
 

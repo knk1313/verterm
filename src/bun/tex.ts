@@ -24,7 +24,7 @@ const toRelative = (root: string, path: string) => relative(root, path).split(se
  * `%!TEX root` comment names, else itself. Throws when the comment names a
  * file that is missing, is not a .tex file, or lies outside the folder.
  */
-export async function texTarget(root: string, file: string): Promise<{ source: string } & TexTarget> {
+export async function texTarget(root: string, file: string): Promise<TexTarget> {
 	const head = (await readFile(file, "utf8")).slice(0, 8192);
 	const named = texRootComment(head);
 	let source = file;
@@ -41,37 +41,38 @@ export async function texTarget(root: string, file: string): Promise<{ source: s
 	return { source: toRelative(root, source), pdf: toRelative(root, pdf) };
 }
 
-/** One build per file at a time; a request during it gets one more build after it. */
+/**
+ * One build per document at a time, keyed by the file actually built (the
+ * `%!TEX root`): saving a chapter and its main file both build main.tex, and
+ * two TeX runs writing the same .aux, .log and .pdf would spoil them. A
+ * request during a build gets one more build after it.
+ */
 const builds = new Map<string, { running: Promise<TexBuildResult>; again: Promise<TexBuildResult> | null }>();
 
 /**
- * Build `file` (absolute, inside `root`, a .tex file). While a build of the
- * same document runs, the requests that come in share a single build that
- * starts once it ends, so it sees the newest text and builds never overlap.
+ * Build `file` (absolute, inside `root`, a .tex file), or the file its
+ * `%!TEX root` names. While a build of the same document runs, the requests
+ * that come in share a single build that starts once it ends, so it sees the
+ * newest text and builds never overlap.
  */
-export function buildTex(root: string, file: string, command: string): Promise<TexBuildResult> {
-	const queued = builds.get(file);
-	if (queued) {
-		queued.again ??= queued.running.catch(() => {}).then(() => {
-			const next = run(root, file, command);
-			builds.set(file, { running: next, again: null });
-			void next.catch(() => {}).finally(() => {
-				if (builds.get(file)?.running === next) builds.delete(file);
-			});
-			return next;
+export async function buildTex(root: string, file: string, command: string): Promise<TexBuildResult> {
+	const target = await texTarget(root, file);
+	const key = join(root, target.source);
+	const start = () => {
+		const running = run(root, target, command);
+		builds.set(key, { running, again: null });
+		void running.catch(() => {}).finally(() => {
+			if (builds.get(key)?.running === running) builds.delete(key);
 		});
-		return queued.again;
-	}
-	const running = run(root, file, command);
-	builds.set(file, { running, again: null });
-	void running.catch(() => {}).finally(() => {
-		if (builds.get(file)?.running === running) builds.delete(file);
-	});
-	return running;
+		return running;
+	};
+	const queued = builds.get(key);
+	if (!queued) return start();
+	queued.again ??= queued.running.catch(() => {}).then(start);
+	return queued.again;
 }
 
-async function run(root: string, file: string, command: string): Promise<TexBuildResult> {
-	const target = await texTarget(root, file);
+async function run(root: string, target: TexTarget, command: string): Promise<TexBuildResult> {
 	const source = join(root, target.source);
 	const result = (errors: TexIssue[], warnings: TexIssue[] = []): TexBuildResult => ({ ok: errors.length === 0, ...target, errors, warnings });
 	const fail = (message: string) => result([{ message, file: target.source, line: null }]);
@@ -89,15 +90,20 @@ async function run(root: string, file: string, command: string): Promise<TexBuil
 	} catch {
 		return fail(`「${args[0]}」が見つかりません。TeX をインストールするか、設定の「ビルドのコマンド」を変えてください`);
 	}
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		proc.kill();
-	}, BUILD_TIMEOUT_MS);
-	const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]).finally(() =>
+	// On time out the command is killed and its output is not waited for: a
+	// process it started (lualatex under latexmk) may live on and hold the pipes.
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<null>((resolve) => {
+		timer = setTimeout(() => {
+			proc.kill();
+			resolve(null);
+		}, BUILD_TIMEOUT_MS);
+	});
+	const finished = await Promise.race([Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]), expired]).finally(() =>
 		clearTimeout(timer),
 	);
-	if (timedOut) return fail(`ビルドが ${BUILD_TIMEOUT_MS / 60_000} 分で終わらなかったため、止めました`);
+	if (!finished) return fail(`ビルドが ${BUILD_TIMEOUT_MS / 60_000} 分で終わらなかったため、止めました（ビルドが起動したプログラムは、残っていることがあります）`);
+	const [stdout, stderr, code] = finished;
 
 	// The log of this run (a command that writes it elsewhere leaves an old one, or none).
 	const logPath = join(folder, `${basename(source, extname(source))}.log`);
