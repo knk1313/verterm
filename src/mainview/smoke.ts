@@ -1897,7 +1897,33 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			return reply.answered ? reply : null;
 		}, 10_000);
 		expect(answer.reply === "", `a short reply was not let through: ${JSON.stringify(answer.reply)}`);
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), and the real hook script's round trip through the terminal (${hookMs} ms)`;
+		// The whole way, with the option on: the smoke run's stand-in judge picks Sonnet for
+		// "SMOKE-SWITCH" on a session said to be on Opus, so verTerm stops the prompt and the
+		// view sends it again (here into the shell, which runs it). The status line is stood
+		// in for too, so the switch is confirmed at once.
+		const directBefore = boot.config.queue.directJudge;
+		const readModel = api.claudeModel;
+		boot.config.queue.directJudge = true;
+		await api.saveConfig(boot.config);
+		api.claudeModel = async () => ({ id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", sessionId: null, at: Date.now() });
+		try {
+			const prompt = "echo smoke-resent-$((40+2)) # SMOKE-SWITCH の流れを確かめる";
+			await api.smokePromptRequest("2-2", { hook_event_name: "UserPromptSubmit", prompt, cwd: boot.root.path });
+			terminal.send("printf '\\033]7777;verterm-prompt;2-2\\007'\r");
+			const stopped = await until("verTerm answered the prompt to switch", async () => {
+				const reply = await api.smokePromptReply("2-2");
+				return reply.answered ? reply : null;
+			}, 10_000);
+			const decision = JSON.parse(stopped.reply || "{}") as { decision?: string; reason?: string };
+			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
+			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
+			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");
+		} finally {
+			api.claudeModel = readModel;
+			boot.config.queue.directJudge = directBefore;
+			await api.saveConfig(boot.config);
+		}
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {
@@ -2539,13 +2565,16 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// tab is selected again there (it covered the workspace on screen).
 		let background = "";
 		if (native) {
-			const other = workspaces.create(boot.root).workspace;
+			const { workspace: other, terminal: otherShell } = workspaces.create(boot.root);
 			try {
 				expect(native.hidden === true, "switching to another workspace left the page on screen");
 				first.layout.revealView(view);
 				await sleep(100);
 				expect(native.hidden === true, "selecting the tab in a workspace in the background put its page over the one on screen");
 			} finally {
+				// Its shell is started before it is closed: closing a terminal still starting up
+				// is not what this checks (and crashed Bun in CI).
+				await withTimeout(otherShell.whenReady, 30_000, "the extra workspace's shell").catch(() => {});
 				workspaces.close(other);
 				workspaces.switchTo(first);
 			}

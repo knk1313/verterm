@@ -12,7 +12,7 @@
 
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TaskModel, VertermConfig } from "../shared/config";
+import type { ClaudeModelReport, TaskModel, TaskVerdict, VertermConfig } from "../shared/config";
 import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { claudeModel, judgeTask } from "./task-judge";
 import { VERTERM_HOME } from "./verterm-home";
@@ -22,6 +22,8 @@ export const PROMPT_JUDGE = join(VERTERM_HOME, "prompt-judge");
 
 /** The hook waits 30 s; the judge gets less, so its answer still arrives. */
 const JUDGE_TIMEOUT_MS = 20_000;
+/** Past this (from the request), the hook may have given up and let the prompt through: answer nothing. */
+const ANSWER_WITHIN_MS = 25_000;
 /** How long a prompt verTerm is about to send again is recognised. */
 const RESEND_MS = 60_000;
 const REQUEST_ID = /^\d{1,10}-\d{1,12}$/;
@@ -48,8 +50,8 @@ export interface Resend {
 }
 
 export interface PromptAnswer {
-	/** The text for <id>.res ("" lets the prompt through). */
-	reply: string;
+	/** The text for <id>.res ("" lets the prompt through); null when too late to answer at all. */
+	reply: string | null;
 	/** Set when the view is to switch the model and send the prompt again. */
 	resend: { prompt: string; model: TaskModel; reason: string } | null;
 	/** Why it went through or was stopped (logged, and shown in smoke runs). */
@@ -58,8 +60,39 @@ export interface PromptAnswer {
 
 const pass = (note: string): PromptAnswer => ({ reply: "", resend: null, note });
 
+/** The judge and the session's model, replaceable in smoke runs (no model, no Claude Code there). */
+export interface PromptJudging {
+	judge(prompt: string, config: VertermConfig): Promise<TaskVerdict>;
+	currentModel(cwd: string, session: string | null): Promise<ClaudeModelReport | null>;
+}
+
+const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T) =>
+	Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
+
+export const realJudging: PromptJudging = {
+	// Model only: a prompt typed by hand is not cleared, compacted or given a skill.
+	judge: (prompt, config) => judgeTask({ task: prompt, previous: "", skills: [], model: config.queue.judgeModel }, config.queue.defaultModel, JUDGE_TIMEOUT_MS),
+	currentModel: (cwd, session) => withTimeout(claudeModel(cwd, 0, session).catch(() => null), 2_000, null),
+};
+
+/**
+ * Smoke runs: no model and no Claude Code. A prompt that says "SMOKE-SWITCH"
+ * is judged Sonnet on a session reported to be on Opus, so the whole way
+ * (stop, switch, send again) runs; anything else is judged Opus.
+ */
+export const SMOKE_JUDGING: PromptJudging = {
+	judge: async (prompt) => ({ model: prompt.includes("SMOKE-SWITCH") ? "sonnet" : "opus", context: "continue", skill: null, reasons: { model: "スモークテスト", context: "", skill: "" } }),
+	currentModel: async () => ({ id: "claude-opus-5-5", displayName: "Opus 5.5", sessionId: null, at: Date.now() }),
+};
+
 /** Decide about one prompt the hook handed over. `resent` is the terminal's (and is cleared when used). */
-export async function answerPrompt(request: string, config: VertermConfig, resent: { current: Resend | null }, demo: boolean): Promise<PromptAnswer> {
+export async function answerPrompt(
+	request: string,
+	config: VertermConfig,
+	resent: { current: Resend | null },
+	judging: PromptJudging | null,
+	startedAt = Date.now(),
+): Promise<PromptAnswer> {
 	let input: { prompt?: unknown; cwd?: unknown; session_id?: unknown };
 	try {
 		input = JSON.parse(request) as typeof input;
@@ -73,17 +106,18 @@ export async function answerPrompt(request: string, config: VertermConfig, resen
 	if (prompt === pending) resent.current = null;
 	if (skip) return pass(skip);
 	if (!config.queue.directJudge) return pass("オフ");
-	if (demo) return pass("見本の表示中");
+	if (!judging) return pass("見本の表示中");
 	const cwd = typeof input.cwd === "string" ? input.cwd : "";
 	const session = typeof input.session_id === "string" && /^[A-Za-z0-9-]{1,80}$/.test(input.session_id) ? input.session_id : null;
-	let verdict;
+	let verdict: TaskVerdict;
 	try {
-		// Model only: a prompt typed by hand is not cleared, compacted or given a skill.
-		verdict = await judgeTask({ task: prompt, previous: "", skills: [], model: config.queue.judgeModel }, config.queue.defaultModel, JUDGE_TIMEOUT_MS);
+		verdict = await judging.judge(prompt, config);
 	} catch (error) {
 		return pass(`判定に失敗: ${error instanceof Error ? error.message : String(error)}`);
 	}
-	const current = cwd.startsWith("/") ? await claudeModel(cwd, 0, session).catch(() => null) : null;
+	const current = cwd.startsWith("/") ? await judging.currentModel(cwd, session) : null;
+	// The hook waits 30 s and then sends the prompt as it is: an answer after that would send it twice.
+	if (Date.now() - startedAt > ANSWER_WITHIN_MS) return { reply: null, resend: null, note: "時間切れ" };
 	const target = switchTo(verdict.model, current);
 	if (!target) return pass(current?.id ? `${verdict.model} のまま` : "今のモデルが分からない（ステータスラインが未登録）");
 	resent.current = { prompt, until: Date.now() + RESEND_MS };

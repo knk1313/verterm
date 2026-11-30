@@ -332,7 +332,8 @@ export class TaskQueue {
 			this.changed();
 		}
 		if (switched) toast(`${MODEL_NAMES[model]} に切り替えて送りました（${reason}）`);
-		else toast(`${MODEL_NAMES[model]} に切り替わったことを確かめられなかったため、今のモデルのまま送りました`, "error");
+		// /model may have been typed before the check failed: say what is known, not what model it ran on.
+		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。本文はそのまま送りました`, "error");
 	}
 
 	/** Wait until the terminal has printed nothing for a moment (a slash command finished), or `max` ms. */

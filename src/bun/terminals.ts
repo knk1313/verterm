@@ -9,7 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { answerPrompt, PROMPT_JUDGE, readPromptRequest, type Resend, writePromptReply } from "./direct-prompt";
+import { answerPrompt, PROMPT_JUDGE, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
 import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
@@ -133,7 +133,8 @@ export function terminalSocketHandler(
 	smoke: boolean,
 	/** Where verTerm's hook leaves prompts typed into Claude Code (a scratch folder in smoke runs). */
 	promptDir = PROMPT_JUDGE,
-	demo = smoke,
+	/** How prompts are judged: null shows sample data (no model is asked); smoke runs pass a stand-in. */
+	judging: PromptJudging | null = realJudging,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -295,7 +296,8 @@ export function terminalSocketHandler(
 						} else if (event.type === "prompt") {
 							const request = readPromptRequest(event.id, promptDir);
 							if (request === null) continue;
-							void answerPrompt(request, config, terminal.resent, demo).then((answer) => {
+							void answerPrompt(request, config, terminal.resent, judging).then((answer) => {
+								if (answer.reply === null) return;
 								writePromptReply(event.id, answer.reply, promptDir);
 								if (answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
 							});

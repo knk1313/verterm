@@ -28,6 +28,7 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
+import { realJudging, SMOKE_JUDGING } from "./direct-prompt";
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
@@ -569,7 +570,7 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.demo),
+		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.smoke ? SMOKE_JUDGING : options.demo ? null : realJudging),
 	});
 
 	return {
