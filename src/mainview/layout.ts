@@ -231,8 +231,8 @@ export class PaneLayout {
 
 	/**
 	 * Open a viewer next to `anchor` without covering it or taking the focus:
-	 * in another pane that shows a file (not a terminal), else in a new pane to
-	 * the right of `anchor`'s. The pane that had the focus keeps it.
+	 * in the largest other pane that shows a file (not a terminal), else in a
+	 * new pane to the right of `anchor`'s. The pane that had the focus keeps it.
 	 */
 	openBesideOf(view: TabView, anchor: TabView) {
 		const home = this.paneOf(anchor);
@@ -241,7 +241,10 @@ export class PaneLayout {
 			return;
 		}
 		const before = this.focused;
-		const other = this.panes().find((pane) => pane !== home && pane.active !== null && pane.active.view.kind !== "terminal");
+		const area = (pane: Pane) => pane.el.offsetWidth * pane.el.offsetHeight;
+		const other = this.panes()
+			.filter((pane) => pane !== home && pane.active !== null && pane.active.view.kind !== "terminal")
+			.sort((a, b) => area(b) - area(a))[0];
 		this.focused = other ?? home;
 		if (other) this.open(view);
 		else this.splitWith("row", () => this.open(view));

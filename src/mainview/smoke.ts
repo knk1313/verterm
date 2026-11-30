@@ -2910,7 +2910,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 
 			// A failed build keeps the PDF as it was (not reloaded) and says where it failed.
 			const scroller = pdf.el.querySelector<HTMLElement>(".pdf-view")!;
-			pdf.zoom?.(1);
+			// Zoom in until it scrolls (the panes left by earlier checks can be small).
+			for (let step = 0; step < 12 && scroller.scrollHeight <= scroller.clientHeight + 200; step++) {
+				const before = scroller.scrollHeight;
+				pdf.zoom?.(1);
+				await until("zoom in", () => scroller.scrollHeight > before, 5000).catch(() => {});
+			}
 			await until("the PDF can scroll", () => scroller.scrollHeight > scroller.clientHeight + 200, 5000).catch(() => {
 				const page = pdf.el.querySelector<HTMLElement>(".pdf-page");
 				throw new Error(
