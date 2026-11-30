@@ -119,6 +119,29 @@ writeFileSync(
 );
 
 rmSync(resultFile, { force: true });
+// Scratch files an earlier run failed to remove (its "cleanup" check names them)
+// would make this run's edit, file-ops, search and git checks fail as well.
+// The "cleanup" check expects no samples/smoke-* entry to be left: they are all
+// the test's own (docs/testing.md says so). Anything checked in is kept anyway;
+// if git cannot say what is, nothing is removed.
+const samplesDir = join(root, "samples");
+const listed = spawnSync("git", ["ls-files", "-z", "samples"], { cwd: root, encoding: "utf8" });
+let leftovers = [];
+if (listed.error || listed.status !== 0) {
+	console.log("not removing scratch files left by an earlier run: git could not list the checked-in samples");
+} else if (existsSync(samplesDir)) {
+	const tracked = new Set(
+		listed.stdout
+			.split("\0")
+			.map((path) => path.split("/")[1])
+			.filter(Boolean),
+	);
+	leftovers = readdirSync(samplesDir).filter((name) => name.startsWith("smoke-") && !tracked.has(name));
+}
+if (leftovers.length > 0) {
+	console.log(`removing scratch files left by an earlier run: ${leftovers.join(", ")}`);
+	for (const name of leftovers) rmSync(join(samplesDir, name), { recursive: true, force: true });
+}
 // Screenshots of key screens (macOS): look at them after a change to the UI.
 const shotsDir = join(root, "smoke-shots");
 rmSync(shotsDir, { recursive: true, force: true });
@@ -134,7 +157,7 @@ const child = spawn(launcher, [], {
 		VERTERM_SMOKE: "1",
 		VERTERM_SMOKE_OUT: resultFile,
 		VERTERM_SMOKE_SHOTS: shotsDir,
-		VERTERM_WORKSPACE: join(root, "samples"),
+		VERTERM_WORKSPACE: samplesDir,
 		CLAUDE_CONFIG_DIR: claudeDir,
 		CODEX_HOME: codexDir,
 		VERTERM_SMOKE_TRANSCRIPTS: transcripts,

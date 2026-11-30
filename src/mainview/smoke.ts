@@ -105,7 +105,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 	let backend = boot.ptyBackend;
 	const marker = `needle${Date.now().toString(36)}`;
 
+	// WebKit stops drawing (animation frames, timers) in a window nobody can see:
+	// another app in full screen, another desktop. Checks that wait for drawing
+	// then run out of time; say so, so such a failure is not taken for a bug.
+	// Only a window hidden altogether is noticed (document.hidden): one merely
+	// covered by other windows can be throttled too without being reported.
+	/** The window was hidden at some point during the current check. */
+	let hiddenDuring = false;
+	document.addEventListener("visibilitychange", () => {
+		console.log(`[smoke] the window is now ${document.hidden ? "hidden (drawing is throttled)" : "visible"}`);
+		hiddenDuring ||= document.hidden;
+	});
 	const check = async (name: string, run: () => Promise<string>) => {
+		hiddenDuring = document.hidden;
 		// Logged as it goes (the main process echoes the view's console), so a
 		// run that never reports still shows which check it stopped in.
 		console.log(`[smoke] ${name} ...`);
@@ -113,7 +125,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		try {
 			checks.push({ name, ok: true, detail: await run() });
 		} catch (error) {
-			const detail = error instanceof Error ? error.message : String(error);
+			const message = error instanceof Error ? error.message : String(error);
+			const detail = hiddenDuring ? `${message} (the window was hidden during this check, so drawing was throttled)` : message;
 			checks.push({ name, ok: false, detail });
 			// Also in the log: a run that overruns its time limit reports none of its results.
 			console.log(`[smoke] ${name} FAILED: ${detail.slice(0, 300)}`);
@@ -3436,6 +3449,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 	await check("cleanup", async () => {
 		await files.fs({ op: "trash", path: "smoke-dir" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-edit.md" }).catch(() => {});
+		// Left under this name when the edit check fails between moving it and moving it back.
+		await files.fs({ op: "trash", path: "smoke-moved.md" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-tex" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
