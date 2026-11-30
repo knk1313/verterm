@@ -74,6 +74,11 @@ export default {
 		linux: { bundleCEF: false },
 		win: { bundleCEF: false },
 	},
+	scripts: {
+		// Adds the microphone usage description to Info.plist, so a command run
+		// in the terminal is asked for permission instead of killed (macOS only).
+		postBuild: "scripts/mac-info-plist.mjs",
+	},
 	runtime: {
 		exitOnLastWindowClosed: true,
 	},
