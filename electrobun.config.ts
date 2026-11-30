@@ -76,6 +76,13 @@ export default {
 		// Windows takes a PNG of at most 256 px (Hutch converts it to ICO).
 		win: { bundleCEF: false, icon: "assets/icon-256.png" },
 	},
+	scripts: {
+		// Adds the microphone usage description to Info.plist, so a command run
+		// in the terminal is asked for permission instead of killed (macOS only).
+		postBuild: "scripts/mac-info-plist.mjs",
+		// Again after wrapping: it writes the outer app's Info.plist anew.
+		postWrap: "scripts/mac-info-plist.mjs",
+	},
 	runtime: {
 		exitOnLastWindowClosed: true,
 	},

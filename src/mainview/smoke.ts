@@ -115,7 +115,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	};
 	const closeFront = () => layout.closeActive();
 
-	await check("app-launch", async () => `view loaded, workspace=${boot.root.path}`);
+	await check("app-launch", async () => {
+		// macOS asks before a command run in the terminal uses the microphone only when the
+		// app says why in its Info.plist (scripts/mac-info-plist.mjs); without it the command is killed.
+		if (boot.platform !== "darwin") return `view loaded, workspace=${boot.root.path}`;
+		const { microphone, plist } = await api.smokeInfoPlist();
+		expect(microphone, `the app's Info.plist (${plist}) has no NSMicrophoneUsageDescription`);
+		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used`;
+	});
 
 	await check("startup", async () => {
 		const promptMs = Math.round(

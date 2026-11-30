@@ -98,6 +98,8 @@ export const api = {
 	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
 	smokeScrollback: (tidy?: SessionState) =>
 		request<{ dirMode: number | null; files: { id: string; mode: number }[] }>("/api/smoke/scrollback", {}, post({ tidy })),
+	/** Smoke runs only: what the running app's Info.plist says (macOS). */
+	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string }>("/api/smoke/info-plist"),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	/** Smoke runs only: register the agent hook with the made-up $CODEX_HOME of scripts/smoke.mjs (`fresh`: a folder inside it that does not exist yet). */
 	smokeCodexHooks: (fresh = false) =>

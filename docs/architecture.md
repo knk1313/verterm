@@ -88,6 +88,7 @@ src/mainview/            画面（WebView）
   smoke.ts               アプリ内の自動テスト
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
 scripts/make-samples.mjs samples/sample.pdf の生成
+scripts/mac-info-plist.mjs macOS の Info.plist にマイクの使用目的を足す（ビルドの postBuild と postWrap）
 scripts/make-icon.swift  assets/icon-source.jpeg からアプリのアイコン（assets/icon.png、icon-256.png、icon.iconset）を作る（macOS）
 assets/                  アプリのアイコンとその元の画像
 samples/                 確認用のファイル
