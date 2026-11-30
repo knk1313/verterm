@@ -29,6 +29,12 @@ export default defineConfig({
 	editor: {
 		autoSaveDelay: false, // 例: 1000 にすると、入力が1秒止まるたびに保存します
 	},
+	tex: {
+		// .tex を保存したとき、またはディスク上で書き換わったときに組み、隣の PDF を更新する
+		build: true,
+		// ビルドのコマンド。ファイル名は最後の引数として足す（例: "latexmk -lualatex"）
+		command: "lualatex -interaction=nonstopmode -synctex=1",
+	},
 	session: {
 		restore: true,
 		// ターミナルの文字も保存して戻すか。出力には秘密情報が含まれ得るため、既定ではオフ

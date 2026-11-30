@@ -58,6 +58,11 @@ export interface TabView {
 	state?(): TabState | null;
 	focus?(): void;
 	dispose?(): void;
+	/**
+	 * Leave the file alone when it changes on disk for now: something is still
+	 * writing it (a TeX build making this PDF), and will reload the tab itself.
+	 */
+	holdReload?: boolean;
 	/** Re-read the file from disk (file tabs only). */
 	reload?(): Promise<void>;
 	/** Last seen modification time, used by auto-reload. */
@@ -222,6 +227,30 @@ export class PaneLayout {
 		} else {
 			this.openBeside(view);
 		}
+	}
+
+	/**
+	 * Open a viewer next to `anchor` without covering it or taking the focus:
+	 * in another pane that shows a file (not a terminal), else in a new pane to
+	 * the right of `anchor`'s. The pane that had the focus keeps it.
+	 */
+	openBesideOf(view: TabView, anchor: TabView) {
+		const home = this.paneOf(anchor);
+		if (!home) {
+			this.open(view);
+			return;
+		}
+		const before = this.focused;
+		const other = this.panes().find((pane) => pane !== home && pane.active !== null && pane.active.view.kind !== "terminal");
+		this.focused = other ?? home;
+		if (other) this.open(view);
+		else this.splitWith("row", () => this.open(view));
+		// Too small to split: it went into `anchor`'s own pane. Keep `anchor` in front.
+		const homeTab = home.tabs.find((tab) => tab.view === anchor);
+		if (homeTab && home.active !== homeTab) this.activate(home, homeTab);
+		this.focus(this.panes().includes(before) ? before : home);
+		this.markFocus();
+		this.focused.active?.view.focus?.();
 	}
 
 	/** Move a tab into a new pane beside its current one. */

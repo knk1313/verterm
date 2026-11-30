@@ -27,6 +27,7 @@ import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
+import { buildTex, texTarget } from "./tex";
 import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
@@ -245,6 +246,24 @@ export function startServer(options: ServerOptions) {
 			case "/api/git/pr": {
 				const root = roots.path(rootId);
 				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/tex/target":
+			case "/api/tex/build": {
+				// Runs the user's own build command (from their settings) on a .tex file of an open folder.
+				const building = pathname === "/api/tex/build";
+				if (building && !isPost) return fail(405, "method not allowed");
+				if (options.demo) return fail(400, "見本の表示中は組みません");
+				if (!config.tex.build) return fail(400, "TeX のビルドはオフです");
+				const root = roots.path(rootId);
+				const target = roots.resolve(rootId, relative);
+				if (!root || !target) return fail(404, "not found");
+				if (extname(target).toLowerCase() !== ".tex" || !(await stat(target)).isFile()) return fail(400, ".tex のファイルではありません");
+				try {
+					return json(building ? await buildTex(root, target, config.tex.command) : await texTarget(root, target));
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
 			}
 
 			case "/api/agent-hooks": {

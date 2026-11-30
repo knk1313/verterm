@@ -89,6 +89,8 @@ export const PAGES: Page[] = [
 			{ label: "自動保存までのミリ秒", hint: "0にすると、自動保存しません。", at: ["editor", "autoSaveDelay"], kind: "delay", min: 0, max: 60000 },
 			{ label: "隠しファイルの表示", at: ["explorer", "showHidden"], kind: "toggle" },
 			{ label: "ツリーに出さない名前", hint: "カンマで区切って入力します。", at: ["explorer", "exclude"], kind: "list" },
+			{ label: "TeX を保存したら組む", hint: ".tex を保存したとき、またはディスク上で書き換わったときに組み、隣の PDF を更新します。", at: ["tex", "build"], kind: "toggle" },
+			{ label: "TeX のビルドのコマンド", hint: "ファイル名を最後の引数として足して、ファイルのあるフォルダーで実行します。シェルは通しません。", at: ["tex", "command"], kind: "text", long: true, placeholder: "lualatex -interaction=nonstopmode -synctex=1" },
 		],
 	},
 	{

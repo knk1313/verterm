@@ -59,6 +59,15 @@ export interface VertermConfig {
 		/** Up to three sites shown as cards on a new browser tab ("github.com", "localhost:3000"). */
 		shortcuts: string[];
 	};
+	tex: {
+		/** Build a .tex file when it is saved or changes on disk, and show the PDF beside it (src/bun/tex.ts). */
+		build: boolean;
+		/**
+		 * The build command, run without a shell in the file's folder, with the
+		 * file name added as its last argument. Quotes keep spaces in one argument.
+		 */
+		command: string;
+	};
 	usage: {
 		/** Show AI plan usage (Claude, OpenAI Codex, GitHub Copilot) at the bottom of the sidebar. */
 		show: boolean;

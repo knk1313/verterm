@@ -232,9 +232,8 @@ export class WorkspaceManager {
 	}
 
 	/** Build a file tab and start loading it (the caller puts it in a pane). */
-	private createFileView(workspace: Workspace, path: string): OpenedFile {
-		const files = workspace.files;
-		const view = createFileTab(path, this.viewerContext(workspace));
+	private createFileView(workspace: Workspace, path: string, files = workspace.files): OpenedFile {
+		const view = createFileTab(path, this.viewerContext(workspace, files));
 		const loaded = (async () => {
 			try {
 				await view.reload?.();
@@ -349,12 +348,21 @@ export class WorkspaceManager {
 		};
 	}
 
-	private viewerContext(workspace: Workspace): ViewerContext {
+	/** `files`: the folder the tab was opened from, which stays its own when the workspace follows `cd`. */
+	private viewerContext(workspace: Workspace, files = workspace.files): ViewerContext {
 		return {
 			boot: this.boot,
-			files: workspace.files,
+			files,
 			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined),
 			changed: (view) => workspace.layout.refresh(view),
+			findFile: (target) => workspace.layout.findByKey(fileKey(files.id, target)),
+			openBesideOf: async (target, anchor) => {
+				const { view, loaded } = this.createFileView(workspace, target, files);
+				if (this.boot.config.preview.openBeside) workspace.layout.openBesideOf(view, anchor);
+				else workspace.layout.open(view);
+				await loaded;
+				return view;
+			},
 		};
 	}
 

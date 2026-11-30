@@ -1,6 +1,6 @@
 // An app opened from Finder or the Dock gets the system's bare PATH
 // (/usr/bin:/bin:...), not the one a terminal has, so tools installed with
-// Homebrew or into the home folder (gh, git from Homebrew, node) are "not
+// Homebrew, MacTeX or into the home folder (gh, git from Homebrew, node, lualatex) are "not
 // installed" as far as the app can tell. Add the usual places.
 //
 // Windows: GUI apps inherit the user's PATH, nothing to do.
@@ -10,7 +10,8 @@ import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { runCommand } from "./run";
 
-const USUAL = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", join(homedir(), ".local", "bin"), join(homedir(), "bin")];
+// /Library/TeX/texbin: MacTeX and BasicTeX (lualatex for building .tex files).
+const USUAL = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/Library/TeX/texbin", join(homedir(), ".local", "bin"), join(homedir(), "bin")];
 
 /** Extend this process's PATH (inherited by everything it starts, shells included). */
 export function extendPath() {
