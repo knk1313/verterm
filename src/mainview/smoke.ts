@@ -106,6 +106,8 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 	// WebKit stops drawing (animation frames, timers) in a window nobody can see:
 	// another app in full screen, another desktop. Checks that wait for drawing
 	// then run out of time; say so, so such a failure is not taken for a bug.
+	// Only a window hidden altogether is noticed (document.hidden): one merely
+	// covered by other windows can be throttled too without being reported.
 	/** The window was hidden at some point during the current check. */
 	let hiddenDuring = false;
 	document.addEventListener("visibilitychange", () => {

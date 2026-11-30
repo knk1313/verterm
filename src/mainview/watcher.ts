@@ -32,25 +32,28 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 		const slow = ++tick % SLOW_EVERY === 0;
 		if (!following) {
 			following = true;
-			void followFiles(slow).finally(() => {
-				following = false;
-			});
+			// Errors are the tab's own business (it says so); keep the beat going.
+			void followFiles()
+				.catch(() => {})
+				.finally(() => {
+					following = false;
+				});
 		}
 		if (slow && !refreshing) {
 			refreshing = true;
-			void refreshWorkspace().finally(() => {
-				refreshing = false;
-			});
+			void refreshWorkspace()
+				.catch(() => {})
+				.finally(() => {
+					refreshing = false;
+				});
 		}
 	}, POLL_MS);
 
 	/** Re-read the visible tabs whose files changed on disk. */
-	async function followFiles(slow: boolean) {
+	async function followFiles() {
 		const workspace = manager.current;
 		if (autoReload()) {
 			for (const view of workspace.layout.visibleViews()) {
-				// Diffs have no single mtime to watch; re-read them on the slow beat.
-				if (view.kind === "diff" && slow) await view.reload?.().catch(() => {});
 				if (!view.path || !view.reload || view.mtimeMs === undefined || view.holdReload) continue;
 				// A tab belongs to the folder it was opened from, which is not
 				// necessarily the workspace's current one (the workspace follows `cd`).
@@ -73,11 +76,17 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 				}
 			}
 		}
-
 	}
 
-	/** Branch, file tree, git status and pull request of the current workspace. */
+	/** Diff tabs, branch, file tree, git status and pull request of the current workspace. */
 	async function refreshWorkspace() {
+		// Diffs have no single mtime to watch: re-read them here, on the slow beat,
+		// rather than beside the git status below (two git processes at once).
+		if (autoReload()) {
+			for (const view of manager.current.layout.visibleViews()) {
+				if (view.kind === "diff") await view.reload?.().catch(() => {});
+			}
+		}
 		// These only matter while the window is being used; previews keep
 		// following the disk even in the background (that is the point of
 		// watching an agent work).
