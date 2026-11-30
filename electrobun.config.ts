@@ -70,9 +70,11 @@ export default {
 			"node_modules/bun-pty/rust-pty/target/release/rust_pty_arm64.dll":
 				"native/rust_pty_arm64.dll",
 		},
-		mac: { bundleCEF: false },
-		linux: { bundleCEF: false },
-		win: { bundleCEF: false },
+		// The app icon: made from assets/icon-source.jpeg by scripts/make-icon.swift.
+		mac: { bundleCEF: false, icons: "assets/icon.iconset" },
+		linux: { bundleCEF: false, icon: "assets/icon.png" },
+		// Windows takes a PNG of at most 256 px (Hutch converts it to ICO).
+		win: { bundleCEF: false, icon: "assets/icon-256.png" },
 	},
 	runtime: {
 		exitOnLastWindowClosed: true,
