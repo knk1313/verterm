@@ -2,7 +2,7 @@
 
 import type { KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
-import { fitColumns } from "./columns";
+import { columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
 import { toast } from "./overlay";
@@ -52,11 +52,6 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	clearTerminal: "ターミナルの画面を消去",
 	openSettings: "設定",
 };
-
-/** A side column's width as set by dragging its edge (or restored), else as laid out; null if unknown. */
-function columnWidth(column: HTMLElement): number | null {
-	return Number.parseFloat(column.style.width) || column.offsetWidth || null;
-}
 
 async function main() {
 	const boot = await api.config();
@@ -255,7 +250,7 @@ async function main() {
 	const uiReadyMs = Math.round(performance.now());
 
 	if (boot.smoke) {
-		await runSmoke({ boot, workspaces, sidebar, first: first.workspace, terminal: first.terminal, uiReadyMs });
+		await runSmoke({ boot, workspaces, sidebar, columns, first: first.workspace, terminal: first.terminal, uiReadyMs });
 	}
 }
 

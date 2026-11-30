@@ -3,10 +3,16 @@
 // back when the window is wide enough again. One opened by hand while the
 // window is narrow lies over the panes instead of pushing them out of it.
 
-/** The narrowest each column can be (keep in step with index.css). */
-const SIDEBAR_MIN = 170;
-const PANEL_MIN = 210;
-const STAGE_MIN = 300;
+/** The narrowest a column may be, from the stylesheet's own setting (--sidebar-min, --filepanel-min, --stage-min). */
+export function columnMin(name: "sidebar" | "filepanel" | "stage"): number {
+	return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${name}-min`)) || 0;
+}
+
+/** A side column's width as set by dragging its edge (or restored), else as laid out; null if unknown. */
+export function columnWidth(column: HTMLElement): number | null {
+	return Number.parseFloat(column.style.width) || column.offsetWidth || null;
+}
+
 /** The 1px resizer beside each side column. */
 const RESIZER = 1;
 
@@ -31,6 +37,7 @@ export function fitColumns(): Columns {
 
 	const fit = () => {
 		const width = window.innerWidth;
+		const [SIDEBAR_MIN, PANEL_MIN, STAGE_MIN] = [columnMin("sidebar"), columnMin("filepanel"), columnMin("stage")];
 		const roomForSidebar = width >= SIDEBAR_MIN + RESIZER + STAGE_MIN;
 		const sidebarWidth = (roomForSidebar && (shown("sidebar") || autoHidden.has("sidebar")) ? SIDEBAR_MIN + RESIZER : 0);
 		const roomForPanel = width >= sidebarWidth + PANEL_MIN + RESIZER + STAGE_MIN;

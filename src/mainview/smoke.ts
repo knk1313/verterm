@@ -12,6 +12,7 @@ import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
+import { type Columns, columnMin, columnWidth } from "./columns";
 import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./task-queue";
 import { parseVerdict } from "../shared/task-verdict";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
@@ -37,6 +38,7 @@ export interface SmokeTargets {
 	boot: ClientBootstrap;
 	workspaces: WorkspaceManager;
 	sidebar: Sidebar;
+	columns: Columns;
 	first: Workspace;
 	terminal: TerminalTab;
 	uiReadyMs: number;
@@ -90,7 +92,7 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiReadyMs }: SmokeTargets) {
+export async function runSmoke({ boot, workspaces, sidebar, columns, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
@@ -2421,6 +2423,37 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(order() === dragged, `Esc did not cancel the drag: order ${dragged} -> ${order()}`);
 			expect(workspaces.current === active, "releasing a cancelled drag switched workspaces");
 
+			// Pressing a button in a row (port, pull request, close) is a click, never a drag.
+			const button = rows()[0]!.querySelector<HTMLElement>("button")!;
+			const spot = button.getBoundingClientRect();
+			button.dispatchEvent(at("mousedown", spot.left + 2, spot.top + 2));
+			window.dispatchEvent(at("mousemove", spot.left + 2, spot.top + 60));
+			const fromButton = !!document.querySelector(".tab-ghost");
+			window.dispatchEvent(at("mouseup", spot.left + 2, spot.top + 60));
+			expect(!fromButton, "pressing a button in a workspace row started a drag");
+
+			// A list taller than the sidebar scrolls while a row is held near its bottom edge.
+			const list = document.getElementById("workspaces")!;
+			const rowHeight = rows()[0]!.getBoundingClientRect().height;
+			Object.assign(list.style, { flex: "none", height: `${Math.round(rowHeight + 20)}px` });
+			try {
+				list.scrollTop = 0;
+				const box = list.getBoundingClientRect();
+				rows()[0]!.dispatchEvent(at("mousedown", box.left + 40, box.top + 10));
+				for (let step = 0; step < 6; step++) window.dispatchEvent(at("mousemove", box.left + 40, box.bottom - 6));
+				const scrolled = list.scrollTop;
+				const line = document.querySelector<HTMLElement>(".tab-drop:not([hidden])")?.getBoundingClientRect();
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+				window.dispatchEvent(at("mouseup", box.left + 40, box.bottom - 6));
+				expect(scrolled > 0, "holding a dragged row at the bottom of the list did not scroll it");
+				expect(!line || (line.top >= box.top - 1 && line.bottom <= box.bottom + 1), "the drop line was drawn outside the list");
+			} finally {
+				list.style.flex = "";
+				list.style.height = "";
+				list.scrollTop = 0;
+			}
+			expect(order() === dragged, `holding a row at the edge and cancelling changed the order to ${order()}`);
+
 			// The keyboard moves the current workspace (⌃⌘↑ / ⌃⌘↓; Ctrl+Shift+↑ / ↓ elsewhere).
 			workspaces.switchTo(last);
 			const arrow = (key: "ArrowUp" | "ArrowDown") =>
@@ -2431,7 +2464,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			arrow("ArrowUp"); // already at the top: stays there
 			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back up: order ${order()}`);
 			await rendered("rows follow the shortcut");
-			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc cancelled a drag, the shortcuts moved it down and back`;
+			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
 		} finally {
 			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
 			workspaces.switchTo(active);
@@ -3188,7 +3221,18 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		};
 		const visible = (id: string) => getComputedStyle(document.getElementById(id)!).display !== "none";
 		const results: string[] = [];
+		const sidebarEl = document.getElementById("sidebar")!;
+		const sidebarStyle = sidebarEl.style.width;
 		try {
+			// Right at the edge of what fits (the widths come from the stylesheet): 2px either side.
+			const fitsAll = columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
+			await resize(fitsAll + border.width + 2, 420);
+			expect(visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
+			await resize(fitsAll + border.width - 2, 420);
+			expect(!visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
+			results.push(`edge of ${fitsAll}px respected`);
+			// A width the person gave the sidebar outlives its being hidden for want of room.
+			sidebarEl.style.width = "300px";
 			// [width, sidebar shown, file panel shown]
 			for (const [width, sidebar, panel] of [[720, true, true], [560, true, false], [440, false, false]] as const) {
 				await resize(width, 420);
@@ -3208,6 +3252,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				const squeezed = outside();
 				expect(squeezed.length === 0, `after closing and opening the sidebar at 560px: ${squeezed.join(", ")}`);
 			}
+			// Hidden for want of room is not hidden by the person: the session remembers them shown, at their width.
+			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("panel"), "columns hidden for want of room would be saved as closed");
+			expect(columnWidth(sidebarEl) === 300, `the hidden sidebar's width would be saved as ${columnWidth(sidebarEl)}px, not 300px`);
 			// Opened by hand while there is no room: over the panes, inside the window.
 			body.classList.remove("filepanel-hidden");
 			await sleep(200);
@@ -3216,6 +3263,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(first.layout.el.getBoundingClientRect().width >= 290, "opening the file panel squeezed the panes");
 			await shot("window-overlay");
 			body.classList.add("filepanel-hidden");
+			expect(columns.hiddenByUser("panel"), "the file panel the person closed would be saved as shown");
 			// Wide again: what stepped aside comes back; what the person closed stays closed.
 			await resize(Math.round(before.width), Math.round(before.height));
 			expect(visible("sidebar"), "the sidebar did not come back with the room for it");
@@ -3223,6 +3271,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			results.push("a file panel opened at 440px lay over the panes; widening brought the sidebar back");
 		} finally {
 			await api.smokeResize(Math.round(before.width), Math.round(before.height)).catch(() => null);
+			sidebarEl.style.width = sidebarStyle;
 			body.classList.toggle("sidebar-hidden", hiddenBefore[0]);
 			body.classList.toggle("filepanel-hidden", hiddenBefore[1]);
 			await sleep(350);

@@ -1,6 +1,7 @@
 // Left column: the workspace list. Right column: a panel that switches
 // between the file tree, full-text search and git changes.
 
+import { columnMin } from "./columns";
 import { dragHandle } from "./drag";
 import { $, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
@@ -215,7 +216,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	dragHandle($("sidebar-resizer"), "x", () => {
 		const start = sidebar.getBoundingClientRect().width;
 		return (delta) => {
-			sidebar.style.width = `${Math.min(640, Math.max(170, start + delta))}px`;
+			sidebar.style.width = `${Math.min(640, Math.max(columnMin("sidebar"), start + delta))}px`;
 		};
 	});
 	const filePanel = $("filepanel");
@@ -223,7 +224,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		const start = filePanel.getBoundingClientRect().width;
 		// The handle is on the panel's left edge: dragging left makes it wider.
 		return (delta) => {
-			filePanel.style.width = `${Math.min(720, Math.max(210, start - delta))}px`;
+			filePanel.style.width = `${Math.min(720, Math.max(columnMin("filepanel"), start - delta))}px`;
 		};
 	});
 

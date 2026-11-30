@@ -37,6 +37,10 @@
 	--space-5: 16px;
 	--space-6: 24px;
 	--control-height: 26px; /* settings inputs, keys, actions */
+	/* The narrowest the columns may be; src/mainview/columns.ts reads these to decide what fits. */
+	--sidebar-min: 170px;
+	--filepanel-min: 210px;
+	--stage-min: 300px;
 
 	/* Fixed colours, by meaning. Themes set the ones above; these stay. */
 	--text-strong: #ffffff;
@@ -113,17 +117,17 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--t
 
 /* ── Columns ──────────────────────────────────────── */
 /* The side columns give way before the panes do. */
-#sidebar { width: 260px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: 170px; overflow: clip; }
+#sidebar { width: 260px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
 body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: none; }
 /* Right column: files / search / changes. */
-#filepanel { width: 280px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: 210px; overflow: clip; }
+#filepanel { width: 280px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--filepanel-min); overflow: clip; }
 body.filepanel-hidden #filepanel, body.filepanel-hidden #panel-resizer { display: none; }
 /* A side column opened in a window too narrow for it (src/mainview/columns.ts): over the panes, not beside them. */
 body.sidebar-overlay #sidebar, body.filepanel-overlay #filepanel { position: absolute; top: 0; bottom: 0; z-index: 20; max-width: calc(100% - 40px); box-shadow: 0 0 24px var(--shadow); }
 body.sidebar-overlay #sidebar { left: 0; }
 body.filepanel-overlay #filepanel { right: 0; }
 body.sidebar-overlay #sidebar-resizer, body.filepanel-overlay #panel-resizer { display: none; }
-#stage { flex: 1; min-width: min(300px, 100%); position: relative; display: flex; overflow: clip; }
+#stage { flex: 1; min-width: min(var(--stage-min), 100%); position: relative; display: flex; overflow: clip; }
 /* With the sidebar hidden the traffic lights overlap the first tab strip. */
 body.mac.sidebar-hidden #stage { padding-top: 28px; }
 
