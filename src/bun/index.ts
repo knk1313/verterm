@@ -10,7 +10,7 @@ import { installApplicationMenu } from "./menu";
 import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
-import { migrateLegacyHome, VERTERM_HOME } from "./verterm-home";
+import { VERTERM_HOME } from "./verterm-home";
 import { ScrollbackStore, scrollbackEnabled, tidyScrollback } from "./scrollback";
 import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
@@ -46,10 +46,7 @@ async function pickFolder(): Promise<string | null> {
 }
 
 // Smoke runs leave the user's ~/.verterm alone, the log included.
-// Before anything touches ~/.verterm: take over ~/.green from before the rename.
-const migrated = !smoke && migrateLegacyHome();
 if (!smoke) initLog(`verTerm ${version} on ${process.platform} ${process.arch}, terminal backend ${expectedBackend()}`);
-if (migrated) console.log("[verterm] copied ~/.green to ~/.verterm");
 extendPath();
 const config = loadConfig(smoke);
 const workspace = initialWorkspace(config);
@@ -95,7 +92,7 @@ const server = startServer({
 	},
 	onSmokeReport: finishSmoke,
 	onSmokeSnapshot: (name) => snapshotWindow(name),
-	// An explicit VERTERM_WORKSPACE (or GREEN_WORKSPACE) means "open this", not "continue where I was".
+	// An explicit VERTERM_WORKSPACE means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
 	loadSession: () => (smoke || workspaceFromEnv || !config.session.restore ? null : loadSession()),
 	saveSession: (session) => {

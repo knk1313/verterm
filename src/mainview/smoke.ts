@@ -2113,10 +2113,9 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(second, "no second workspace");
 		const shell = second.terminal;
 		// What ~/.verterm/agent-hook.sh prints from an agent's hook; `sleep` stands in for the agent.
-		// "running", then "waiting" with the marker of a hook script written
-		// before the app was renamed (still honoured), then malformed reports
-		// (another marker, a name with a space, an unknown state), which must change nothing.
-		const reports = ["verterm-agent;claude;running", "green-agent;claude;waiting", "other-agent;claude;done", "verterm-agent;x y;running", "verterm-agent;claude;bogus"];
+		// "running", then "waiting", then malformed reports (another marker,
+		// a name with a space, an unknown state), which must change nothing.
+		const reports = ["verterm-agent;claude;running", "verterm-agent;claude;waiting", "other-agent;claude;done", "verterm-agent;x y;running", "verterm-agent;claude;bogus"];
 		const report =
 			isWindows
 				? `Write-Host -NoNewline "${reports.map((each) => `$([char]27)]7777;${each}$([char]7)`).join("")}"; Start-Sleep 4\r`
@@ -2133,7 +2132,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		});
 		await sleep(4500);
 		if (!isWindows) await until("state is dropped back at the prompt", () => shell.status?.agentState === null, 12_000);
-		return `sidebar row "${row}"; old marker honoured; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
+		return `sidebar row "${row}"; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
 	await check("agent-detail", async () => {

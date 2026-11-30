@@ -115,26 +115,8 @@ export async function installAgentHook(path = HOOK) {
 
 type HookEntry = { matcher?: string; hooks?: { type?: string; command?: string; async?: boolean; timeout?: number }[] };
 
-// Registered before the app was renamed: ~/.green/agent-hook.sh (the same path
-// spelled out from $HOME too). It still works, from the old folder, but counts
-// as not registered so the settings offer to register again, which points
-// these commands at ~/.verterm in place instead of adding a second hook.
-const LEGACY_SCRIPT = "/.green/agent-hook.sh";
-const isLegacy = (command: string | undefined) => command?.includes(LEGACY_SCRIPT) ?? false;
 const isOurs = (entry: HookEntry) =>
-	(Array.isArray(entry?.hooks) && entry.hooks.some((hook) => typeof hook?.command === "string" && hook.command.includes("agent-hook.sh") && !isLegacy(hook.command)));
-
-/** Point the hooks registered under the old name at the current script. True if anything changed. */
-function renameLegacyHooks(entries: HookEntry[]): boolean {
-	let changed = false;
-	for (const hook of entries.flatMap((entry) => (Array.isArray(entry?.hooks) ? entry.hooks : []))) {
-		if (typeof hook?.command === "string" && isLegacy(hook.command)) {
-			hook.command = hook.command.replaceAll(LEGACY_SCRIPT, "/.verterm/agent-hook.sh");
-			changed = true;
-		}
-	}
-	return changed;
-}
+	Array.isArray(entry?.hooks) && entry.hooks.some((hook) => typeof hook?.command === "string" && hook.command.includes("agent-hook.sh"));
 
 /** True if Claude Code's settings already call the hook for every event. */
 export async function claudeHooksRegistered(): Promise<boolean> {
@@ -176,7 +158,6 @@ function addHooks(settings: Record<string, unknown>, file: string, handlers: [ev
 	for (const [event, handler] of handlers) {
 		const entries = Array.isArray(hooks[event]) ? hooks[event]! : [];
 		if (hooks[event] !== undefined && !Array.isArray(hooks[event])) throw new Error(`${file} の hooks.${event} が想定と違う形です。手で登録してください`);
-		if (renameLegacyHooks(entries)) changed = true;
 		if (entries.some(isOurs)) continue;
 		hooks[event] = [...entries, { hooks: [handler] }];
 		changed = true;

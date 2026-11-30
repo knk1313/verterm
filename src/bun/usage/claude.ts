@@ -54,13 +54,7 @@ export async function installClaudeHook() {
 
 const HOOK_COMMAND = "~/.verterm/claude-statusline.sh";
 
-// Registered before the app was renamed: ~/.green/claude-statusline.sh, which
-// writes to ~/.green where nothing reads any more. It counts as not
-// registered, so the usage panel offers the button again, and registering
-// points the command at ~/.verterm in place (the wrapped command is kept).
-const LEGACY_SCRIPT = "/.green/claude-statusline.sh";
-const isOurs = (command: unknown): command is string =>
-	typeof command === "string" && command.includes("claude-statusline.sh") && !command.includes(LEGACY_SCRIPT);
+const isOurs = (command: unknown): command is string => typeof command === "string" && command.includes("claude-statusline.sh");
 
 async function claudeHookRegistered(): Promise<boolean> {
 	return statusLineRegisteredIn(await readClaudeSettings());
@@ -96,12 +90,7 @@ export function addStatusLine(settings: Record<string, unknown>): boolean {
 		throw new Error("ステータスラインに別の種類の設定があります。手で登録してください");
 	}
 	const previous = existing === undefined ? null : String(existing.command);
-	const command =
-		previous === null
-			? HOOK_COMMAND
-			: previous.includes(LEGACY_SCRIPT)
-				? previous.replaceAll(LEGACY_SCRIPT, "/.verterm/claude-statusline.sh")
-				: `${HOOK_COMMAND} ${previous}`;
+	const command = previous === null ? HOOK_COMMAND : `${HOOK_COMMAND} ${previous}`;
 	settings.statusLine = { ...existing, type: "command", command };
 	return true;
 }
