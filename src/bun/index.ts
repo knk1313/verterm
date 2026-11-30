@@ -105,6 +105,11 @@ const server = startServer({
 	},
 	onSmokeReport: finishSmoke,
 	onSmokeSnapshot: (name) => snapshotWindow(name),
+	onSmokeResize: (size) => {
+		if (size) mainWindow.setSize(size.width, size.height);
+		const frame = mainWindow.getFrame();
+		return { width: frame.width, height: frame.height };
+	},
 	// An explicit VERTERM_WORKSPACE means "open this", not "continue where I was".
 	// Smoke runs neither read nor overwrite the user's session.
 	loadSession: () => (smoke || workspaceFromEnv || !config.session.restore ? null : loadSession()),

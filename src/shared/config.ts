@@ -108,6 +108,8 @@ export type KeyAction =
 	| "closeWorkspace"
 	| "nextWorkspace"
 	| "prevWorkspace"
+	| "moveWorkspaceUp"
+	| "moveWorkspaceDown"
 	| "newTab"
 	| "closeTab"
 	| "nextTab"

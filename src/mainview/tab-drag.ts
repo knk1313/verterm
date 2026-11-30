@@ -1,4 +1,4 @@
-// Dragging a tab with the pointer: a ghost label follows the pointer and a
+// Dragging a tab (or a sidebar row) with the pointer: a ghost label follows the pointer and a
 // marker shows where the tab would land. (Pointer events rather than HTML
 // drag-and-drop, which the embedded WebViews do not deliver reliably.)
 // What counts as a target, and what a drop does, is up to the caller.
@@ -41,12 +41,20 @@ export function sideBox(rect: DOMRect, side: DropSide): DOMRect {
 	return new DOMRect(rect.left + rect.width * half[0], rect.top + rect.height * half[1], rect.width * half[2], rect.height * half[3]);
 }
 
-/** Follow the pointer from a mouse-down on a tab until the button is released. */
+/** Follow the pointer from a mouse-down on a tab until the button is released (Esc cancels). */
 export function trackTabDrag<Target>(down: MouseEvent, drag: TabDrag<Target>) {
 	let ghost: HTMLElement | null = null;
 	let marker: HTMLElement | null = null;
 	let target: Target | null = null;
+	let cancelled = false;
+	const endDrag = () => {
+		ghost?.remove();
+		marker?.remove();
+		document.body.classList.remove("tab-dragging");
+		overlayClosed();
+	};
 	const move = (event: MouseEvent) => {
+		if (cancelled) return;
 		if (!ghost) {
 			if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
 			const { icon, title } = drag.label();
@@ -65,15 +73,22 @@ export function trackTabDrag<Target>(down: MouseEvent, drag: TabDrag<Target>) {
 		marker.classList.toggle("bar", bar);
 		Object.assign(marker.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
 	};
+	const key = (event: KeyboardEvent) => {
+		if (event.key !== "Escape" || !ghost || cancelled) return;
+		// Not to the terminal or a dialog under the pointer: the key was for the drag.
+		event.preventDefault();
+		event.stopPropagation();
+		cancelled = true;
+		target = null;
+		endDrag();
+	};
 	const up = () => {
 		window.removeEventListener("mousemove", move, true);
 		window.removeEventListener("mouseup", up, true);
+		window.removeEventListener("keydown", key, true);
 		if (!ghost) return; // a click, not a drag
-		ghost.remove();
-		marker?.remove();
-		document.body.classList.remove("tab-dragging");
-		overlayClosed();
-		// The click that ends a drag must not also activate whatever is under it.
+		if (!cancelled) endDrag();
+		// The click that ends a drag (or a cancelled one) must not also activate whatever is under it.
 		const swallow = (click: MouseEvent) => click.stopPropagation();
 		window.addEventListener("click", swallow, true);
 		setTimeout(() => window.removeEventListener("click", swallow, true), 0);
@@ -81,4 +96,5 @@ export function trackTabDrag<Target>(down: MouseEvent, drag: TabDrag<Target>) {
 	};
 	window.addEventListener("mousemove", move, true);
 	window.addEventListener("mouseup", up, true);
+	window.addEventListener("keydown", key, true);
 }
