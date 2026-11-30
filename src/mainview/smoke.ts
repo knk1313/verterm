@@ -1925,12 +1925,14 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Stopped half-way (Claude Code's Esc or time limit sends a signal): the hook takes its
 		// request away. Its home here is another one, so verTerm never answers and it is still waiting.
 		const trapCommand = [
-			// The interactive shell would take the "!" of $! as a history event.
-			`set +o histexpand 2>/dev/null; T=$(mktemp -d); mkdir -p "$T/.verterm/prompt-judge"; : > "$T/.verterm/prompt-judge/on"`,
+			`T=$(mktemp -d); mkdir -p "$T/.verterm/prompt-judge"; : > "$T/.verterm/prompt-judge/on"`,
 			`printf '%s' ${quote(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "止められるフックの依頼です。止められたら消えること" }))} | HOME="$T" TERM_PROGRAM=verTerm sh ${quote(script)} claude running & HOOK=$!`,
 			`sleep 1; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-before[/;s/$/]/'`,
 			`kill -TERM $HOOK; wait $HOOK 2>/dev/null; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-after[/;s/$/]/'; rm -rf "$T"`,
 		].join("; ");
+		// The interactive shell would take the "!" of $! as a history event (expanded as the line is read).
+		terminal.send("set +o histexpand 2>/dev/null; echo hist-off\r");
+		await until("history expansion off", () => terminal.output().includes("\nhist-off"), 5_000);
 		terminal.send(`${trapCommand}\r`);
 		await until("the stopped hook finished", () => /trap-after\[\d+\]/.test(terminal.output()), 15_000).catch((error: Error) => {
 			throw new Error(`${error.message}: ${JSON.stringify(terminal.output().slice(-400))}`);
