@@ -2197,6 +2197,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(events[event]?.some((entry) => entry.hooks?.some((hook) => /agent-hook\.sh'? codex \w+$/.test(hook.command ?? ""))), `hooks.json has no hook for ${event}`);
 		}
 		expect(events.Stop?.[0]?.hooks?.[0]?.command === "echo user-hook", "the user's own Stop hook was not kept first");
+		expect(!JSON.stringify(events).includes("/old/place/"), "a copy of the hook left elsewhere was not replaced");
+		// The same for Claude Code's settings (in memory): copies left elsewhere count as not registered, and are replaced.
+		const stale = await api.smokeStaleRegistrations();
+		const staleHooks = JSON.stringify(stale.hooks);
+		expect(!stale.hooksBefore && stale.hooksAfter && !staleHooks.includes("/.old/") && staleHooks.includes("echo user-hook"), `Claude Code hooks over stale copies: ${staleHooks}`);
+		expect(
+			!stale.statusBefore && stale.statusAfter && stale.statusLine.statusLine.command === "~/.verterm/claude-statusline.sh ~/.claude/my-line.sh",
+			`status line over a stale copy: ${JSON.stringify(stale.statusLine)}`,
+		);
 		// Codex just installed: no folder, no config.toml, no hooks.json yet.
 		const fresh = await api.smokeCodexHooks(true);
 		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
@@ -2269,7 +2278,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			paneB.send("\x03exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
-		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
 	});
 
 	await check("notifications", async () => {

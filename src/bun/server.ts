@@ -27,10 +27,11 @@ import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
-import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks } from "./agent-hooks";
+import { addClaudeHooks, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
+import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
@@ -447,6 +448,22 @@ export function startServer(options: ServerOptions) {
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));
 				}
+			}
+
+			case "/api/smoke/stale-registrations": {
+				// Claude Code's settings that run copies of the scripts left elsewhere by an
+				// earlier install, in memory only: nothing is read from or written to ~/.claude.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const stale = (state: string) => ({ hooks: [{ type: "command", command: `~/.old/agent-hook.sh claude ${state}` }] });
+				const hooks = {
+					hooks: { UserPromptSubmit: [stale("running")], Stop: [{ hooks: [{ type: "command", command: "echo user-hook" }, stale("done").hooks[0]] }] },
+				};
+				const hooksBefore = hooksRegisteredIn(hooks);
+				addClaudeHooks(hooks);
+				const statusLine = { statusLine: { type: "command", command: "~/.old/claude-statusline.sh ~/.claude/my-line.sh" } };
+				const statusBefore = statusLineRegisteredIn(statusLine);
+				addStatusLine(statusLine);
+				return json({ hooksBefore, hooksAfter: hooksRegisteredIn(hooks), hooks, statusBefore, statusAfter: statusLineRegisteredIn(statusLine), statusLine });
 			}
 
 			case "/api/smoke/scrollback": {
