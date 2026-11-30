@@ -23,6 +23,8 @@ const toRelative = (root: string, path: string) => relative(root, path).split(se
  * The file to build for `file` (absolute, inside `root`): the one its
  * `%!TEX root` comment names, else itself. Throws when the comment names a
  * file that is missing, is not a .tex file, or lies outside the folder.
+ * `root` is already resolved (RootRegistry keeps folders as their realpath),
+ * so it compares with the resolved `source` even through a symbolic link.
  */
 export async function texTarget(root: string, file: string): Promise<TexTarget> {
 	const head = (await readFile(file, "utf8")).slice(0, 8192);

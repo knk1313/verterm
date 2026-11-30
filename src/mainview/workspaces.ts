@@ -209,19 +209,21 @@ export class WorkspaceManager {
 
 	/**
 	 * Open a file tab in the focused pane, or bring it to the front if it is
-	 * already open. `at` scrolls to a line once the content is there.
+	 * already open. `at` scrolls to a line once the content is there. `files`:
+	 * the folder `path` is relative to, when not the workspace's current one
+	 * (a tab opened before the workspace followed a `cd`).
 	 */
-	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }): OpenedFile {
+	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }, files = workspace.files): OpenedFile {
 		const jump = (view: TabView) => {
 			if (at) view.goToLine?.(at.line, at.column, at.length);
 		};
-		const existing = workspace.layout.findByKey(fileKey(workspace.files.id, path));
+		const existing = workspace.layout.findByKey(fileKey(files.id, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
 			jump(existing);
 			return { view: existing, loaded: Promise.resolve() };
 		}
-		const { view, loaded } = this.createFileView(workspace, path);
+		const { view, loaded } = this.createFileView(workspace, path, files);
 		this.place(workspace, view);
 		void loaded.then(() => {
 			jump(view);
@@ -353,7 +355,7 @@ export class WorkspaceManager {
 		return {
 			boot: this.boot,
 			files,
-			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined),
+			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined, files),
 			changed: (view) => workspace.layout.refresh(view),
 			findFile: (target) => workspace.layout.findByKey(fileKey(files.id, target)),
 			openBesideOf: async (target, anchor) => {
