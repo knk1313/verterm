@@ -1936,6 +1936,17 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await api.saveConfig(boot.config);
 		api.claudeModel = async () => ({ id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", sessionId: null, at: Date.now() });
 		try {
+			// A prompt the task queue is about to type is judged already: it goes through untouched.
+			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
+			terminal.queue?.terminal.markJudged?.(queued);
+			await sleep(200);
+			await api.smokePromptRequest("4-4", { hook_event_name: "UserPromptSubmit", prompt: queued, cwd: boot.root.path });
+			terminal.send("printf '\\033]7777;verterm-prompt;4-4\\007'\r");
+			const fromQueue = await until("verTerm answered the queue's prompt", async () => {
+				const reply = await api.smokePromptReply("4-4");
+				return reply.answered ? reply : null;
+			}, 10_000);
+			expect(fromQueue.reply === "", `a prompt the queue sent was judged again: ${JSON.stringify(fromQueue.reply)}`);
 			const prompt = "echo smoke-resent-$((40+2)) # SMOKE-SWITCH の流れを確かめる";
 			await api.smokePromptRequest("2-2", { hook_event_name: "UserPromptSubmit", prompt, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;2-2\\007'\r");
@@ -1961,7 +1972,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {

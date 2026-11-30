@@ -76,7 +76,8 @@ if [ -n "$state" ] && [ -n "$tty" ]; then
 	{ printf '\\033]7777;verterm-agent;%s;%s;%s\\007' "$agent" "$state" "$transcript" > "$tty"; } 2>/dev/null
 fi
 judge="$HOME/.verterm/prompt-judge"
-if [ "$agent" = claude ] && [ "$TERM_PROGRAM" = verTerm ] && [ -n "$tty" ] && [ -f "$judge/on" ]; then
+# Interactive Claude Code only: \`claude -p\` (CLAUDE_CODE_ENTRYPOINT=sdk-cli) has no input box to send again from.
+if [ "$agent" = claude ] && [ "$TERM_PROGRAM" = verTerm ] && [ "\${CLAUDE_CODE_ENTRYPOINT:-cli}" = cli ] && [ -n "$tty" ] && [ -f "$judge/on" ]; then
 	case $input in
 	*'"hook_event_name":"UserPromptSubmit"'*)
 		id="$$-$(date +%s)"

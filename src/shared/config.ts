@@ -312,7 +312,9 @@ export type TerminalServerMessage =
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
-	| { type: "resize"; cols: number; rows: number };
+	| { type: "resize"; cols: number; rows: number }
+	/** The view is about to type this prompt, already judged (the task queue): let it through (src/bun/direct-prompt.ts). */
+	| { type: "judged"; prompt: string };
 
 export interface GitFileStatus {
 	path: string;

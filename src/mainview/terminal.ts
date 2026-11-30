@@ -473,6 +473,7 @@ export function createTerminalTab(
 					return view.status;
 				},
 				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
+				markJudged: (text) => send({ type: "judged", prompt: text }),
 			},
 			() => boot.config,
 		);

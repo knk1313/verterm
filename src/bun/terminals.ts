@@ -9,7 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { answerPrompt, PROMPT_JUDGE, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
+import { answerPrompt, JUDGED_MS, PROMPT_JUDGE, promptRequestWaiting, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
 import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
@@ -297,7 +297,8 @@ export function terminalSocketHandler(
 							const request = readPromptRequest(event.id, promptDir);
 							if (request === null) continue;
 							void answerPrompt(request, config, terminal.resent, judging).then((answer) => {
-								if (answer.reply === null) return;
+								// The hook gave up (and took its request away): too late to answer or to send again.
+								if (answer.reply === null || !promptRequestWaiting(event.id, promptDir)) return;
 								writePromptReply(event.id, answer.reply, promptDir);
 								if (answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
 							});
@@ -344,6 +345,9 @@ export function terminalSocketHandler(
 				session.write(parsed.data);
 			} else if (parsed.type === "resize") {
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
+			} else if (parsed.type === "judged" && typeof parsed.prompt === "string") {
+				const terminal = terminals.get(socket);
+				if (terminal) terminal.resent.current = { prompt: parsed.prompt.slice(0, 200_000), until: Date.now() + JUDGED_MS };
 			}
 		},
 		drain(socket) {

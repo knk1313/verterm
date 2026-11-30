@@ -10,7 +10,7 @@
 // Anything that goes wrong lets the prompt through as it is: the user's input
 // is never lost. POSIX only, like the hooks (docs/platforms.md).
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaudeModelReport, TaskModel, TaskVerdict, VertermConfig } from "../shared/config";
 import { sameText, skipJudging, switchTo } from "../shared/direct-prompt";
@@ -26,6 +26,8 @@ const JUDGE_TIMEOUT_MS = 20_000;
 const ANSWER_WITHIN_MS = 25_000;
 /** How long a prompt verTerm is about to send again is recognised. */
 const RESEND_MS = 60_000;
+/** How long a prompt the task queue is about to type is recognised as already judged. */
+export const JUDGED_MS = 60_000;
 const REQUEST_ID = /^\d{1,10}-\d{1,12}$/;
 
 /** Turn the hook's part on or off: it only asks while the flag file is there. */
@@ -143,6 +145,11 @@ export function readPromptRequest(id: string, dir = PROMPT_JUDGE): string | null
 	}
 }
 
+/** Is the hook still waiting for this answer? It removes its request when it gives up. */
+export function promptRequestWaiting(id: string, dir = PROMPT_JUDGE): boolean {
+	return REQUEST_ID.test(id) && existsSync(join(dir, `${id}.req`));
+}
+
 /** Hand the answer to the waiting hook, whole (it reads the file as soon as it exists). */
 export function writePromptReply(id: string, reply: string, dir = PROMPT_JUDGE) {
 	if (!REQUEST_ID.test(id)) return;
@@ -150,6 +157,8 @@ export function writePromptReply(id: string, reply: string, dir = PROMPT_JUDGE) 
 		const temporary = join(dir, `${id}.tmp`);
 		writeFileSync(temporary, reply, { mode: 0o600 });
 		renameSync(temporary, join(dir, `${id}.res`));
+		// The hook may have given up in between: then nobody reads it.
+		if (!existsSync(join(dir, `${id}.req`))) rmSync(join(dir, `${id}.res`), { force: true });
 	} catch (error) {
 		console.error("[verterm] could not answer the prompt hook:", error);
 	}

@@ -76,6 +76,8 @@ export interface QueueTerminal {
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
+	/** Tell verTerm's prompt hook that this text, about to be typed, is already judged (src/bun/direct-prompt.ts). */
+	markJudged?(text: string): void;
 }
 
 export class TaskQueue {
@@ -267,6 +269,8 @@ export class TaskQueue {
 		}
 		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
 		if (await this.switchModel(verdict.model, sessionId)) this.queueSwitched = true;
+		// Judged already: "直接の入力もモデルを選ぶ" must not judge it again and undo the queue's choice.
+		this.terminal.markJudged?.(promptFor(task));
 		this.terminal.paste(promptFor(task));
 		await sleep(150);
 		this.terminal.send("\r");
