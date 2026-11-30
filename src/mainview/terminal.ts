@@ -280,6 +280,9 @@ export function createTerminalTab(
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
 						break;
+					case "resend":
+						void view.queue?.resendDirect(message.prompt, message.model, message.reason);
+						break;
 					case "ready":
 						resolveReady(message.backend);
 						// The grid may have been resized while the socket was connecting.
@@ -470,6 +473,7 @@ export function createTerminalTab(
 					return view.status;
 				},
 				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
+				markJudged: (text) => send({ type: "judged", prompt: text }),
 			},
 			() => boot.config,
 		);

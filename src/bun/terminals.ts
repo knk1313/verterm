@@ -9,6 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
+import { answerPrompt, JUDGED_MS, PROMPT_JUDGE, promptRequestWaiting, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
 import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
@@ -42,6 +43,8 @@ interface Terminal {
 	reportedCwd: string | null;
 	status: TerminalStatus;
 	sentStatus: string;
+	/** The prompt this terminal's view is about to send again after switching the model. */
+	resent: { current: Resend | null };
 }
 
 /** How often to look at the shells while something is happening in a terminal. */
@@ -128,6 +131,10 @@ export function terminalSocketHandler(
 	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
+	/** Where verTerm's hook leaves prompts typed into Claude Code (a scratch folder in smoke runs). */
+	promptDir = PROMPT_JUDGE,
+	/** How prompts are judged: null shows sample data (no model is asked); smoke runs pass a stand-in. */
+	judging: PromptJudging | null = realJudging,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -267,6 +274,7 @@ export function terminalSocketHandler(
 					reportedCwd: null,
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
+					resent: { current: null },
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -285,6 +293,22 @@ export function terminalSocketHandler(
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
+						} else if (event.type === "prompt") {
+							const request = readPromptRequest(event.id, promptDir);
+							if (request === null) continue;
+							void answerPrompt(request, config, terminal.resent, judging).then((answer) => {
+								// The hook gave up (and took its request away): too late to answer or to send again,
+								// and nothing is being sent again, so other prompts are judged as usual.
+								if (answer.reply === null || !promptRequestWaiting(event.id, promptDir)) {
+									if (answer.resend) terminal.resent.current = null;
+									return;
+								}
+								// Sent again only when the hook took the "block": otherwise the prompt went through as it was.
+								const delivered = writePromptReply(event.id, answer.reply, promptDir);
+								if (delivered && answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
+								// A stop that nobody read: forget the prompt it was going to send again.
+								if (!delivered && answer.resend) terminal.resent.current = null;
+							});
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
@@ -328,6 +352,9 @@ export function terminalSocketHandler(
 				session.write(parsed.data);
 			} else if (parsed.type === "resize") {
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
+			} else if (parsed.type === "judged" && typeof parsed.prompt === "string") {
+				const terminal = terminals.get(socket);
+				if (terminal) terminal.resent.current = { prompt: parsed.prompt.slice(0, 200_000), until: Date.now() + JUDGED_MS };
 			}
 		},
 		drain(socket) {

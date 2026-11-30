@@ -15,7 +15,9 @@
 
 import type { AgentState, TaskContext, TaskModel, TaskVerdict, TerminalStatus, VertermConfig } from "../shared/config";
 import { skillCommand, TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
+import { isModel } from "../shared/direct-prompt";
 import { api } from "./api";
+import { toast } from "./overlay";
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
 
@@ -60,9 +62,7 @@ export function verdictLabel(verdict: TaskVerdict): string {
 	return [model, CONTEXT_NAMES[verdict.context], verdict.skill].filter(Boolean).join("・");
 }
 
-/** Does Claude Code's model id ("claude-sonnet-5-5") or name ("Sonnet 5.5") say it is `model`? */
-export const isModel = (report: { id: string | null; displayName: string | null }, model: TaskModel) =>
-	[report.id, report.displayName].some((name) => name?.toLowerCase().includes(model));
+export { isModel } from "../shared/direct-prompt";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -76,6 +76,8 @@ export interface QueueTerminal {
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
+	/** Tell verTerm's prompt hook that this text, about to be typed, is already judged (src/bun/direct-prompt.ts). */
+	markJudged?(text: string): void;
 }
 
 export class TaskQueue {
@@ -93,6 +95,8 @@ export class TaskQueue {
 	private lastSent = "";
 	/** The model the queue last switched the session to, if it did. */
 	private switchedTo: TaskModel | null = null;
+	/** The queue itself switched the model (a prompt typed by hand does not make it switch back). */
+	private queueSwitched = false;
 	private lastState: AgentState | null = null;
 	readonly panel: TaskQueuePanel;
 
@@ -263,16 +267,19 @@ export class TaskQueue {
 			await this.quiet(10_000);
 			sessionId = null;
 		}
-		await this.switchModel(verdict.model, sessionId);
+		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
+		if (await this.switchModel(verdict.model, sessionId)) this.queueSwitched = true;
+		// Judged already: "直接の入力もモデルを選ぶ" must not judge it again and undo the queue's choice.
+		this.terminal.markJudged?.(promptFor(task));
 		this.terminal.paste(promptFor(task));
 		await sleep(150);
 		this.terminal.send("\r");
 	}
 
-	/** Type `/model` and wait for the status line to report it. */
-	private async switchModel(model: TaskModel, sessionId: string | null) {
+	/** Type `/model` and wait for the status line to report it (`force`: even if the queue switched to it last). */
+	private async switchModel(model: TaskModel, sessionId: string | null, force = false): Promise<boolean> {
 		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
-		if (this.switchedTo === model) return;
+		if (!force && this.switchedTo === model) return false;
 		const cwd = this.terminal.status?.cwdPath;
 		if (!cwd) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
 		const since = Date.now();
@@ -283,7 +290,7 @@ export class TaskQueue {
 			const report = await api.claudeModel(cwd, since, sessionId).catch(() => null);
 			if (report?.id && isModel(report, model)) {
 				this.switchedTo = model;
-				return;
+				return true;
 			}
 		}
 		throw new Error(`モデルが ${MODEL_NAMES[model]} に切り替わったことを、ステータスラインで確かめられませんでした（使用量のパネルの「使用率を表示する」で登録します）`);
@@ -292,9 +299,45 @@ export class TaskQueue {
 	/** After the queue: back to the default model, since /model also changed it for new sessions. */
 	private async restoreModel() {
 		const model = this.config().queue.defaultModel;
+		if (!this.queueSwitched) return;
+		this.queueSwitched = false;
 		if (this.switchedTo === null || this.switchedTo === model) return;
 		this.switchedTo = null;
 		this.terminal.send(`/model ${model}\r`);
+	}
+
+	/**
+	 * A prompt typed into Claude Code that verTerm stopped to switch the model
+	 * first (src/bun/direct-prompt.ts). Claude Code puts a stopped prompt back
+	 * in its input box: clear the box, switch, and send the same text again.
+	 * The text is sent whatever happens, so what the user typed is never lost.
+	 */
+	async resendDirect(prompt: string, model: TaskModel, reason: string) {
+		// Not in the middle of a queued task being typed.
+		while (this.sending) await sleep(200);
+		this.sending = true;
+		let switched = true;
+		try {
+			// Claude Code redraws the stopped prompt into its box first.
+			await this.quiet(5_000);
+			// Ctrl+U clears one line of the box at a time (a pasted block counts as one).
+			this.terminal.send("\x15".repeat(prompt.split("\n").length + 2));
+			await sleep(200);
+			try {
+				await this.switchModel(model, this.terminal.status?.agentState?.sessionId ?? null, true);
+			} catch {
+				switched = false;
+			}
+			this.terminal.paste(prompt);
+			await sleep(150);
+			this.terminal.send("\r");
+		} finally {
+			this.sending = false;
+			this.changed();
+		}
+		if (switched) toast(`${MODEL_NAMES[model]} に切り替えて送りました（${reason}）`);
+		// /model may have been typed before the check failed: say what is known, not what model it ran on.
+		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。本文はそのまま送りました`, "error");
 	}
 
 	/** Wait until the terminal has printed nothing for a moment (a slash command finished), or `max` ms. */

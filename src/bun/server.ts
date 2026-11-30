@@ -28,7 +28,8 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
-import { addClaudeHooks, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
+import { realJudging, SMOKE_JUDGING } from "./direct-prompt";
+import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
@@ -49,6 +50,8 @@ export interface ServerOptions {
 	smoke: boolean;
 	/** Show fixed sample data instead of the user's own (smoke runs, screenshots). */
 	demo: boolean;
+	/** Where verTerm's hook leaves prompts typed into Claude Code (src/bun/direct-prompt.ts; a scratch folder in smoke runs). */
+	promptDir: string;
 	pickFolder: () => Promise<string | null>;
 	openExternal: (url: string) => void;
 	notify: (title: string, body: string) => void;
@@ -492,6 +495,29 @@ export function startServer(options: ServerOptions) {
 				return json(options.scrollback.inspect());
 			}
 
+			case "/api/smoke/prompt": {
+				// Stand in for the hook: leave a request (POST) or read the answer (GET), in the smoke run's own folder.
+				if (!options.smoke) return fail(404, "not found");
+				const id = query.get("id") ?? "";
+				if (!/^\d{1,10}-\d{1,12}$/.test(id)) return fail(400, "bad id");
+				if (isPost) {
+					await Bun.write(join(options.promptDir, `${id}.req`), await request.text());
+					return json({ ok: true });
+				}
+				const reply = Bun.file(join(options.promptDir, `${id}.res`));
+				return json({ answered: await reply.exists(), reply: (await reply.exists()) ? await reply.text() : null });
+			}
+
+			case "/api/smoke/prompt-hook": {
+				// verTerm's real hook script, in the smoke run's made-up home (<home>/.verterm/prompt-judge is promptDir), turned on.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const home = resolve(options.promptDir, "..", "..");
+				const script = join(home, ".verterm", "agent-hook.sh");
+				await installAgentHook(script);
+				await Bun.write(join(options.promptDir, "on"), "");
+				return json({ home, script });
+			}
+
 			case "/api/smoke/info-plist": {
 				// The running app's Info.plist (macOS): the usage descriptions scripts/mac-info-plist.mjs adds.
 				if (!options.smoke) return fail(404, "not found");
@@ -553,7 +579,7 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke),
+		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.smoke ? SMOKE_JUDGING : options.demo ? null : realJudging),
 	});
 
 	return {

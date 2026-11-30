@@ -101,6 +101,11 @@ export const api = {
 	/** Smoke runs only: what the running app's Info.plist says (macOS). */
 	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string }>("/api/smoke/info-plist"),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
+	/** Smoke runs only: stand in for verTerm's prompt hook (src/bun/direct-prompt.ts). */
+	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),
+	smokePromptReply: (id: string) => request<{ answered: boolean; reply: string | null }>("/api/smoke/prompt", { id }),
+	/** Smoke runs only: the real hook script in a made-up home, with prompt judging on. */
+	smokePromptHook: () => request<{ home: string; script: string }>("/api/smoke/prompt-hook", {}, post()),
 	/** Smoke runs only: register the agent hook with the made-up $CODEX_HOME of scripts/smoke.mjs (`fresh`: a folder inside it that does not exist yet). */
 	smokeCodexHooks: (fresh = false) =>
 		request<{ written: string[][]; registered: boolean; config: string; notify: unknown; hooks: { hooks?: Record<string, { hooks?: { command?: string }[] }[]> } }>("/api/smoke/codex-hooks", {}, post({ fresh })),
