@@ -82,6 +82,9 @@ if [ "$agent" = claude ] && [ "$TERM_PROGRAM" = verTerm ] && [ "\${CLAUDE_CODE_E
 	*'"hook_event_name":"UserPromptSubmit"'*)
 		id="$$-$(date +%s)"
 		if (umask 077 && printf '%s' "$input" > "$judge/$id.req") 2>/dev/null; then
+			# Stopped by Claude Code half-way (Esc, its own time limit): take the request away, so
+			# verTerm does not stop and send again a prompt the user already cancelled.
+			trap 'rm -f "$judge/$id.req" "$judge/$id.res" 2>/dev/null; exit 0' INT TERM HUP
 			{ printf '\\033]7777;verterm-prompt;%s\\007' "$id" > "$tty"; } 2>/dev/null
 			# Up to 30 s; without an answer the prompt goes through as it is.
 			tries=0

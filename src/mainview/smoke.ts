@@ -7,7 +7,7 @@
 
 import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel, type TerminalStatus } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -1895,15 +1895,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		// Sending it again: the box is cleared line by line, then the same text is typed and
 		// sent, even when the switch cannot be confirmed (no status line here).
 		const sent: string[] = [];
-		const resender = new TaskQueue(
-			{ el: document.createElement("div"), send: (text) => sent.push(`send:${text}`), paste: (text) => sent.push(`paste:${text}`), output: () => "", status: null, notify() {} },
-			() => boot.config,
-		);
+		const claudeStatus: TerminalStatus = { cwd: null, cwdPath: null, root: null, process: null, agent: "claude", busy: false, agentState: { agent: "claude", state: "running", since: Date.now() }, ports: [] };
+		const fakeTerminal = { el: document.createElement("div"), send: (text: string) => sent.push(`send:${text}`), paste: (text: string) => sent.push(`paste:${text}`), output: () => "", status: claudeStatus as TerminalStatus | null, notify() {} };
+		const resender = new TaskQueue(fakeTerminal, () => boot.config);
 		await resender.resendDirect("一行目\n二行目", "sonnet", "小さな修正");
 		expect(
 			JSON.stringify(sent) === JSON.stringify(["send:\x15\x15\x15\x15", "paste:一行目\n二行目", "send:\r"]),
 			`sending again typed ${JSON.stringify(sent)}`,
 		);
+		// Claude Code gone by then: nothing is typed (it would land in the shell).
+		sent.length = 0;
+		fakeTerminal.status = null;
+		await resender.resendDirect("一行目", "sonnet", "小さな修正");
+		expect(sent.length === 0, `sending again without Claude Code typed ${JSON.stringify(sent)}`);
 		// The hook's way in and out, with verTerm's real hook script in a made-up home: the
 		// prompt reaches verTerm through the terminal, and its answer reaches the hook.
 		if (isWindows) return "rules and resend checked; the hook is not used on Windows";
@@ -1918,6 +1922,23 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(hookMs < 10_000, `the hook waited ${hookMs} ms: verTerm did not answer it`);
 		const printed = terminal.output().split("hook-out[0]")[0]!.split("\n").at(-1) ?? "";
 		expect(!printed.includes("decision"), `the hook stopped a slash command: ${JSON.stringify(printed)}`);
+		// Stopped half-way (Claude Code's Esc or time limit sends a signal): the hook takes its
+		// request away. Its home here is another one, so verTerm never answers and it is still waiting.
+		const trapCommand = [
+			`T=$(mktemp -d); mkdir -p "$T/.verterm/prompt-judge"; : > "$T/.verterm/prompt-judge/on"`,
+			`printf '%s' ${quote(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "止められるフックの依頼です。止められたら消えること" }))} | HOME="$T" TERM_PROGRAM=verTerm sh ${quote(script)} claude running & HOOK=$!`,
+			`sleep 1; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-before[/;s/$/]/'`,
+			`kill -TERM $HOOK; wait $HOOK 2>/dev/null; ls "$T/.verterm/prompt-judge" | grep -c 'req$' | sed 's/^/trap-after[/;s/$/]/'; rm -rf "$T"`,
+		].join("; ");
+		// The interactive shell would take the "!" of $! as a history event (expanded as the line is read).
+		terminal.send("set +o histexpand 2>/dev/null; echo hist-off\r");
+		await until("history expansion off", () => terminal.output().includes("\nhist-off"), 5_000);
+		terminal.send(`${trapCommand}\r`);
+		await until("the stopped hook finished", () => /trap-after\[\d+\]/.test(terminal.output()), 15_000).catch((error: Error) => {
+			throw new Error(`${error.message}: ${JSON.stringify(terminal.output().slice(-400))}`);
+		});
+		const trapOut = terminal.output();
+		expect(trapOut.includes("trap-before[1]") && trapOut.includes("trap-after[0]"), `a hook stopped half-way left its request: ${JSON.stringify(trapOut.match(/trap-(before|after)\[\d+\]/g))}`);
 		// A request the hook left, answered through the escape sequence alone.
 		await api.smokePromptRequest("1-1", { hook_event_name: "UserPromptSubmit", prompt: "はい", cwd: boot.root.path });
 		terminal.send("printf '\\033]7777;verterm-prompt;1-1\\007'\r");
@@ -1954,6 +1975,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 				return reply.answered ? reply : null;
 			}, 10_000);
 			expect(fromQueue.reply === "", `a prompt the queue sent was judged again: ${JSON.stringify(fromQueue.reply)}`);
+			// The queue sees Claude Code running here (a shell's prompt would clear a reported state),
+			// so it sends the prompt again; the shell then runs it.
+			const queueTerminal = terminal.queue!.terminal;
+			Object.defineProperty(queueTerminal, "status", {
+				configurable: true,
+				get: () => ({ ...(terminal.status ?? { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, ports: [] }), agentState: { agent: "claude", state: "waiting", since: 0 } }),
+			});
 			const prompt = "echo smoke-resent-$((40+2)) # SMOKE-SWITCH の流れを確かめる";
 			await api.smokePromptRequest("2-2", { hook_event_name: "UserPromptSubmit", prompt, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;2-2\\007'\r");
@@ -1975,11 +2003,12 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			}, 10_000);
 			expect(meanwhile.reply === "", `a prompt arriving while one was being sent again was stopped too: ${JSON.stringify(meanwhile.reply)}`);
 		} finally {
+			if (terminal.queue) Object.defineProperty(terminal.queue.terminal, "status", { configurable: true, get: () => terminal.status });
 			api.claudeModel = readModel;
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a hook stopped half-way takes its request away, claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {
