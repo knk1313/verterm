@@ -2076,6 +2076,19 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			})
 			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
 		expect(thinned.length === 0, `text in the selected workspace row is not full ${onAccent}: ${thinned.join(", ")}`);
+		// What is on screen, not only the formula: a link is drawn in the readable accent.
+		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
+		const probe = document.body.appendChild(document.createElement("button"));
+		probe.className = "link";
+		probe.textContent = "probe";
+		const [lr, lg, lb] = (getComputedStyle(probe).color.match(/[\d.]+/g) ?? []).map(Number);
+		probe.remove();
+		const linkColor = `#${[lr, lg, lb].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}`;
+		const theme = boot.config.theme;
+		expect(
+			linkColor === accentText && accentText === readableOn(theme.accent, [theme.background, theme.surface, theme.surfaceRaised]).toLowerCase(),
+			`a link is drawn in ${linkColor}, not the readable accent ${accentText}`,
+		);
 		expect(document.querySelector(".toasts")?.getAttribute("role") === "status", "toasts are not a live region");
 		done.push("muted text, text on and in the accent >= 4.5:1; selected workspace text not thinned");
 		return done.join("; ");

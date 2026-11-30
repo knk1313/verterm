@@ -435,7 +435,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 .tex-issues { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; font: var(--font-xs)/1.6 var(--mono); }
 .tex-issues[hidden] { display: none; }
 .tex-issue { display: block; padding: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
-button.tex-issue { color: var(--accent); }
+button.tex-issue { color: var(--accent-text); }
 
 /* ── Find bar (previews) ──────────────────────────── */
 /* .viewer is a .tab-view (position: absolute; inset: 0), which already anchors the bar. */
