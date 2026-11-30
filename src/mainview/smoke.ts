@@ -1936,6 +1936,13 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		await api.saveConfig(boot.config);
 		api.claudeModel = async () => ({ id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", sessionId: null, at: Date.now() });
 		try {
+			// claude -p has no input box to send a prompt again from: the hook does not ask there
+			// (Claude Code tells hooks CLAUDE_CODE_ENTRYPOINT=sdk-cli), even for a prompt that would switch.
+			const printInput = JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "smoke-session", cwd: boot.root.path, prompt: "claude -p で送った SMOKE-SWITCH の本文です" });
+			terminal.send(`printf '%s' ${quote(printInput)} | HOME=${quote(home)} TERM_PROGRAM=verTerm CLAUDE_CODE_ENTRYPOINT=sdk-cli sh ${quote(script)} claude running; echo "print-hook[$?]"\r`);
+			await until("the hook under claude -p finished", () => terminal.output().includes("print-hook[0]"), 10_000);
+			const printOut = terminal.output().split("print-hook[0]")[0]!.split("\n").at(-1) ?? "";
+			expect(!printOut.includes("decision"), `the hook asked verTerm under claude -p: ${JSON.stringify(printOut)}`);
 			// A prompt the task queue is about to type is judged already: it goes through untouched.
 			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
 			terminal.queue?.terminal.markJudged?.(queued);
@@ -1972,7 +1979,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}
-		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
+		return `skipped prompts, when to switch, sending again (box cleared, text kept), the real hook script's round trip through the terminal (${hookMs} ms), claude -p not judged, a prompt from the task queue let through as judged, and a prompt stopped, switched and sent again`;
 	});
 
 	await check("quick-open", async () => {

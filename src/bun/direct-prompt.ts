@@ -10,7 +10,7 @@
 // Anything that goes wrong lets the prompt through as it is: the user's input
 // is never lost. POSIX only, like the hooks (docs/platforms.md).
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaudeModelReport, TaskModel, TaskVerdict, VertermConfig } from "../shared/config";
 import { sameText, skipJudging, switchTo } from "../shared/direct-prompt";
@@ -33,6 +33,14 @@ const REQUEST_ID = /^\d{1,10}-\d{1,12}$/;
 /** Turn the hook's part on or off: it only asks while the flag file is there. */
 export function syncPromptJudge(config: VertermConfig, dir = PROMPT_JUDGE) {
 	if (process.platform === "win32") return;
+	// Requests and answers left over (a hook or verTerm that stopped half-way): they hold prompts in full.
+	try {
+		for (const name of readdirSync(dir)) {
+			if (/\.(req|res|tmp)$/.test(name) && Date.now() - statSync(join(dir, name)).mtimeMs > 60_000) rmSync(join(dir, name), { force: true });
+		}
+	} catch {
+		// No folder yet.
+	}
 	try {
 		if (config.queue.directJudge) {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -150,16 +158,21 @@ export function promptRequestWaiting(id: string, dir = PROMPT_JUDGE): boolean {
 	return REQUEST_ID.test(id) && existsSync(join(dir, `${id}.req`));
 }
 
-/** Hand the answer to the waiting hook, whole (it reads the file as soon as it exists). */
-export function writePromptReply(id: string, reply: string, dir = PROMPT_JUDGE) {
-	if (!REQUEST_ID.test(id)) return;
+/** Hand the answer to the waiting hook, whole (it reads the file as soon as it exists). True if the hook was still there to read it. */
+export function writePromptReply(id: string, reply: string, dir = PROMPT_JUDGE): boolean {
+	if (!REQUEST_ID.test(id)) return false;
 	try {
 		const temporary = join(dir, `${id}.tmp`);
 		writeFileSync(temporary, reply, { mode: 0o600 });
 		renameSync(temporary, join(dir, `${id}.res`));
 		// The hook may have given up in between: then nobody reads it.
-		if (!existsSync(join(dir, `${id}.req`))) rmSync(join(dir, `${id}.res`), { force: true });
+		if (!existsSync(join(dir, `${id}.req`))) {
+			rmSync(join(dir, `${id}.res`), { force: true });
+			return false;
+		}
+		return true;
 	} catch (error) {
 		console.error("[verterm] could not answer the prompt hook:", error);
+		return false;
 	}
 }

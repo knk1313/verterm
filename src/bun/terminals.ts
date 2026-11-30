@@ -299,8 +299,11 @@ export function terminalSocketHandler(
 							void answerPrompt(request, config, terminal.resent, judging).then((answer) => {
 								// The hook gave up (and took its request away): too late to answer or to send again.
 								if (answer.reply === null || !promptRequestWaiting(event.id, promptDir)) return;
-								writePromptReply(event.id, answer.reply, promptDir);
-								if (answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
+								// Sent again only when the hook took the "block": otherwise the prompt went through as it was.
+								const delivered = writePromptReply(event.id, answer.reply, promptDir);
+								if (delivered && answer.resend && !socket.data.closed) send(socket, { type: "resend", ...answer.resend });
+								// A stop that nobody read: forget the prompt it was going to send again.
+								if (!delivered && answer.resend) terminal.resent.current = null;
 							});
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
