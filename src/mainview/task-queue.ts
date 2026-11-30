@@ -320,6 +320,11 @@ export class TaskQueue {
 		try {
 			// Claude Code redraws the stopped prompt into its box first.
 			await this.quiet(5_000);
+			// Claude Code ended meanwhile: typing /model and the text would go to the shell.
+			if (this.terminal.status?.agentState?.agent !== "claude") {
+				toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
+				return;
+			}
 			// Ctrl+U clears one line of the box at a time (a pasted block counts as one).
 			this.terminal.send("\x15".repeat(prompt.split("\n").length + 2));
 			await sleep(200);
