@@ -10,8 +10,6 @@
 //                                       an agent's hook reporting its state
 //                                       (running / waiting / done / exit; verTerm's own),
 //                                       with the session transcript's path when the hook knows it
-//                                       "green-agent" is the same report from a hook
-//                                       script written before the app was renamed
 
 export type OscEvent =
 	| { type: "notify"; title: string; body: string }
@@ -21,8 +19,8 @@ export type OscEvent =
 const ESC = 0x1b;
 const BEL = 0x07;
 const MAX_PAYLOAD = 4096;
-/** The agent report's marker; "green-agent" is still printed by ~/.green/agent-hook.sh registered before the rename. */
-const AGENT_KINDS = ["verterm-agent", "green-agent"];
+/** The agent report's marker. */
+const AGENT_MARKER = "verterm-agent";
 
 function interpret(payload: string): OscEvent | null {
 	const separator = payload.indexOf(";");
@@ -51,7 +49,7 @@ function interpret(payload: string): OscEvent | null {
 	}
 	if (code === "7777") {
 		const [kind, agent = "", state = "", ...path] = rest.split(";");
-		if (!AGENT_KINDS.includes(kind ?? "") || !/^[\w.-]{1,24}$/.test(agent)) return null;
+		if (kind !== AGENT_MARKER || !/^[\w.-]{1,24}$/.test(agent)) return null;
 		if (state !== "running" && state !== "waiting" && state !== "done" && state !== "exit") return null;
 		// Only a path is taken here; agent-transcript.ts decides whether to read it.
 		// POSIX paths only: the hook script that sends one is not installed on Windows.

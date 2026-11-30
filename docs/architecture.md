@@ -28,7 +28,7 @@ src/bun/                 メインプロセス（Bun）
   settings.ts            設定とセッションの読み書き
   scrollback.ts          ターミナルの文字の保存（~/.verterm/scrollback、本人だけが読める権限）と削除
   log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
-  verterm-home.ts        ~/.verterm の場所、~/.green からの引き継ぎ、そこに置くスクリプトの書き込み
+  verterm-home.ts        ~/.verterm の場所、そこに置くスクリプトの書き込み
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
   files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除

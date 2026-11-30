@@ -9,9 +9,6 @@
 // Smoke runs must not touch any of them: the functions that read or write a
 // file take `pristine`, except loadSession / saveSession, whose callers
 // (src/bun/index.ts) decide, since VERTERM_WORKSPACE also turns them off.
-//
-// The app used to be called Green: ~/.green is copied to ~/.verterm once at
-// launch (migrateLegacyHome in verterm-home.ts) before any of this is read.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -113,8 +110,8 @@ export function saveUserConfig(path: string, overrides: unknown) {
 	writeFileAtomic(path, `${JSON.stringify(overrides, null, "\t")}\n`);
 }
 
-/** $VERTERM_WORKSPACE, else $GREEN_WORKSPACE (its name before the app was renamed, still honoured for now). */
-export const workspaceFromEnv = process.env.VERTERM_WORKSPACE || process.env.GREEN_WORKSPACE || undefined;
+/** $VERTERM_WORKSPACE, if set. */
+export const workspaceFromEnv = process.env.VERTERM_WORKSPACE || undefined;
 
 /**
  * First existing of: $VERTERM_WORKSPACE, config.workspace, else the home

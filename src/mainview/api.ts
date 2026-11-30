@@ -102,6 +102,16 @@ export const api = {
 	/** Smoke runs only: register the agent hook with the made-up $CODEX_HOME of scripts/smoke.mjs (`fresh`: a folder inside it that does not exist yet). */
 	smokeCodexHooks: (fresh = false) =>
 		request<{ written: string[][]; registered: boolean; config: string; notify: unknown; hooks: { hooks?: Record<string, { hooks?: { command?: string }[] }[]> } }>("/api/smoke/codex-hooks", {}, post({ fresh })),
+	/** Smoke runs only: register over Claude Code settings (in memory) that run copies of the scripts left elsewhere. */
+	smokeStaleRegistrations: () =>
+		request<{
+			hooksBefore: boolean;
+			hooksAfter: boolean;
+			hooks: { hooks: Record<string, { hooks?: { command?: string }[] }[]> };
+			statusBefore: boolean;
+			statusAfter: boolean;
+			statusLine: { statusLine: { command: string } };
+		}>("/api/smoke/stale-registrations", {}, post()),
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),

@@ -25,9 +25,3 @@
 ```
 
 ターミナルの文字そのものを緑にしたいときは、`terminal.foreground` に色を指定します。
-
-## 旧名（Green）からの引き継ぎ
-
-このアプリは以前 Green という名前で、設定と状態を `~/.green` に置いていました。起動したときに `~/.verterm` がなく `~/.green` があれば、`~/.green` の中身を `~/.verterm` にコピーします。`~/.green` は消さずに残します。コピーした `config.json` のテーマが旧名の `green` なら、`verterm` に直します。スモークテストでは引き継ぎをしません。
-
-Claude Code に登録したスクリプト（ステータスラインとフック）が `~/.green` のままのときは、未登録として扱います。使用量のパネルの「使用率を表示する」と、設定の「Claude Code の状態」の「登録する」を押すと、`~/.claude/settings.json` の中の `~/.green/...` のパスを `~/.verterm/...` に置き換えます。項目は増やしません。押すまでの間も、古いフックからの状態の報告は受け付けます。環境変数 `GREEN_WORKSPACE` も、当面は `VERTERM_WORKSPACE` と同じに扱います（両方あれば `VERTERM_WORKSPACE` が優先です）。

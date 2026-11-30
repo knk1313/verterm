@@ -37,7 +37,7 @@ cmux から移行するときは、まず日本語入力・クリップボード
 | Claude／Codex／Copilot の使用量 | `bun/usage/{index,claude,codex,copilot,logs}.ts`、`mainview/usage.ts` | `usage`。表示・応答。各サービスの実アカウントを使う E2E なし | Claude のステータスライン登録なし。ローカルログ経路と gh 経路あり |
 | 内蔵ブラウザー・端末リンク | `mainview/viewers/browser.ts`、`mainview/{terminal-links,workspaces}.ts`、`bun/server.ts` | `browser`、`terminal-links` | 共通経路。外部サイトを網羅した検査なし |
 | ツリー・ファイル検索・プレビュー／編集・Git | `mainview/{explorer,search-panel,git-panel,watcher,palette}.ts`、`mainview/viewers/`、`bun/{files,roots,git,git-repo,run}.ts` | `explorer`、`file-ops`、`access-control`、`open-beside`、`encoding`、`markdown`、`pdf`、`edit`、`find-in-file`、`quick-open`、`search`、`git` | 共通経路。シンボリックリンク検査は省略。git が必要 |
-| パレット・設定・テーマ・キー変更・旧名移行 | `mainview/{index,palette,shortcuts,zoom,theme}.ts`、`mainview/settings/`、`shared/{config,themes,color}.ts`、`bun/{settings,verterm-home}.ts`、`verterm.config.ts` | `keyboard`、`settings`、`accessibility`。旧名移行はスモーク対象外 | 共通経路。Cmd 系を Ctrl+Shift 系へ変換し、OS 用の固定キーもある |
+| パレット・設定・テーマ・キー変更 | `mainview/{index,palette,shortcuts,zoom,theme}.ts`、`mainview/settings/`、`shared/{config,themes,color}.ts`、`bun/{settings,verterm-home}.ts`、`verterm.config.ts` | `keyboard`、`settings`、`accessibility` | 共通経路。Cmd 系を Ctrl+Shift 系へ変換し、OS 用の固定キーもある |
 | 起動・ビルド、更新 | `bun/index.ts`、`electrobun.config.ts`、`.github/workflows/ci.yml` | `app-launch`、`startup`。起動時間・メモリ計測なし | macOS／Windows に CI ジョブ。Linux での動作および自動更新は未確認・実装なし |
 
 ## 7製品の比較
