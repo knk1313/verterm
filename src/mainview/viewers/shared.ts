@@ -13,6 +13,13 @@ export interface ViewerContext {
 	openFile(path: string, line?: number): void;
 	/** The tab's title or dirty state changed and its strip must be redrawn. */
 	changed(view: TabView): void;
+	/** The open tab of a file of the same root, if any. */
+	findFile(path: string): TabView | null;
+	/**
+	 * Open a file of the same root next to `anchor` without covering it (or,
+	 * with preview.openBeside off, as an ordinary tab); resolves once it is loaded.
+	 */
+	openBesideOf(path: string, anchor: TabView): Promise<TabView>;
 }
 
 /** Tab identity for a file: the same path in two roots is two different tabs. */

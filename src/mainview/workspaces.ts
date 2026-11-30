@@ -209,19 +209,21 @@ export class WorkspaceManager {
 
 	/**
 	 * Open a file tab in the focused pane, or bring it to the front if it is
-	 * already open. `at` scrolls to a line once the content is there.
+	 * already open. `at` scrolls to a line once the content is there. `files`:
+	 * the folder `path` is relative to, when not the workspace's current one
+	 * (a tab opened before the workspace followed a `cd`).
 	 */
-	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }): OpenedFile {
+	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }, files = workspace.files): OpenedFile {
 		const jump = (view: TabView) => {
 			if (at) view.goToLine?.(at.line, at.column, at.length);
 		};
-		const existing = workspace.layout.findByKey(fileKey(workspace.files.id, path));
+		const existing = workspace.layout.findByKey(fileKey(files.id, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
 			jump(existing);
 			return { view: existing, loaded: Promise.resolve() };
 		}
-		const { view, loaded } = this.createFileView(workspace, path);
+		const { view, loaded } = this.createFileView(workspace, path, files);
 		this.place(workspace, view);
 		void loaded.then(() => {
 			jump(view);
@@ -232,9 +234,8 @@ export class WorkspaceManager {
 	}
 
 	/** Build a file tab and start loading it (the caller puts it in a pane). */
-	private createFileView(workspace: Workspace, path: string): OpenedFile {
-		const files = workspace.files;
-		const view = createFileTab(path, this.viewerContext(workspace));
+	private createFileView(workspace: Workspace, path: string, files = workspace.files): OpenedFile {
+		const view = createFileTab(path, this.viewerContext(workspace, files));
 		const loaded = (async () => {
 			try {
 				await view.reload?.();
@@ -349,12 +350,21 @@ export class WorkspaceManager {
 		};
 	}
 
-	private viewerContext(workspace: Workspace): ViewerContext {
+	/** `files`: the folder the tab was opened from, which stays its own when the workspace follows `cd`. */
+	private viewerContext(workspace: Workspace, files = workspace.files): ViewerContext {
 		return {
 			boot: this.boot,
-			files: workspace.files,
-			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined),
+			files,
+			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined, files),
 			changed: (view) => workspace.layout.refresh(view),
+			findFile: (target) => workspace.layout.findByKey(fileKey(files.id, target)),
+			openBesideOf: async (target, anchor) => {
+				const { view, loaded } = this.createFileView(workspace, target, files);
+				if (this.boot.config.preview.openBeside) workspace.layout.openBesideOf(view, anchor);
+				else workspace.layout.open(view);
+				await loaded;
+				return view;
+			},
 		};
 	}
 

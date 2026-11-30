@@ -32,6 +32,8 @@ export interface PdfTab extends TabView {
 	finder: FindBar;
 	goToPage(page: number): void;
 	currentPage(): number;
+	/** Show over the pages that a newer version is being made (the one shown may be out of date). */
+	setUpdating(updating: boolean): void;
 }
 
 /**
@@ -145,6 +147,28 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		zoomInfo.textContent = `${Math.round(scale() * 100)}%`;
 	};
 
+	/**
+	 * Where the middle of the view is: which page, how far down it (0..1), and
+	 * how far across the pages. Kept through a re-layout (zoom, reload), so the
+	 * same spot stays in the middle even when page sizes change.
+	 */
+	const viewAnchor = () => {
+		const middle = scroller.scrollTop + scroller.clientHeight / 2;
+		const index = Math.max(0, currentPage() - 1);
+		const slot = slots[index];
+		const down = slot && slot.offsetHeight > 0 ? (middle - slot.offsetTop) / slot.offsetHeight : 0;
+		const across = scroller.scrollWidth > 0 ? (scroller.scrollLeft + scroller.clientWidth / 2) / scroller.scrollWidth : 0.5;
+		// Not clamped to 0..1: the middle may be in the gap between two pages, and stays there.
+		return { index, down, across };
+	};
+
+	const restoreAnchor = (anchor: ReturnType<typeof viewAnchor>) => {
+		const slot = slots[Math.min(anchor.index, slots.length - 1)];
+		if (!slot) return;
+		scroller.scrollTop = slot.offsetTop + anchor.down * slot.offsetHeight - scroller.clientHeight / 2;
+		scroller.scrollLeft = anchor.across * scroller.scrollWidth - scroller.clientWidth / 2;
+	};
+
 	const goToPage = (page: number) => {
 		const slot = slots[Math.max(1, Math.min(page, slots.length)) - 1];
 		if (slot) scroller.scrollTop = slot.offsetTop - 12;
@@ -183,7 +207,7 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	const layout = () => {
 		if (!doc || scroller.clientWidth === 0) return;
 		const mine = ++generation;
-		const keepPage = slots.length ? currentPage() : 1;
+		const anchor = slots.length ? viewAnchor() : null;
 		laidOutWidth = scroller.clientWidth;
 		observer?.disconnect();
 		wanted.clear();
@@ -217,7 +241,8 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			return slot;
 		});
 		scroller.replaceChildren(...slots);
-		goToPage(keepPage);
+		if (anchor) restoreAnchor(anchor);
+		else goToPage(1);
 		for (const slot of slots) observer.observe(slot);
 		showPosition();
 	};
@@ -262,6 +287,8 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		),
 		scroller,
 	);
+	const updating = h("div.pdf-updating", { hidden: true, role: "status" }, "更新中…");
+	el.append(updating);
 
 	// Find needs the text of every page, not just the ones scrolled into view.
 	const finder = createFindBar(el, () => scroller, {
@@ -284,6 +311,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		finder,
 		goToPage,
 		currentPage,
+		setUpdating(on) {
+			updating.hidden = !on;
+		},
 		find: () => finder.open(),
 		zoom(direction) {
 			if (direction === 0) {

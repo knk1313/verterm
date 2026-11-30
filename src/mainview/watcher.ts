@@ -39,7 +39,7 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 			for (const view of workspace.layout.visibleViews()) {
 				// Diffs have no single mtime to watch; re-read them on the slow beat.
 				if (view.kind === "diff" && slow) await view.reload?.().catch(() => {});
-				if (!view.path || !view.reload || view.mtimeMs === undefined) continue;
+				if (!view.path || !view.reload || view.mtimeMs === undefined || view.holdReload) continue;
 				// A tab belongs to the folder it was opened from, which is not
 				// necessarily the workspace's current one (the workspace follows `cd`).
 				const owner = view.rootId;

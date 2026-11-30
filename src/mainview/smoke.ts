@@ -13,9 +13,11 @@ import { init, Terminal } from "ghostty-web";
 import { api, ConflictError } from "./api";
 import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./task-queue";
 import { parseVerdict } from "../shared/task-verdict";
+import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
+import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
@@ -23,7 +25,8 @@ import { attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
-import { decodeText } from "./viewers/shared";
+import { decodeText, fileKey } from "./viewers/shared";
+import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
@@ -2847,9 +2850,155 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		return `${sizes.length} window sizes x ${arrangements.length} column widths with ${first.layout.paneCount} panes: nothing leaves its box, no sideways scroll, terminal grids match their panes`;
 	});
 
+	await check("tex-build", async () => {
+		// Reading a LuaLaTeX .log: the error in the \input file, warnings with their lines.
+		const log = [
+			"This is LuaHBTeX, Version 1.17.0 (TeX Live 2024)",
+			"(./main.tex",
+			"(/usr/local/texlive/2024/texmf-dist/tex/latex/base/article.cls",
+			"(/usr/local/texlive/2024/texmf-dist/tex/latex/base/size10.clo))",
+			"(./chapter.tex",
+			"! Undefined control sequence.",
+			"l.3 \\foo",
+			"",
+			")",
+			"LaTeX Warning: Reference `sec:x' on page 1 undefined on input line 12.",
+			"",
+			"Package hyperref Warning: Token not allowed in a PDF string (Unicode):",
+			"(hyperref)                removing `math shift' on input line 20.",
+			"",
+			"Overfull \\hbox (12.3pt too wide) in paragraph at lines 30--32",
+			"[]\\TU/lmr/m/n/10 text|",
+			"",
+			")",
+		].join("\n");
+		const parsed = parseTexLog(log);
+		expect(
+			parsed.errors.length === 1 && parsed.errors[0]!.file === "./chapter.tex" && parsed.errors[0]!.line === 3 && parsed.errors[0]!.message === "Undefined control sequence",
+			`the error was read as ${JSON.stringify(parsed.errors)}`,
+		);
+		const lines = parsed.warnings.map((warning) => `${warning.file}:${warning.line}`).join(", ");
+		expect(lines === "./main.tex:12, ./main.tex:20, ./main.tex:30", `the warnings were read as ${lines}`);
+		expect(parsed.warnings[1]!.message.includes("removing `math shift'"), "a warning's continuation line was lost");
+		const args = splitCommand(`latexmk -lualatex "my dir/a b" c\\ d 'e f'`);
+		expect(JSON.stringify(args) === JSON.stringify(["latexmk", "-lualatex", "my dir/a b", "c d", "e f"]), `the command was split as ${JSON.stringify(args)}`);
+		const windowsPath = splitCommand(String.raw`C:\texlive\bin\lualatex.exe -synctex=1 "C:\My Files\run.cmd"`);
+		expect(
+			JSON.stringify(windowsPath) === JSON.stringify([String.raw`C:\texlive\bin\lualatex.exe`, "-synctex=1", String.raw`C:\My Files\run.cmd`]),
+			`a Windows path was split as ${JSON.stringify(windowsPath)}`,
+		);
+		expect(texRootComment("% !TeX root = ../main.tex\n\\section{x}") === "../main.tex" && texRootComment("\\section{x}") === null, "the %!TEX root comment was not read");
+		// The build itself needs a stand-in for TeX (CI has none): a sh script.
+		if (isWindows) return "log, command line and %!TEX root read; the build is not run on Windows (its stand-in for TeX is a sh script)";
+
+		const command = boot.config.tex.command;
+		const opened: TabView[] = [];
+		try {
+			boot.config.tex.command = "sh fake-tex.sh";
+			await api.saveConfig(boot.config);
+			await files.fs({ op: "create-dir", path: "smoke-tex" });
+			// Takes a second, so "updating" can be seen. "BROKEN" in the chapter fails the build.
+			await files.writeText(
+				"smoke-tex/fake-tex.sh",
+				'sleep 1\nname="${1%.tex}"\nif grep -q BROKEN chapter.tex; then cp error.log.txt "$name.log"; exit 1; fi\ncp ../sample.pdf "$name.pdf" && cp ok.log.txt "$name.log"\n',
+			);
+			await files.writeText("smoke-tex/ok.log.txt", "(./main.tex (./chapter.tex\nLaTeX Warning: Reference `smoke' on page 1 undefined on input line 2.\n\n))\n");
+			await files.writeText("smoke-tex/error.log.txt", "(./main.tex (./chapter.tex\n! Undefined control sequence.\nl.3 \\BROKEN\n\n))\n");
+			await files.writeText("smoke-tex/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n");
+			const good = "%!TEX root = main.tex\nSee \\ref{smoke}.\nText.\n";
+			await files.writeText("smoke-tex/chapter.tex", good);
+			const tex = (await open("smoke-tex/chapter.tex")) as TextTab;
+			opened.push(tex);
+			expect(tex.tex, "a .tex tab has no build");
+			const build = tex.tex;
+			const settle = (what: string) => withTimeout(build.settled(), 30_000, what);
+
+			// The first build opens the PDF beside the editor, which keeps the focus.
+			await tex.save?.();
+			await settle("first build");
+			const pdf = (await until("the PDF opened beside", () => layout.findByKey(fileKey(files.id, "smoke-tex/main.pdf")), 5000).catch(() => {
+				throw new Error(`the PDF did not open after the first build (banner: "${build.banner.textContent}")`);
+			})) as PdfTab;
+			opened.push(pdf);
+			expect(layout.visibleViews().includes(tex) && layout.visibleViews().includes(pdf), "the PDF covered the editor");
+			expect(layout.activeView === tex, `the focus moved off the editor to ${layout.activeView?.title}`);
+			await withTimeout(pdf.firstPage, 40_000, "the built PDF's first page");
+			const banner = build.banner;
+			const title = () => banner.querySelector(".tex-banner-title")?.textContent ?? "";
+			expect(!banner.hidden && banner.classList.contains("warnings") && title() === "警告 1 件", `the warnings banner shows "${title()}"`);
+			const toggle = [...banner.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "一覧を開く");
+			expect(toggle, "the warnings banner has no button to open the list");
+			toggle.click();
+			const row = banner.querySelector<HTMLButtonElement>("button.tex-issue");
+			expect(row && !row.closest<HTMLElement>(".tex-issues")!.hidden && row.textContent!.startsWith("2 行目"), `the warning row reads "${row?.textContent}"`);
+			row.click();
+			const activeLine = () => tex.el.querySelector(".cm-activeLine")?.textContent ?? "";
+			await until("the warning took the cursor to its line", () => activeLine().startsWith("See"), 5000);
+			await shot("tex-warnings");
+
+			// A failed build keeps the PDF as it was (not reloaded) and says where it failed.
+			const scroller = pdf.el.querySelector<HTMLElement>(".pdf-view")!;
+			// Zoom in until it scrolls (the panes left by earlier checks can be small).
+			for (let step = 0; step < 12 && scroller.scrollHeight <= scroller.clientHeight + 200; step++) {
+				const before = scroller.scrollHeight;
+				pdf.zoom?.(1);
+				await until("zoom in", () => scroller.scrollHeight > before, 5000).catch(() => {});
+			}
+			await until("the PDF can scroll", () => scroller.scrollHeight > scroller.clientHeight + 200, 5000).catch(() => {
+				const page = pdf.el.querySelector<HTMLElement>(".pdf-page");
+				throw new Error(
+					`the PDF cannot scroll: view ${scroller.clientWidth}x${scroller.clientHeight}, content ${scroller.scrollHeight}, ${pdf.el.querySelectorAll(".pdf-page").length} pages of ${page?.offsetWidth}x${page?.offsetHeight}, window ${innerWidth}x${innerHeight}, panes ${layout.paneCount}`,
+				);
+			});
+			scroller.scrollTop = Math.round((scroller.scrollHeight - scroller.clientHeight) / 2);
+			const scrolled = scroller.scrollTop;
+			const oldPage = pdf.el.querySelector<HTMLElement>(".pdf-page")!;
+			tex.setText(`${good}\\BROKEN\n`);
+			await tex.save?.();
+			const updating = pdf.el.querySelector<HTMLElement>(".pdf-updating")!;
+			await until("the PDF says it is updating", () => !updating.hidden, 5000);
+			await settle("failing build");
+			expect(updating.hidden && !pdf.holdReload, "the PDF still says it is updating after the build");
+			expect(!banner.hidden && banner.classList.contains("errors"), "a failed build shows no error banner");
+			const errorRow = banner.querySelector<HTMLButtonElement>("button.tex-issue");
+			expect(errorRow?.textContent === "3 行目: Undefined control sequence", `the error row reads "${errorRow?.textContent}"`);
+			await sleep(1600); // a poll of the watcher (1.5 s): it must not load the failed build's PDF either
+			expect(oldPage.isConnected, "the PDF was reloaded after a failed build");
+			await shot("tex-error");
+
+			// Fixed: the PDF is reloaded where it was scrolled to.
+			tex.setText(good);
+			await tex.save?.();
+			await settle("fixed build");
+			expect(!oldPage.isConnected, "the PDF was not reloaded after the build succeeded");
+			expect(Math.abs(scroller.scrollTop - scrolled) <= 2, `reloading moved the PDF from ${scrolled}px to ${scroller.scrollTop}px`);
+			expect(!banner.hidden && title() === "警告 1 件", `after the fix the banner shows "${title()}"`);
+
+			// The same warnings again: a closed banner stays closed.
+			[...banner.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "閉じる")!.click();
+			await tex.save?.();
+			await settle("build with the same warnings");
+			expect(banner.hidden, "the same warnings put the banner up again");
+
+			// No TeX installed: say so.
+			boot.config.tex.command = "verterm-smoke-no-such-tex";
+			await api.saveConfig(boot.config);
+			await tex.save?.();
+			await settle("build without TeX");
+			expect(!banner.hidden && banner.textContent!.includes("「verterm-smoke-no-such-tex」が見つかりません"), `a missing TeX shows "${banner.textContent}"`);
+			pdf.zoom?.(0);
+			return `log read (error in the \\input file at l.3, 3 warnings with lines); %!TEX root built main.tex, PDF opened beside with the editor focused, a warning jumped to line 2, a failed build kept the PDF and showed l.3, the fix reloaded it at the same scroll position, the same warnings stayed closed, a missing TeX is reported`;
+		} finally {
+			boot.config.tex.command = command;
+			await api.saveConfig(boot.config);
+			for (const view of opened) layout.closeView(view);
+		}
+	});
+
 	await check("cleanup", async () => {
 		await files.fs({ op: "trash", path: "smoke-dir" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-edit.md" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-tex" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";

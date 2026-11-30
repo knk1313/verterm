@@ -427,6 +427,15 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 /* The message wraps; the actions next to it never do, so a narrow pane breaks the sentence, not "上書き保存". */
 .editor-banner > span { flex: 1; min-width: 0; }
 .editor-banner > button { flex: none; white-space: nowrap; }
+/* TeX build results (viewers/tex.ts): errors stand out, warnings stay quiet. */
+.tex-banner { flex-wrap: wrap; row-gap: var(--space-2); border-left: 3px solid transparent; }
+.tex-banner.errors { border-left-color: var(--danger); }
+.tex-banner.warnings { border-left-color: var(--warning); color: var(--text-muted); }
+.tex-banner-title { flex: 0 1 auto; }
+.tex-issues { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; font: var(--font-xs)/1.6 var(--mono); }
+.tex-issues[hidden] { display: none; }
+.tex-issue { display: block; padding: 0; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text); }
+button.tex-issue { color: var(--accent); }
 
 /* ── Find bar (previews) ──────────────────────────── */
 /* .viewer is a .tab-view (position: absolute; inset: 0), which already anchors the bar. */
@@ -490,6 +499,8 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; }
 /* ── PDF ──────────────────────────────────────────── */
 /* Positioned so page offsets are measured from the scroller. */
 .pdf-view { position: relative; background: var(--pdf-backdrop); padding: var(--space-5); overflow-y: scroll; /* stable width: no re-layout when the scrollbar appears */ display: flex; flex-direction: column; align-items: center; gap: var(--space-4); }
+.pdf-updating { position: absolute; top: 44px; right: var(--space-5); padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-muted); font-size: var(--font-xs); box-shadow: 0 1px 4px var(--shadow-soft); pointer-events: none; }
+.pdf-updating[hidden] { display: none; }
 /* Wide (zoomed) pages must stay scrollable to their left edge. */
 .pdf-page { position: relative; flex: none; background: var(--paper); box-shadow: 0 2px 16px var(--shadow-strong); margin: 0 auto; --scale-round-x: 1px; --scale-round-y: 1px; }
 .pdf-page canvas { display: block; width: 100%; height: 100%; }
