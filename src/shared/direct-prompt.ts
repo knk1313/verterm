@@ -17,12 +17,17 @@ export const isModel = (report: { id: string | null; displayName: string | null 
  */
 export function skipJudging(prompt: string, minChars: number, resent: string | null): string | null {
 	const text = prompt.trim();
-	if (resent !== null && prompt === resent) return "verTerm が送り直した本文";
+	// Compared loosely: Claude Code may hand the text back with other line endings or spaces at the ends.
+	if (resent !== null && sameText(prompt, resent)) return "verTerm が送り直した本文";
 	if (text.startsWith("/")) return "コマンド";
 	if (text.startsWith("!")) return "シェルの実行";
 	if ([...text].length < minChars) return "短い入力";
 	return null;
 }
+
+const normalised = (text: string) => text.replace(/\r\n?/g, "\n").trim();
+/** The same prompt, give or take line endings and spaces at either end. */
+export const sameText = (a: string, b: string) => normalised(a) === normalised(b);
 
 /**
  * After judging: switch (to the chosen model) only when Claude Code's status

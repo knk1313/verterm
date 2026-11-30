@@ -1887,6 +1887,7 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 		expect(skipJudging("はい", 20, null) === "短い入力" && skipJudging("認証まわりを全部見直して、テストも足してください", 20, null) === null, "the length rule is wrong");
 		const typed = "認証まわりを全部見直して、テストも足してください";
 		expect(skipJudging(typed, 20, typed) === "verTerm が送り直した本文" && skipJudging(typed, 20, "別の本文") === null, "the prompt verTerm sends again is not recognised");
+		expect(skipJudging(`${typed}\r\n`, 20, ` ${typed}`) === "verTerm が送り直した本文", "the prompt sent again is not recognised with other line endings or spaces");
 		expect(switchTo("sonnet", { id: "claude-opus-5-5", displayName: null }) === "sonnet" && switchTo("opus", { id: "claude-opus-5-5", displayName: null }) === null && switchTo("sonnet", null) === null, "when to switch is decided wrongly");
 		// Sending it again: the box is cleared line by line, then the same text is typed and
 		// sent, even when the switch cannot be confirmed (no status line here).
@@ -1943,6 +1944,15 @@ export async function runSmoke({ boot, workspaces, sidebar, first, terminal, uiR
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
 			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");
+			// Still waiting for the resent text (the shell ran it, so no hook came back): another prompt
+			// that would switch is let through, so the model never goes back and forth.
+			await api.smokePromptRequest("3-3", { hook_event_name: "UserPromptSubmit", prompt: "もう一度 SMOKE-SWITCH を確かめるための別の本文です", cwd: boot.root.path });
+			terminal.send("printf '\\033]7777;verterm-prompt;3-3\\007'\r");
+			const meanwhile = await until("verTerm answered the prompt sent meanwhile", async () => {
+				const reply = await api.smokePromptReply("3-3");
+				return reply.answered ? reply : null;
+			}, 10_000);
+			expect(meanwhile.reply === "", `a prompt arriving while one was being sent again was stopped too: ${JSON.stringify(meanwhile.reply)}`);
 		} finally {
 			api.claudeModel = readModel;
 			boot.config.queue.directJudge = directBefore;

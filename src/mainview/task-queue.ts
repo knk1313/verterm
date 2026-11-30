@@ -265,17 +265,17 @@ export class TaskQueue {
 			await this.quiet(10_000);
 			sessionId = null;
 		}
-		await this.switchModel(verdict.model, sessionId);
-		this.queueSwitched = true;
+		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
+		if (await this.switchModel(verdict.model, sessionId)) this.queueSwitched = true;
 		this.terminal.paste(promptFor(task));
 		await sleep(150);
 		this.terminal.send("\r");
 	}
 
 	/** Type `/model` and wait for the status line to report it (`force`: even if the queue switched to it last). */
-	private async switchModel(model: TaskModel, sessionId: string | null, force = false) {
+	private async switchModel(model: TaskModel, sessionId: string | null, force = false): Promise<boolean> {
 		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
-		if (!force && this.switchedTo === model) return;
+		if (!force && this.switchedTo === model) return false;
 		const cwd = this.terminal.status?.cwdPath;
 		if (!cwd) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
 		const since = Date.now();
@@ -286,7 +286,7 @@ export class TaskQueue {
 			const report = await api.claudeModel(cwd, since, sessionId).catch(() => null);
 			if (report?.id && isModel(report, model)) {
 				this.switchedTo = model;
-				return;
+				return true;
 			}
 		}
 		throw new Error(`モデルが ${MODEL_NAMES[model]} に切り替わったことを、ステータスラインで確かめられませんでした（使用量のパネルの「使用率を表示する」で登録します）`);

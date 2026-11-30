@@ -13,7 +13,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClaudeModelReport, TaskModel, TaskVerdict, VertermConfig } from "../shared/config";
-import { skipJudging, switchTo } from "../shared/direct-prompt";
+import { sameText, skipJudging, switchTo } from "../shared/direct-prompt";
 import { claudeModel, judgeTask } from "./task-judge";
 import { VERTERM_HOME } from "./verterm-home";
 
@@ -103,8 +103,12 @@ export async function answerPrompt(
 	const prompt = input.prompt;
 	const pending = resent.current && resent.current.until > Date.now() ? resent.current.prompt : null;
 	const skip = skipJudging(prompt, config.queue.directMinChars, pending);
-	if (prompt === pending) resent.current = null;
+	if (pending !== null && sameText(prompt, pending)) resent.current = null;
 	if (skip) return pass(skip);
+	// While a stopped prompt is still being sent again, nothing else is stopped: whatever arrives
+	// meanwhile (the resent text changed on the way, or the user typing) goes through, so the
+	// model is never switched back and forth.
+	if (pending !== null) return pass("送り直しの途中");
 	if (!config.queue.directJudge) return pass("オフ");
 	if (!judging) return pass("見本の表示中");
 	const cwd = typeof input.cwd === "string" ? input.cwd : "";
