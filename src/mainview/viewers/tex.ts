@@ -24,11 +24,13 @@ const MAX_LISTED = 50;
  */
 const holds = new Map<TabView, number>();
 /**
- * A PDF that a build made while another build still held its tab, so it
- * could not be shown yet: its modification time. If the build after it fails
- * without touching the PDF, this one is still on disk and is shown then.
+ * PDFs a build made that are not on screen yet, by folder and path: a tab
+ * still held by another build, a tab not open yet, or a build whose .tex tab
+ * was closed while it ran. The next build of the document to end (whichever
+ * it is, and whether or not it succeeds) shows it; a failed build leaves the
+ * good PDF on disk, so it is still the one to show.
  */
-const unshown = new Map<TabView, number>();
+const unshown = new Set<string>();
 
 function hold(pdf: PdfTab) {
 	holds.set(pdf, (holds.get(pdf) ?? 0) + 1);
@@ -160,33 +162,35 @@ export function createTexBuild(path: string, view: TabView, editor: FileEditor, 
 			failure = error;
 		} finally {
 			if (held) {
-				const onDisk = (await ctx.files.stat(target.pdf).catch(() => null))?.mtimeMs;
-				if (result?.ok && (holds.get(held) ?? 0) > 1 && onDisk !== undefined) unshown.set(held, onDisk);
 				// The watcher must not load what the build left behind our back
-				// (a failed build's PDF): this tab decides what it shows.
-				held.mtimeMs = onDisk ?? held.mtimeMs;
+				// (a failed build's PDF): the tab shows what is decided below.
+				held.mtimeMs = (await ctx.files.stat(target.pdf).catch(() => null))?.mtimeMs ?? held.mtimeMs;
 				release(held);
 			}
 		}
-		// A newer build has been asked for: its result is the one to show.
+		const key = `${ctx.files.id}:${target.pdf}`;
+		if (result?.ok) unshown.add(key);
+		// Put a good PDF on screen once no build holds its tab, whichever build ends last.
+		if (unshown.has(key)) {
+			const pdf = pdfTab(target);
+			if (pdf && !holds.has(pdf)) {
+				unshown.delete(key);
+				await pdf.reload?.();
+			} else if (!pdf && !opened && !disposed && mine === latest) {
+				unshown.delete(key);
+				opened = true;
+				await ctx.openBesideOf(target.pdf, view).catch((error: unknown) => toast(`PDF を開けませんでした: ${error instanceof Error ? error.message : String(error)}`, "error"));
+			}
+		}
+		// A newer build has been asked for: its result is the one to report.
 		if (mine !== latest || disposed) return;
 		if (!result) {
 			showErrors([{ message: failure instanceof Error ? failure.message : String(failure), file: path, line: null }]);
 			return;
 		}
-		const pdf = pdfTab(result);
-		const goodBefore = pdf ? unshown.get(pdf) : undefined;
-		if (pdf && !holds.has(pdf)) unshown.delete(pdf);
 		if (!result.ok) {
-			// An earlier build's good PDF that was not shown yet, still on disk: show it.
-			if (pdf && goodBefore !== undefined && !holds.has(pdf) && pdf.mtimeMs === goodBefore) await pdf.reload?.();
 			showErrors(result.errors);
 			return;
-		}
-		if (pdf) {
-			if (!holds.has(pdf)) await pdf.reload?.();
-		} else if (!opened) {
-			await ctx.openBesideOf(result.pdf, view).catch((error: unknown) => toast(`PDF を開けませんでした: ${error instanceof Error ? error.message : String(error)}`, "error"));
 		}
 		opened = true;
 		showWarnings(result.warnings);
