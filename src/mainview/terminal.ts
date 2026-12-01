@@ -154,7 +154,7 @@ export function createTerminalTab(
 		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
 	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
-	const dispatches = new Map<number, { resolve: (result: { switched: boolean }) => void; reject: (error: Error) => void }>();
+	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
 	let nextDispatch = 1;
 
 	const refit = () => {
@@ -295,7 +295,7 @@ export function createTerminalTab(
 						const waiting = dispatches.get(message.id);
 						dispatches.delete(message.id);
 						if (message.error) waiting?.reject(new Error(message.error));
-						else waiting?.resolve({ switched: message.switched });
+						else waiting?.resolve({ switched: message.switched, started: message.started });
 						break;
 					}
 					case "ready":
@@ -495,7 +495,6 @@ export function createTerminalTab(
 					return view.status;
 				},
 				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
-				markJudged: (text) => send({ type: "judged", prompt: text }),
 			},
 			() => boot.config,
 		);

@@ -68,12 +68,10 @@ export interface QueueTerminal {
 	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, `/model` (null:
 	 * keep the model) confirmed on the status line, then the text. Rejects with what to tell the user.
 	 */
-	dispatch(steps: { context: TaskContext; model: TaskModel | null; prompt: string }): Promise<{ switched: boolean }>;
+	dispatch(steps: { context: TaskContext; model: TaskModel | null; prompt: string }): Promise<{ switched: boolean; started: boolean }>;
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
-	/** Tell verTerm's prompt hook that this text, about to be typed, is already judged (src/bun/direct-prompt.ts). */
-	markJudged?(text: string): void;
 }
 
 export class TaskQueue {
@@ -224,11 +222,15 @@ export class TaskQueue {
 			return;
 		}
 		this.sending = true;
+		let started = false;
 		this.dispatch(next)
 			.then(
-				() => {
+				(result) => {
+					started = result.started;
 					this.tasks = this.tasks.filter((task) => task !== next);
 					this.lastSent = next.text;
+					// The hook already reported the turn starting (typing waits for it): its end may even have come.
+					if (started) return;
 					this.awaitingStart = true;
 					// A turn that never reports starting (a hook missing) must not hold the queue forever.
 					this.awaitingTimer = setTimeout(() => {
@@ -241,6 +243,8 @@ export class TaskQueue {
 			.finally(() => {
 				this.sending = false;
 				this.changed();
+				// A turn that started and ended while the task was being typed is not reported again.
+				if (started) this.pump();
 			});
 	}
 
@@ -251,16 +255,17 @@ export class TaskQueue {
 		this.changed();
 	}
 
-	private async dispatch(task: QueuedTask) {
+	private async dispatch(task: QueuedTask): Promise<{ started: boolean }> {
 		const { verdict } = task;
 		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
 		const model = this.switchedTo === verdict.model ? null : verdict.model;
-		const { switched } = await this.terminal.dispatch({ context: verdict.context, model, prompt: promptFor(task) });
+		const { switched, started } = await this.terminal.dispatch({ context: verdict.context, model, prompt: promptFor(task) });
 		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
 		if (switched) {
 			this.switchedTo = verdict.model;
 			this.queueSwitched = true;
 		}
+		return { started };
 	}
 
 	/** After the queue: back to the default model, since /model also changed it for new sessions. */

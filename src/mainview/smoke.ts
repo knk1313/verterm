@@ -7,7 +7,7 @@
 
 import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskContext, type TaskModel } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -564,6 +564,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			terminal.send("\r");
 			await until("pasted command runs", () => terminal.output().includes("paste=42"), TERMINAL_WAIT_MS);
 		} else {
+			// A raw read that timed out: what the terminal shows and what it printed last.
+			const withScreen = (error: Error): never => {
+				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
+			};
 			const pasted = "verterm-paste";
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
 			// The reader gives up after 25 s without input (`time 250`; stty takes
@@ -585,9 +589,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
 				.map((byte) => byte.toString(16).padStart(2, "0"))
 				.join("");
-			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS).catch((error: Error) => {
-				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
-			});
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS).catch(withScreen);
 			// Send nothing more until the terminal is out of raw mode again. The
 			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 			// so only its leading CR is matched (the echoed command has a backslash).
@@ -608,9 +610,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			input.dispatchEvent(imagePaste);
 			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
 			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS).catch((error: Error) => {
-				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
-			});
+			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS).catch(withScreen);
 			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), TERMINAL_WAIT_MS);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
@@ -628,9 +628,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				});
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS).catch((error: Error) => {
-				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
-			});
+				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS).catch(withScreen);
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), TERMINAL_WAIT_MS);
 			}
 		}
@@ -2032,6 +2030,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Typing into Claude Code, done next to the PTY (src/bun/claude-typing.ts) on made-up terminals.
 		const typing = await api.smokeTyping();
 		const same = (got: unknown, want: unknown, what: string) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
+		// Bracketed paste followed in the output, also when a sequence is split across two reads.
+		same(typing.pasteModes, [false, true, true, true, false], "bracketed paste followed across chunks");
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		same(typing.resendGone, { outcome: "gone", written: [] }, "sending again without Claude Code");
 		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.
@@ -2039,16 +2039,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// A program that asked for bracketed paste gets the text as one; Claude Code reports the turn, so Enter once.
 		same(typing.resendBracketed, { outcome: "switched", written: ["\x15\x15\x15", "/model opus\r", "\x1b[200~本文\x1b[201~", "\r"] }, "sending again with bracketed paste");
 		// No turn reported after Enter (Claude Code was still busy with the paste): Enter again, at most three times.
-		same(typing.enterNotTaken, { written: ["本文", "\r", "\r", "\r"] }, "Enter not taken");
-		// A task: /compact, the model confirmed, the text; with the model kept, no /model at all.
-		same(typing.task, { result: { switched: true }, written: ["/compact\r", "/model opus\r", "タスク", "\r"] }, "a task");
-		same(typing.taskKeepsModel, { result: { switched: false }, written: ["タスク", "\r"] }, "a task on the same model");
+		same(typing.enterNotTaken, { taken: false, written: ["本文", "\r", "\r", "\r"] }, "Enter not taken");
+		// A task: /compact, the model confirmed, marked as judged just before the text (not before /compact,
+		// which can outlast the mark), the text; with the model kept, no /model at all. "started" when the hook said so.
+		same(typing.task, { result: { switched: true, started: true }, written: ["/compact\r", "/model opus\r", "judged:タスク", "タスク", "\r"] }, "a task");
+		same(typing.taskKeepsModel, { result: { switched: false, started: false }, written: ["judged:タスク", "タスク", "\r"] }, "a task on the same model");
 		// Unconfirmed: the queue stops before the text; without Claude Code nothing is typing.
 		expect(typing.taskUnconfirmed!.error?.includes("Sonnet に切り替わったことを、ステータスラインで確かめられませんでした") && JSON.stringify(typing.taskUnconfirmed!.written) === JSON.stringify(["/model sonnet\r"]), `an unconfirmed task: ${JSON.stringify(typing.taskUnconfirmed)}`);
 		expect(typing.taskGone!.error?.includes("Claude Code が終わっていた") && typing.taskGone!.written.length === 0, `a task without Claude Code: ${JSON.stringify(typing.taskGone)}`);
 		// What the user is told (docs/features.md quotes these).
 		const toasts = () => document.querySelector(".toasts")?.textContent ?? "";
-		const told = new TaskQueue({ el: document.createElement("div"), send() {}, dispatch: async () => ({ switched: false }), status: null, notify() {} }, () => boot.config);
+		const told = new TaskQueue({ el: document.createElement("div"), send() {}, dispatch: async () => ({ switched: false, started: false }), status: null, notify() {} }, () => boot.config);
 		told.onResent("unconfirmed", "sonnet", "小さな修正");
 		expect(toasts().includes("Sonnet に切り替わったかを確かめられませんでした。本文はそのまま送りました"), `the unconfirmed switch was not told: ${JSON.stringify(toasts())}`);
 		told.onResent("gone", "sonnet", "小さな修正");
@@ -2121,10 +2122,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			});
 			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
-			// A prompt the task queue is about to type is judged already: it goes through untouched.
-			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
-			terminal.queue?.terminal.markJudged?.(queued);
-			await sleep(200);
+			// A prompt the task queue typed is judged already: it goes through untouched. (Typed into the
+			// shell here, as a comment.) A task verTerm cannot take is answered too, so the queue never hangs.
+			const queued = "# タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
+			await terminal.queue!.terminal.dispatch({ context: "continue", model: null, prompt: queued });
+			const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, model: null, prompt: queued }).then(() => null, (error: Error) => error.message);
+			expect(refused?.includes("タスクを受け付けられませんでした"), `a task with an unknown context was answered ${JSON.stringify(refused)}`);
 			await api.smokePromptRequest("4-4", { hook_event_name: "UserPromptSubmit", prompt: queued, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;4-4\\007'\r");
 			const fromQueue = await until("verTerm answered the queue's prompt", async () => {

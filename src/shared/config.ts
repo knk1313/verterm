@@ -315,14 +315,12 @@ export type TerminalServerMessage =
 	 */
 	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; model: TaskModel; reason: string }
 	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
-	| { type: "dispatched"; id: number; switched: boolean; error?: string };
+	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string };
 
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
-	/** The view is about to type this prompt, already judged (the task queue): let it through (src/bun/direct-prompt.ts). */
-	| { type: "judged"; prompt: string }
 	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `model` null keeps the model. */
 	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel | null; prompt: string };
 

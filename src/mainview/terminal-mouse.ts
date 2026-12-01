@@ -47,11 +47,12 @@ export function attachMouseWheelReporting(term: Terminal, host: HTMLElement, sen
  * own selection. Claude Code's fullscreen mode selects text itself this way:
  * its view holds more than the screen, so only it can scroll while a drag
  * reaches the edge, and it copies the selection itself. Shift+drag keeps the
- * terminal's own selection (what Claude Code tells users to hold).
+ * terminal's own selection (what Claude Code tells users to hold); Cmd or
+ * Ctrl with a click is left to the links.
  */
 export function attachMouseButtonReporting(term: Terminal, host: HTMLElement, send: (data: string) => void, focus: () => void): () => void {
 	let last: string | null = null;
-	const modifiers = (event: MouseEvent) => (event.altKey ? 8 : 0) | (event.ctrlKey ? 16 : 0);
+	const modifiers = (event: MouseEvent) => (event.altKey ? 8 : 0);
 	const report = (event: MouseEvent, button: number, release: boolean) => {
 		const cell = cellAt(term, host, event.clientX, event.clientY);
 		if (!cell) return;
@@ -76,7 +77,8 @@ export function attachMouseButtonReporting(term: Terminal, host: HTMLElement, se
 		last = null;
 	};
 	const down = (event: MouseEvent) => {
-		if (event.button !== 0 || event.shiftKey || event.metaKey || !reporting(term)) return;
+		// Cmd (macOS) and Ctrl (Windows, Linux) with a click open a path or link (terminal-links.ts).
+		if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || !reporting(term)) return;
 		// Only on the grid: not the scrollbar, link tooltips or anything else in the host.
 		if (!(event.target instanceof HTMLCanvasElement)) return;
 		// Capture on the host runs before the canvas's own listeners (the selection), which are skipped.

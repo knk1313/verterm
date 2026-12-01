@@ -26,7 +26,34 @@ export interface TypingTarget {
 	sessionId(): string | null;
 	/** When the agent's hook last reported a turn starting; null when its hooks have never reported. */
 	turnStartedAt(): number | null;
+	/** Tell the prompt hook that this text, about to be typed, is judged already (src/bun/direct-prompt.ts). */
+	markJudged(prompt: string): void;
 	closed(): boolean;
+}
+
+const PASTE_ON = new TextEncoder().encode("\x1b[?2004h");
+const PASTE_OFF = new TextEncoder().encode("\x1b[?2004l");
+
+/**
+ * Follows DECSET / DECRST 2004 (bracketed paste) in a program's output: the
+ * last one wins. The end of each chunk is kept, so a sequence split across
+ * two reads of the PTY is still seen.
+ */
+export class BracketedPasteWatch {
+	on = false;
+	private tail = new Uint8Array(0);
+
+	feed(chunk: Uint8Array) {
+		const seen = new Uint8Array(this.tail.length + chunk.length);
+		seen.set(this.tail);
+		seen.set(chunk, this.tail.length);
+		const text = Buffer.from(seen.buffer, seen.byteOffset, seen.byteLength);
+		const on = text.lastIndexOf(PASTE_ON);
+		const off = text.lastIndexOf(PASTE_OFF);
+		if (on !== off) this.on = on > off;
+		// One byte short of a whole sequence: a whole one in the tail was counted already.
+		this.tail = seen.slice(Math.max(0, seen.length - (PASTE_ON.length - 1)));
+	}
 }
 
 /** Claude Code's status line: the newest report for the session (or the folder) written after `since`. */
@@ -61,6 +88,18 @@ export async function waitQuiet(target: TypingTarget, max: number, quietMs: numb
 	}
 }
 
+/**
+ * Wait until the terminal has drawn what was just typed: output after `since`, then quiet for
+ * `quietMs`. Gives up after `max` (a program that echoes nothing).
+ */
+async function waitDrawn(target: TypingTarget, since: number, max: number, quietMs: number) {
+	const end = Date.now() + max;
+	while (Date.now() < end && !target.closed()) {
+		if (target.lastOutputAt() > since && Date.now() - target.lastOutputAt() >= quietMs) return;
+		await sleep(50);
+	}
+}
+
 /** Type `/model` and wait for the status line to report it. False when it could not be confirmed. */
 export async function switchModel(target: TypingTarget, model: TaskModel, session: string | null, readModel: ModelReader, times = TYPING_TIMES): Promise<boolean> {
 	const cwd = target.cwd();
@@ -82,22 +121,24 @@ export async function switchModel(target: TypingTarget, model: TaskModel, sessio
  * started: Claude Code can still be busy with the paste, and takes the Enter
  * as part of it or drops it. Without hooks there is no way to tell: once.
  */
-export async function submit(target: TypingTarget, text: string, times = TYPING_TIMES): Promise<void> {
+export async function submit(target: TypingTarget, text: string, times = TYPING_TIMES): Promise<boolean> {
 	const before = Date.now();
 	target.write(target.bracketedPaste() ? `\x1b[200~${text}\x1b[201~` : text);
-	await waitQuiet(target, 2_000, PASTE_QUIET_MS);
+	// The output before the paste does not count: wait for the paste itself to be drawn.
+	await waitDrawn(target, before, 2_000, PASTE_QUIET_MS);
 	for (let enter = 0; enter < times.enters; enter++) {
-		if (target.closed()) return;
+		if (target.closed()) return false;
 		target.write("\r");
-		if (target.turnStartedAt() === null) return;
+		if (target.turnStartedAt() === null) return false;
 		const end = Date.now() + times.takenMs;
 		while (Date.now() < end) {
 			await sleep(100);
-			if ((target.turnStartedAt() ?? 0) >= before) return;
+			if ((target.turnStartedAt() ?? 0) >= before) return true;
 		}
 		// Gone meanwhile: another Enter would go to the shell.
-		if (!target.claudeHere()) return;
+		if (!target.claudeHere()) return false;
 	}
+	return false;
 }
 
 export type ResendOutcome = "switched" | "unconfirmed" | "gone";
@@ -114,9 +155,10 @@ export async function resendPrompt(target: TypingTarget, prompt: string, model: 
 	// Ctrl+U clears one line of the box at a time (a pasted block counts as one).
 	target.write("\x15".repeat(prompt.split("\n").length + 2));
 	await sleep(200);
+	const typedAt = Date.now();
 	const switched = await switchModel(target, model, target.sessionId(), readModel, times);
 	// /model prints its answer: let it finish before the text goes in.
-	await waitQuiet(target, 3_000, PASTE_QUIET_MS);
+	await waitDrawn(target, typedAt, 3_000, PASTE_QUIET_MS);
 	await submit(target, prompt, times);
 	return switched ? "switched" : "unconfirmed";
 }
@@ -128,8 +170,11 @@ export interface TaskSteps {
 	prompt: string;
 }
 
-/** Type one task. Throws, with what to tell the user, when the model could not be confirmed. */
-export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readModel: ModelReader, times = TYPING_TIMES): Promise<{ switched: boolean }> {
+/**
+ * Type one task. Throws, with what to tell the user, when the model could not be confirmed.
+ * `started`: Claude Code's hook reported the turn starting (the queue need not wait for it).
+ */
+export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readModel: ModelReader, times = TYPING_TIMES): Promise<{ switched: boolean; started: boolean }> {
 	if (!target.claudeHere()) throw new Error("Claude Code が終わっていたため、タスクを送りませんでした");
 	// A /clear starts a new session: its id is not known until its hook reports.
 	let session = target.sessionId();
@@ -146,14 +191,18 @@ export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readM
 	let switched = false;
 	if (steps.model) {
 		if (!target.cwd()) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
+		const typedAt = Date.now();
 		if (!(await switchModel(target, steps.model, session, readModel, times))) {
 			throw new Error(`モデルが ${MODEL_NAMES[steps.model]} に切り替わったことを、ステータスラインで確かめられませんでした（使用量のパネルの「使用率を表示する」で登録します）`);
 		}
 		switched = true;
-		await waitQuiet(target, 3_000, PASTE_QUIET_MS);
+		await waitDrawn(target, typedAt, 3_000, PASTE_QUIET_MS);
 	}
-	await submit(target, steps.prompt, times);
-	return { switched };
+	// Judged already: "直接の入力もモデルを選ぶ" must not judge it again and undo the queue's choice.
+	// Marked now, not before /compact (which can outlast the mark).
+	target.markJudged(steps.prompt);
+	const started = await submit(target, steps.prompt, times);
+	return { switched, started };
 }
 
 /**
@@ -165,18 +214,22 @@ export async function typingScenarios() {
 	const fake = (options: { claude?: boolean; bracketed?: boolean; hooks?: "none" | "deaf" | "taken" } = {}) => {
 		const written: string[] = [];
 		let started: number | null = options.hooks === "none" || options.hooks === undefined ? null : 1;
+		let output = 0;
 		const target: TypingTarget = {
 			write: (data) => {
 				written.push(data);
+				// Echoed at once.
+				output = Date.now();
 				// Claude Code reports the turn as soon as Enter reaches it.
 				if (data === "\r" && options.hooks === "taken") started = Date.now();
 			},
-			lastOutputAt: () => 0,
+			lastOutputAt: () => output,
 			bracketedPaste: () => options.bracketed ?? false,
 			claudeHere: () => options.claude ?? true,
 			cwd: () => "/smoke",
 			sessionId: () => null,
 			turnStartedAt: () => started,
+			markJudged: (prompt) => written.push(`judged:${prompt}`),
 			closed: () => false,
 		};
 		return { written, target };
@@ -190,14 +243,21 @@ export async function typingScenarios() {
 	const bracketed = fake({ bracketed: true, hooks: "taken" });
 	const deaf = fake({ hooks: "deaf" });
 	const task = fake({ hooks: "taken" });
+	const paste = new BracketedPasteWatch();
+	const pasteModes: boolean[] = [];
+	for (const chunk of ["abc\x1b[?20", "04h def", "\x1b[?2004l\x1b[?2004h", "\x1b[?2004", "l"]) {
+		paste.feed(new TextEncoder().encode(chunk));
+		pasteModes.push(paste.on);
+	}
 	const kept = fake();
 	const taskUnconfirmed = fake();
 	const taskGone = fake({ claude: false });
 	return {
+		pasteModes,
 		resendGone: { outcome: await resendPrompt(gone.target, "一行目", "sonnet", confirms, times), written: gone.written },
 		resendUnconfirmed: { outcome: await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", silent, times), written: unconfirmed.written },
 		resendBracketed: { outcome: await resendPrompt(bracketed.target, "本文", "opus", confirms, times), written: bracketed.written },
-		enterNotTaken: { written: (await submit(deaf.target, "本文", times), deaf.written) },
+		enterNotTaken: { taken: await submit(deaf.target, "本文", times), written: deaf.written },
 		task: { result: await dispatchTask(task.target, { context: "compact", model: "opus", prompt: "タスク" }, confirms, times), written: task.written },
 		taskKeepsModel: { result: await dispatchTask(kept.target, { context: "continue", model: null, prompt: "タスク" }, silent, times), written: kept.written },
 		taskUnconfirmed: { error: await failure(dispatchTask(taskUnconfirmed.target, { context: "continue", model: "sonnet", prompt: "タスク" }, silent, times)), written: taskUnconfirmed.written },
