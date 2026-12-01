@@ -6,6 +6,8 @@
 
 import type { TaskModel } from "./config";
 
+export const MODEL_NAMES: Record<TaskModel, string> = { sonnet: "Sonnet", opus: "Opus", fable: "Fable" };
+
 /** Does Claude Code's model id ("claude-sonnet-5-5") or name ("Sonnet 5.5") say it is `model`? */
 export const isModel = (report: { id: string | null; displayName: string | null }, model: TaskModel) =>
 	[report.id, report.displayName].some((name) => name?.toLowerCase().includes(model));

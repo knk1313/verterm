@@ -3,9 +3,9 @@
 // PROMPT_JUDGE/<id>.req, tells the terminal (OSC 7777;verterm-prompt;<id>)
 // and waits for <id>.res: empty to let the prompt through, or Claude Code's
 // "block" JSON. A block stops the prompt (Claude Code puts it back in its
-// input box and keeps it out of the conversation); the view then clears the
+// input box and keeps it out of the conversation); verTerm then clears the
 // box, switches with /model, and sends the same text again, which the next
-// call recognises and lets through (src/mainview/task-queue.ts).
+// call recognises and lets through (src/bun/claude-typing.ts).
 //
 // Anything that goes wrong lets the prompt through as it is: the user's input
 // is never lost. POSIX only, like the hooks (docs/platforms.md).
@@ -76,7 +76,7 @@ export interface Resend {
 export interface PromptAnswer {
 	/** The text for <id>.res ("" lets the prompt through); null when too late to answer at all. */
 	reply: string | null;
-	/** Set when the view is to switch the model and send the prompt again. */
+	/** Set when verTerm is to switch the model and send the prompt again. */
 	resend: { prompt: string; model: TaskModel; reason: string } | null;
 	/** Why it went through or was stopped (logged, and shown in smoke runs). */
 	note: string;

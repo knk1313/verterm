@@ -108,6 +108,7 @@ export const api = {
 	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),
 	smokePromptReply: (id: string) => request<{ answered: boolean; reply: string | null }>("/api/smoke/prompt", { id }),
 	/** Smoke runs only: tidy the prompt folder as launch does (an old request and a fresh one). */
+	smokeTyping: () => request<Record<string, { outcome?: string; written: string[]; result?: { switched: boolean }; error?: string | null }>>("/api/smoke/typing", {}, post()),
 	smokePromptTidy: () => request<{ removed: string[]; left: string[] }>("/api/smoke/prompt-tidy", {}, post()),
 	/** Smoke runs only: the real hook script in a made-up home, with prompt judging on. */
 	smokePromptHook: () => request<{ home: string; script: string }>("/api/smoke/prompt-hook", {}, post()),
