@@ -8,7 +8,7 @@
 
 import { init, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
-import { MAX_SCROLLBACK_LINES, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
+import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { h } from "./dom";
 import { terminalKey } from "./keys";
@@ -50,6 +50,10 @@ const scrollbackBytes = (lines: number) => Math.min(Math.max(0, Math.round(lines
 
 /** Terminals alive in this window, by their scrollback id. */
 const liveTerminals = new Map<string, TerminalTab>();
+/** Agent sessions a restored tab has offered or resumed in this run: a layout opened twice offers each once. */
+const claimedResumes = new Set<string>();
+/** The agents' names, as the resume bar shows them. */
+const RESUME_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
 // Once more as the window closes (best effort: a body over 64 KB cannot outlive the page).
 window.addEventListener("pagehide", () => {
 	for (const terminal of liveTerminals.values()) void terminal.saveScrollback(true);
@@ -173,6 +177,8 @@ export function createTerminalTab(
 	startDirectory: string | null = null,
 	/** Id the restored tab's text was kept under in the previous run, if any. */
 	savedId: string | null = null,
+	/** The agent conversation that ran in the restored tab when the previous run ended (session.resumeAgents). */
+	savedResume: unknown = null,
 ): TerminalTab {
 	const { theme, terminal: options } = boot.config;
 	const host = h("div.terminal-host");
@@ -200,6 +206,24 @@ export function createTerminalTab(
 	const validSaved = savedId && /^[0-9a-f]{32}$/.test(savedId) ? savedId : null;
 	const scrollbackId = validSaved && !liveTerminals.has(validSaved) ? validSaved : newScrollbackId();
 	const scrollbackOn = () => boot.config.session.restore && boot.config.session.restoreScrollback;
+	// The agent conversation to offer again: until it is resumed or dismissed, it is
+	// saved with the tab, so a restart before then offers it again.
+	const resumeMode = boot.config.session.resumeAgents;
+	let pendingResume = boot.config.session.restore && resumeMode !== "off" ? agentSession(savedResume) : null;
+	if (pendingResume && claimedResumes.has(pendingResume.id)) pendingResume = null;
+	if (pendingResume) claimedResumes.add(pendingResume.id);
+	let resumeBar: HTMLElement | null = null;
+	const dropResume = () => {
+		pendingResume = null;
+		resumeBar?.remove();
+		resumeBar = null;
+	};
+	const resume = () => {
+		if (!pendingResume || exited) return;
+		send({ type: "input", data: `${resumeCommand(pendingResume)}\r` });
+		dropResume();
+		input?.focus();
+	};
 	/** Output arrived since the text was last kept. */
 	let unsavedOutput = false;
 	let saveTimer: ReturnType<typeof setInterval> | null = null;
@@ -382,6 +406,8 @@ export function createTerminalTab(
 				switch (message.type) {
 					case "status":
 						view.status = message.status;
+						// An agent reports a conversation here (the one offered, resumed by hand, or another): nothing left to offer.
+						if (message.status.agentSession && pendingResume) dropResume();
 						if (boot.smoke) {
 							statusReports.push(message.status);
 							if (statusReports.length > 200) statusReports.shift();
@@ -393,12 +419,26 @@ export function createTerminalTab(
 						break;
 					case "ready":
 						resolveReady(message.backend);
+						if (pendingResume && resumeMode === "auto") resume();
+						else if (pendingResume && !resumeBar) {
+							const session = pendingResume;
+							const button = h("button.primary.terminal-resume-go", { type: "button" }, "再開する");
+							const close = h("button.terminal-resume-close", { type: "button", "aria-label": "再開しない", title: "再開しない", html: icons.close });
+							button.addEventListener("click", resume);
+							close.addEventListener("click", () => {
+								dropResume();
+								input?.focus();
+							});
+							resumeBar = h("div.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, h("span.terminal-resume-text", { title: resumeCommand(session) }, `前回の ${RESUME_NAMES[session.agent]} の会話`), button, close);
+							el.append(resumeBar);
+						}
 						// The grid may have been resized while the socket was connecting.
 						sendSize.cancel();
 						if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
 						break;
 					case "exit":
 						exited = true;
+						dropResume();
 						hooks.onExit(view, message.code);
 						break;
 					case "dropped": {
@@ -484,7 +524,11 @@ export function createTerminalTab(
 		finder,
 		find: () => finder.open(),
 		status: null,
-		state: () => (exited ? null : { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory, id: scrollbackId }),
+		state: () => {
+			if (exited) return null;
+			const resume = view.status?.agentSession ?? pendingResume;
+			return { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory, id: scrollbackId, ...(resume ? { resume } : {}) };
+		},
 		scrollbackId,
 		async saveScrollback(keepalive = false) {
 			if (!term || exited || disposed || !scrollbackOn()) return false;

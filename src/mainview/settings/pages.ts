@@ -118,6 +118,17 @@ export const PAGES: Page[] = [
 				kind: "toggle",
 			},
 			{ label: "復元する行数", at: ["session", "scrollbackLines"], kind: "number", min: 100, max: 10000 },
+			{
+				label: "エージェントの会話の再開",
+				hint: "終了したときに動いていた Claude Code と Codex の会話です。エージェントの状態の登録が要ります。",
+				at: ["session", "resumeAgents"],
+				kind: "choice",
+				options: [
+					{ value: "ask", label: "ボタンを出す" },
+					{ value: "auto", label: "自動で再開" },
+					{ value: "off", label: "しない" },
+				],
+			},
 			{ label: "起動時に開くフォルダー", at: ["workspace"], kind: "text", placeholder: "~", long: true },
 		],
 	},

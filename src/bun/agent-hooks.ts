@@ -29,9 +29,13 @@ const HOOK_SCRIPT = `#!/bin/sh
 # Never fails, and prints nothing to stdout (hooks treat output as data).
 # For Claude Code it also passes on the session transcript's path, taken from
 # the hook's JSON on stdin, so verTerm can show what the agent asks or last said.
+# For Claude Code and Codex it passes on the session id (from the same JSON, or
+# the thread id of Codex's notify), so verTerm can resume the conversation after
+# a restart. A subagent's hook (its JSON names an agent_id) passes none.
 agent=$1
 state=$2
 transcript=
+session=
 notify=
 if [ "$state" = notify ]; then
 	# Codex's notify: its JSON comes last. Any arguments before it are the notify
@@ -44,11 +48,15 @@ if [ "$state" = notify ]; then
 	*'"type":"agent-turn-complete"'*) state=done ;;
 	*) state= ;;
 	esac
-elif [ "$agent" = claude ] && [ ! -t 0 ]; then
+	session=$(printf '%s\\n' "$payload" | sed -n 's/.*"thread-id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
+elif { [ "$agent" = claude ] || [ "$agent" = codex ]; } && [ ! -t 0 ]; then
+	# For Codex this also takes the whole JSON, so that Codex's write to stdin completes.
 	input=$(cat 2>/dev/null)
-	transcript=$(printf '%s\\n' "$input" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
-elif [ "$agent" = codex ] && [ ! -t 0 ]; then
-	cat > /dev/null 2>&1 # take the hook's JSON, so that Codex's write to stdin completes
+	[ "$agent" = claude ] && transcript=$(printf '%s\\n' "$input" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
+	case $input in
+	*'"agent_id"'*) ;;
+	*) session=$(printf '%s\\n' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p' 2>/dev/null | head -n 1) ;;
+	esac
 fi
 tty=/dev/tty
 if ! { : > /dev/tty; } 2>/dev/null; then
@@ -67,6 +75,9 @@ if ! { : > /dev/tty; } 2>/dev/null; then
 	done
 fi
 if [ -n "$state" ] && [ -n "$tty" ]; then
+	if [ -n "$session" ] && [ "$state" != exit ]; then
+		{ printf '\\033]7777;verterm-session;%s;%s\\007' "$agent" "$session" > "$tty"; } 2>/dev/null
+	fi
 	{ printf '\\033]7777;verterm-agent;%s;%s;%s\\007' "$agent" "$state" "$transcript" > "$tty"; } 2>/dev/null
 fi
 if [ -n "$notify" ] && [ "$#" -gt 1 ]; then

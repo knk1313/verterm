@@ -6,7 +6,7 @@
 // starting with "smoke-" and removed at the end.
 
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, withoutResume, type ClientBootstrap, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -1534,6 +1534,75 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		workspaces.switchTo(first);
 		expect(again === expected, `reopening the folder gave "${again}", not its saved "${expected}"`);
 		return `layout restored from a snapshot, and again when the folder is reopened: ${restored}`;
+	});
+
+	await check("agent-resume", async () => {
+		// The hook's report is POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (the agent hook is a shell script)";
+		if (!boot.config.session.restore || boot.config.session.resumeAgents !== "ask") return `skipped (session.restore ${boot.config.session.restore}, resumeAgents ${boot.config.session.resumeAgents}; the check needs the defaults)`;
+		const id = "0b1c2d3e-aaaa-4bbb-8ccc-000011112222";
+		const terminalsOf = (workspace: Workspace) => workspace.layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		const opened: Workspace[] = [];
+		const open = (layout?: LayoutState) => {
+			const { workspace } = workspaces.create(boot.root, layout);
+			opened.push(workspace);
+			return workspace;
+		};
+		const savedTab = (view: TerminalTab) => (view.state?.() ?? { kind: "terminal", cwd: null }) as Extract<TabState, { kind: "terminal" }>;
+		const restoredWith = (resume: unknown): LayoutState => ({ type: "pane", tabs: [{ kind: "terminal", cwd: null, resume } as TabState], active: 0, focused: true });
+		const barOf = (view: TerminalTab) => view.el.querySelector<HTMLElement>(".terminal-resume");
+		try {
+			// What the hook prints for Claude Code: the session, then the state. The tab keeps the session
+			// while the agent runs, and drops it back at the prompt (the conversation is over).
+			const live = terminalsOf(open())[0]!;
+			await withTimeout(live.whenReady, 30_000, "terminal ready");
+			live.send(`printf '\\033]7777;verterm-session;claude;${id}\\007\\033]7777;verterm-agent;claude;running;\\007'; sleep 4\r`);
+			await until("the tab keeps the session", () => (savedTab(live).resume?.id === id && live.status?.agentSession?.agent === "claude" ? true : null));
+			await until("dropped back at the prompt", () => (live.status?.agentSession === null && !savedTab(live).resume ? true : null), 15_000);
+
+			// Restored with that session: a bar offers it; the button types the resume command.
+			const restored = open(restoredWith({ agent: "claude", id }));
+			const view = await until("a restored terminal", () => terminalsOf(restored)[0]);
+			await withTimeout(view.whenReady, 30_000, "restored terminal ready");
+			const bar = await until("the resume bar", () => barOf(view));
+			expect(bar.textContent?.includes("前回の Claude Code の会話"), `the bar says ${JSON.stringify(bar.textContent)}`);
+			expect(savedTab(view).resume?.id === id, "a session not yet resumed is not kept for the next launch");
+			// A second copy of the same layout does not offer it again.
+			const twice = open(restoredWith({ agent: "claude", id }));
+			const other = await until("the second copy's terminal", () => terminalsOf(twice)[0]);
+			await withTimeout(other.whenReady, 30_000, "second copy ready");
+			await sleep(500);
+			expect(!barOf(other), "a second copy of the layout offers the same conversation again");
+			// Stand in for Claude Code (a shell function shadows the command), then resume.
+			view.send("claude() { echo \"RESUMED[$*]\"; }\r");
+			await sleep(500);
+			bar.querySelector<HTMLButtonElement>(".terminal-resume-go")!.click();
+			await until("the resume command ran", () => (view.output().includes(`RESUMED[--resume ${id}]`) ? true : null));
+			expect(!barOf(view) && !savedTab(view).resume, "the bar or the saved session stayed after resuming");
+
+			// Dismissed: gone, and not kept. A session id that is more than a word, or another agent: no bar.
+			const dismissed = open(restoredWith({ agent: "codex", id: "11111111-2222-4333-8444-555555555555" }));
+			const third = await until("a third terminal", () => terminalsOf(dismissed)[0]);
+			await withTimeout(third.whenReady, 30_000, "third terminal ready");
+			const codexBar = await until("Codex's resume bar", () => barOf(third));
+			expect(codexBar.textContent?.includes("前回の Codex の会話"), `the bar says ${JSON.stringify(codexBar.textContent)}`);
+			codexBar.querySelector<HTMLButtonElement>(".terminal-resume-close")!.click();
+			expect(!barOf(third) && !savedTab(third).resume, "the bar or the saved session stayed after dismissing");
+			for (const bad of [{ agent: "claude", id: "x; rm -rf ~" }, { agent: "aider", id }]) {
+				const workspace = open(restoredWith(bad));
+				const tab = await until("a terminal", () => terminalsOf(workspace)[0]);
+				await withTimeout(tab.whenReady, 30_000, "terminal ready");
+				await sleep(300);
+				expect(!barOf(tab) && !savedTab(tab).resume, `offered ${JSON.stringify(bad)}`);
+			}
+			// A folder's own layout (reopened later, when the conversation is long over) does not keep it.
+			const stripped = JSON.stringify(withoutResume({ type: "split", direction: "row", ratio: 0.5, a: restoredWith({ agent: "claude", id }), b: restoredWith(null) }));
+			expect(!stripped.includes(id), `a folder's layout keeps the session: ${stripped}`);
+		} finally {
+			for (const workspace of opened) workspaces.close(workspace);
+			workspaces.switchTo(first);
+		}
+		return "the hook's session is kept while the agent runs and dropped at the prompt; a restored tab offers it once (bar, resume command typed), can be dismissed, and ignores bad ids and other agents; a folder's layout drops it";
 	});
 
 	await check("scrollback", async () => {
