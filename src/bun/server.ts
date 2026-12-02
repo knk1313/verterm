@@ -9,6 +9,7 @@
 // request must carry the per-launch random token, and the Host header must be
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
+import { bundleIcon, setDockIcon } from "./dock-icon";
 import { claudeModel, judgeTask } from "./task-judge";
 import { readdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -543,12 +544,13 @@ export function startServer(options: ServerOptions) {
 			}
 
 			case "/api/smoke/info-plist": {
-				// The running app's Info.plist (macOS): the usage descriptions scripts/mac-info-plist.mjs adds.
+				// The running app's Info.plist (macOS): the usage descriptions scripts/mac-info-plist.mjs adds,
+				// and whether the Dock icon could be set from the bundle's icon (src/bun/dock-icon.ts).
 				if (!options.smoke) return fail(404, "not found");
-				if (process.platform !== "darwin") return json({ microphone: null });
+				if (process.platform !== "darwin") return json({ microphone: null, dockIcon: false });
 				const plist = resolve(dirname(process.execPath), "..", "Info.plist");
 				const result = Bun.spawnSync(["/usr/bin/plutil", "-extract", "NSMicrophoneUsageDescription", "raw", "-o", "-", plist]);
-				return json({ microphone: result.exitCode === 0 ? result.stdout.toString().trim() : null, plist });
+				return json({ microphone: result.exitCode === 0 ? result.stdout.toString().trim() : null, plist, dockIcon: setDockIcon(), icon: bundleIcon() });
 			}
 
 			case "/api/smoke/snapshot": {

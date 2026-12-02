@@ -1,5 +1,8 @@
-// OpenAI Codex: the rate limits the Codex CLI records in its session logs
-// ($CODEX_HOME/sessions, ~/.codex by default). Local files only.
+// OpenAI Codex: the rate limits Codex records in its session logs
+// ($CODEX_HOME/sessions, ~/.codex by default), whichever Codex wrote them: the
+// CLI, the desktop app, the editor extension. Local files only. The meters are
+// the last record's, so the note says when and where it was made: a session in
+// the desktop app shows here without Codex ever running in verTerm.
 
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
@@ -18,19 +21,54 @@ interface CodexLimits {
 	plan_type?: string;
 }
 
-// This runs every minute and the logs can be large: a file is read again only after it changed.
-const limitsCache = new Map<string, { mtimeMs: number; limits: CodexLimits | null }>();
+interface Recorded {
+	limits: CodexLimits;
+	/** When the record was made (ms), null if the line had no time. */
+	at: number | null;
+	/** Which Codex wrote the log (session_meta's originator), null if unknown. */
+	originator: string | null;
+}
 
-async function latestLimits(file: { path: string; mtimeMs: number }): Promise<CodexLimits | null> {
+// This runs every minute and the logs can be large: a file is read again only after it changed.
+const limitsCache = new Map<string, { mtimeMs: number; recorded: Recorded | null }>();
+
+async function latestLimits(file: { path: string; mtimeMs: number }): Promise<Recorded | null> {
 	const known = limitsCache.get(file.path);
-	if (known && known.mtimeMs === file.mtimeMs) return known.limits;
-	let latest: CodexLimits | null = null;
+	if (known && known.mtimeMs === file.mtimeMs) return known.recorded;
+	let recorded: Recorded | null = null;
 	await eachJsonLine(file.path, '"rate_limits"', (entry) => {
 		const limits = (entry.payload as { rate_limits?: CodexLimits } | undefined)?.rate_limits;
-		if (limits?.primary || limits?.secondary) latest = limits;
+		if (!limits?.primary && !limits?.secondary) return;
+		const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+		recorded = { limits, at: Number.isNaN(at) ? null : at, originator: null };
 	}).catch(() => {});
-	limitsCache.set(file.path, { mtimeMs: file.mtimeMs, limits: latest });
-	return latest;
+	if (recorded) {
+		const found = recorded as Recorded;
+		await eachJsonLine(file.path, '"session_meta"', (entry) => {
+			const originator = (entry.payload as { originator?: unknown } | undefined)?.originator;
+			if (typeof originator === "string" && !found.originator) found.originator = originator;
+		}).catch(() => {});
+	}
+	limitsCache.set(file.path, { mtimeMs: file.mtimeMs, recorded });
+	return recorded;
+}
+
+/** Which Codex wrote a log, in words; the raw name for one not known here. */
+export function codexSource(originator: string | null): string {
+	if (!originator) return "Codex";
+	if (originator.includes("desktop")) return "Codex アプリ";
+	if (originator.includes("vscode")) return "エディターの Codex";
+	if (originator.includes("cli") || originator.includes("exec")) return "Codex CLI";
+	return originator;
+}
+
+/** "Codex アプリの 11/30 14:50 の記録": where the meters come from (the plan is shown by the name already). */
+export function codexNote(recorded: { at: number | null; originator: string | null }): string {
+	const when = recorded.at === null ? "" : (() => {
+		const date = new Date(recorded.at);
+		return ` ${date.getMonth() + 1}/${date.getDate()} ${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+	})();
+	return `${codexSource(recorded.originator)}の${when} の記録`.replace("の の", "の");
 }
 
 export async function codex(now: number): Promise<UsageProvider> {
@@ -42,8 +80,9 @@ export async function codex(now: number): Promise<UsageProvider> {
 	for (const path of limitsCache.keys()) if (!live.has(path)) limitsCache.delete(path);
 	// The newest session that recorded limits holds the latest known state.
 	for (const file of recent) {
-		const limits = await latestLimits(file);
-		if (!limits) continue;
+		const recorded = await latestLimits(file);
+		if (!recorded) continue;
+		const { limits } = recorded;
 		const meter = (window: CodexWindow | undefined): UsageMeter[] => {
 			if (!window || typeof window.used_percent !== "number") return [];
 			const minutes = window.window_minutes ?? 0;
@@ -59,7 +98,8 @@ export async function codex(now: number): Promise<UsageProvider> {
 				},
 			];
 		};
-		return { ...base, plan: limits.plan_type ?? null, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null };
+		const plan = limits.plan_type ?? null;
+		return { ...base, plan, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null, source: codexNote(recorded) };
 	}
 	return { ...base, note: files.length > 0 ? "制限の記録がありません" : "Codex CLI の記録がありません" };
 }
