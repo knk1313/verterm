@@ -3303,8 +3303,30 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("the runner finished", () => (shell.output().includes("CLEANED") ? true : null), 20_000);
 		expect(shell.output().includes("SUBSCRIBED true"), `the plugin did not ask for every event it handles: ${tail()}`);
 		await until("cleared back at the prompt", () => (shell.status?.agentState === null ? true : null), 15_000);
+		// Without a terminal, as in OpenCode's shared background server: the plugin's reports must not
+		// reach the pane an ancestor of it runs in. python3 stands in for setsid (not on macOS).
+		const detached = await api.smokeOpencodePlugin();
+		const setsid = "import os,subprocess,sys; pid=os.fork(); (os.setsid(), os._exit(subprocess.run(sys.argv[1:]).returncode)) if pid==0 else os.waitpid(pid,0)";
+		// Watched while it runs: any OpenCode state on the pane is a report that got through.
+		const seen: string[] = [];
+		const watch = setInterval(() => {
+			const reported = shell.status?.agentState;
+			if (reported?.agent === "opencode") seen.push(reported.state);
+		}, 50);
+		shell.send(
+			`if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
+		);
+		const python = await until("the detached run ended or python3 is missing", () => (tail().includes("detached-ran") ? "yes" : tail().includes("no-python3") ? "no" : null), 20_000).finally(() =>
+			clearInterval(watch),
+		);
+		let detachedChecked = "a run without a terminal not checked (no python3)";
+		if (python === "yes") {
+			expect(shell.output().includes("SUBSCRIBED true") && shell.output().lastIndexOf("CLEANED") > shell.output().lastIndexOf("detached-"), `the run without a terminal did not finish: ${tail()}`);
+			expect(seen.length === 0, `a plugin without a terminal reported to the pane: ${JSON.stringify([...new Set(seen)])}`);
+			detachedChecked = "nothing reported without a terminal";
+		}
 		workspaces.notifications.forget(() => true);
-		return `plugin registered; running -> waiting ("${row}", notice) -> running -> done after the subagent and the turn ended`;
+		return `plugin registered, asks for all 8 events it handles; running -> waiting ("${row}", notice) -> running -> done after the subagent and the turn ended; ${detachedChecked}`;
 	});
 
 	await check("notifications", async () => {

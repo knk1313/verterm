@@ -698,14 +698,33 @@ export function startServer(options: ServerOptions) {
 const OPENCODE_SMOKE_RUNNER = `import { rmSync } from "node:fs";
 import { dirname } from "node:path";
 const plugin = (await import(process.argv[2])).default;
-const steps = [
-	["session.execution.started", "main"],
-	["permission.asked", "main"],
-	["permission.replied", "main"],
-	["session.execution.started", "subagent"],
-	["session.execution.succeeded", "subagent"],
-	["session.execution.succeeded", "main"],
+// Every event the plugin handles: it must ask for each of them.
+const handled = [
+	"session.execution.started",
+	"session.execution.succeeded",
+	"session.execution.failed",
+	"session.execution.interrupted",
+	"permission.asked",
+	"permission.replied",
+	"form.created",
+	"form.replied",
 ];
+// "short": a turn that starts and asks, quickly (run without a terminal, where nothing must show).
+const short = process.argv[3] === "short";
+const steps = short
+	? [
+			["session.execution.started", "main"],
+			["permission.asked", "main"],
+		]
+	: [
+			["session.execution.started", "main"],
+			["permission.asked", "main"],
+			["permission.replied", "main"],
+			["session.execution.started", "subagent"],
+			["session.execution.succeeded", "subagent"],
+			["session.execution.succeeded", "main"],
+		];
+const gap = short ? 300 : 2500;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let wanted = [];
 const ctx = {
@@ -714,7 +733,7 @@ const ctx = {
 			wanted = options?.types ?? [];
 			return (async function* () {
 				for (const [index, [type, sessionID]] of steps.entries()) {
-					await sleep(index === 0 ? 500 : 2500);
+					await sleep(index === 0 ? 500 : gap);
 					if (wanted.includes(type)) yield { type, data: { sessionID } };
 					console.log("STEP " + (index + 1));
 				}
@@ -723,8 +742,8 @@ const ctx = {
 	},
 };
 const cleanup = await plugin.setup(ctx);
-await sleep(500 + 2500 * steps.length + 3000);
-console.log("SUBSCRIBED " + steps.every(([type]) => wanted.includes(type)));
+await sleep(500 + gap * steps.length + (short ? 1000 : 3000));
+console.log("SUBSCRIBED " + handled.every((type) => wanted.includes(type)));
 await cleanup?.();
 await sleep(500);
 rmSync(dirname(process.argv[2]), { recursive: true, force: true }); // the run's own temporary folder
