@@ -1621,12 +1621,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await setFile(JSON.stringify({ layout: { tabs: [{ cwd: "../.." }] } }));
 			const outside = await api.folderLayout(root.id);
 			expect(outside.error?.includes("フォルダーの外"), `a cwd outside the folder gave ${JSON.stringify(outside.error)}`);
+
+			// There but unreadable (.verterm is a plain file): reported, and a save does not write over it.
+			await api.smokeFolderLayout(null, false, true);
+			const unreadable = await api.folderLayout(root.id);
+			expect(unreadable.error?.includes("読めません"), `an unreadable layout file gave ${JSON.stringify(unreadable.error)}`);
+			expect(!(await workspaces.saveFolderLayout(opening.workspace, "repo")), "saving over an unreadable layout file did not fail");
+			const kept = new TextDecoder().decode(await api.forRoot(root.id).fileBytes(".verterm"));
+			expect(kept === "not a folder", `the unreadable path was written over: ${JSON.stringify(kept)}`);
 		} finally {
 			for (const workspace of opened) workspaces.close(workspace);
 			workspaces.switchTo(first);
 			await api.smokeFolderLayout(null, true).catch(() => {});
 		}
-		return "the folder opens with its layout; its file's commands wait for approval, run in the right folders and are remembered until the file changes; folder commands run; the layout saves back (for the user and to the folder) with its commands; a cwd outside the folder is refused";
+		return "the folder opens with its layout; its file's commands wait for approval, run in the right folders and are remembered until the file changes; folder commands run; the layout saves back (for the user and to the folder) with its commands; a cwd outside the folder is refused; an unreadable layout file is reported and not written over";
 	});
 
 	await check("agent-resume", async () => {

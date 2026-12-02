@@ -154,7 +154,8 @@ export const api = {
 	/** The `verterm` command's next request (a long poll: null after a while without one). */
 	controlNext: () => request<{ id: number; request: ControlRequest } | null>("/api/control/next"),
 	controlReply: (id: number, reply: ControlReply) => request<{ taken: boolean }>("/api/control/reply", {}, post({ id, reply })),
-	smokeFolderLayout: (text: string | null, remove = false) => request<{ root?: RootInfo }>("/api/smoke/folder-layout", {}, post({ text, remove })),
+	smokeFolderLayout: (text: string | null, remove = false, notFolder = false) =>
+		request<{ root?: RootInfo }>("/api/smoke/folder-layout", {}, post({ text, remove, notFolder })),
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
 	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
 	saveSession: (session: SessionState) =>

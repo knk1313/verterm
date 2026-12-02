@@ -8,6 +8,21 @@ import type { Workspace, WorkspaceManager } from "./workspaces";
 
 /** Wait before asking again after the server could not be reached. */
 const RETRY_MS = 2000;
+/** How long `send` waits for a terminal to be ready (under the server's 15 s for an answer). */
+const READY_MS = 10_000;
+
+/** The terminal's shell, ready for input; an error if it does not get there in time. */
+async function ready(view: TerminalTab) {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, fail) => {
+		timer = setTimeout(() => fail(new Error("the terminal is not ready yet")), READY_MS);
+	});
+	try {
+		await Promise.race([view.whenReady, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /** Answer the `verterm` command's requests for as long as the page is open. */
 export function serveControl(workspaces: WorkspaceManager) {
@@ -21,11 +36,15 @@ export function serveControl(workspaces: WorkspaceManager) {
 				continue;
 			}
 			if (!next) continue;
-			const reply = await carryOut(workspaces, next.request).then(
-				(result): ControlReply => ({ ok: true, result }),
-				(error): ControlReply => ({ ok: false, error: error instanceof Error ? error.message : String(error) }),
-			);
-			await api.controlReply(next.id, reply).catch(() => {});
+			// Not awaited: one request waiting for its terminal does not hold up the others.
+			const { id, request } = next;
+			void carryOut(workspaces, request)
+				.then(
+					(result): ControlReply => ({ ok: true, result }),
+					(error): ControlReply => ({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+				)
+				.then((reply) => api.controlReply(id, reply))
+				.catch(() => {});
 		}
 	};
 	void loop();
@@ -72,13 +91,13 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 		}
 		case "send": {
 			const { view } = findPane(workspaces, request.pane);
-			await view.whenReady;
+			await ready(view);
 			view.send(request.text);
 			return {};
 		}
 		case "send-key": {
 			const { view } = findPane(workspaces, request.pane);
-			await view.whenReady;
+			await ready(view);
 			view.send(KEYS[request.key]!);
 			return {};
 		}

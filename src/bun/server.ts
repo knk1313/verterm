@@ -466,7 +466,7 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/control/next": {
 				// The view's long poll for the `verterm` command's next request.
-				return json(await options.control.next());
+				return json(await options.control.next(request.signal));
 			}
 
 			case "/api/control/reply": {
@@ -654,9 +654,10 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/smoke/folder-layout": {
 				// A scratch folder in the smoke workspace (samples/smoke-layout), with `text` as its
-				// .verterm/layout.json (none when null), opened as a root; `remove` deletes it.
+				// .verterm/layout.json (none when null), opened as a root; `remove` deletes it;
+				// `notFolder` makes .verterm a plain file.
 				if (!isPost || !options.smoke) return fail(404, "not found");
-				const { text, remove } = (await request.json().catch(() => ({}))) as { text?: unknown; remove?: unknown };
+				const { text, remove, notFolder } = (await request.json().catch(() => ({}))) as { text?: unknown; remove?: unknown; notFolder?: unknown };
 				const folder = join(options.root, "smoke-layout");
 				if (remove === true) {
 					// Windows keeps the folder busy while a closed terminal's shell is still on its way out.
@@ -670,6 +671,12 @@ export function startServer(options: ServerOptions) {
 						}
 					}
 					return json({ ok: true });
+				}
+				if (notFolder === true) {
+					// .verterm as a plain file: its layout.json is there to look for but cannot be read.
+					await rm(join(folder, ".verterm"), { recursive: true, force: true });
+					await Bun.write(join(folder, ".verterm"), "not a folder");
+					return json({ root: roots.info(roots.add(folder)) });
 				}
 				await mkdir(join(folder, ".verterm"), { recursive: true });
 				await mkdir(join(folder, "sub"), { recursive: true });

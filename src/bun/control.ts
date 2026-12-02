@@ -52,11 +52,12 @@ export class ControlHub {
 		if (request.headers.get("origin") !== null) return fail(403, "requests from web pages are not accepted");
 		if (!sameKey(request.headers.get("authorization") ?? "", `Bearer ${this.key}`)) return fail(401, "bad control key");
 		if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return fail(415, "send JSON");
-		const raw = await request.text();
-		if (raw.length > MAX_BODY) return fail(413, "request too large");
+		if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, "request too large");
+		const bytes = await request.arrayBuffer();
+		if (bytes.byteLength > MAX_BODY) return fail(413, "request too large");
 		let body: unknown;
 		try {
-			body = JSON.parse(raw);
+			body = JSON.parse(new TextDecoder().decode(bytes));
 		} catch {
 			return fail(400, "bad JSON");
 		}
@@ -66,19 +67,29 @@ export class ControlHub {
 		return Response.json(reply, { status: reply.ok ? 200 : 400 });
 	}
 
-	/** GET /api/control/next: the next request for the view, or null after a while. */
-	next(): Promise<{ id: number; request: ControlRequest } | null> {
+	/**
+	 * GET /api/control/next: the next request for the view, or null after a while.
+	 * `gone` fires when the view's request is cut (the page reloads): a request is
+	 * then not handed to a poll that nobody reads.
+	 */
+	next(gone?: AbortSignal): Promise<{ id: number; request: ControlRequest } | null> {
+		if (gone?.aborted) return Promise.resolve(null);
 		const ready = this.queue.shift();
 		if (ready) return Promise.resolve(this.hand(ready));
 		return new Promise((done) => {
-			const poll = (pending: Pending | null) => {
+			const stop = () => {
 				clearTimeout(timer);
-				done(pending ? this.hand(pending) : null);
-			};
-			const timer = setTimeout(() => {
+				gone?.removeEventListener("abort", stop);
 				this.polls = this.polls.filter((waiting) => waiting !== poll);
 				done(null);
-			}, POLL_MS);
+			};
+			const poll = (pending: Pending | null) => {
+				clearTimeout(timer);
+				gone?.removeEventListener("abort", stop);
+				done(pending ? this.hand(pending) : null);
+			};
+			const timer = setTimeout(stop, POLL_MS);
+			gone?.addEventListener("abort", stop);
 			this.polls.push(poll);
 		});
 	}
@@ -226,6 +237,8 @@ export const cliDir = (home = VERTERM_HOME) => join(home, "bin");
 /** Write the command (and its POSIX and Windows launchers) into `dir`. Throws on failure. */
 export async function installCli(dir = cliDir()) {
 	await installScript(join(dir, "verterm.mjs"), CLI_SCRIPT, 0o644);
-	await installScript(join(dir, "verterm"), `#!/bin/sh\nexec "$VERTERM_BUN" "$(dirname "$0")/verterm.mjs" "$@"\n`);
-	await installScript(join(dir, "verterm.cmd"), `@"%VERTERM_BUN%" "%~dp0verterm.mjs" %*\r\n`);
+	// Bun reads bunfig.toml (preload) and .env from the directory it runs in, and the command is
+	// run in any folder, a freshly cloned one too: run it from its own folder, with no .env.
+	await installScript(join(dir, "verterm"), `#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexec "$VERTERM_BUN" --no-env-file ./verterm.mjs "$@"\n`);
+	await installScript(join(dir, "verterm.cmd"), `@echo off\r\ncd /d "%~dp0" || exit /b 1\r\n"%VERTERM_BUN%" --no-env-file .\\verterm.mjs %*\r\nexit /b %ERRORLEVEL%\r\n`);
 }
