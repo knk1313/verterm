@@ -918,11 +918,26 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(testTerm.getViewportY() === 0, "ghostty-web no longer scrolls to the bottom on output: writeKeepingView may not be needed");
 			writeKeepingView(testTerm, lines(106, 5));
 			expect(testTerm.getViewportY() === 0, "output scrolled up a view that was at the bottom");
-			return "the view stays on the same lines while output arrives, and stays at the bottom when it was there";
 		} finally {
 			testTerm.dispose();
 			host.remove();
 		}
+
+		// The app's own tab: output from the shell keeps the view, input brings it down.
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		terminal.send(isWindows ? `Start-Sleep 1; 1..30 | % { "sok-$_" }\r` : `sleep 1; seq -f 'sok-%g' 1 30\r`);
+		terminal.scrollBack(20);
+		expect(terminal.viewportY() === 20, `the tab could not scroll up (viewport ${terminal.viewportY()})`);
+		await until("output while scrolled up", () => terminal.output().includes("sok-30"), 15_000);
+		const kept = terminal.viewportY();
+		expect(kept >= 20, `the shell's output moved the tab's view to ${kept} lines back (it was 20)`);
+		terminal.send("");
+		expect(terminal.viewportY() === 0, `sending to the shell left the view ${terminal.viewportY()} lines back`);
+		terminal.scrollBack(20);
+		terminal.paste("");
+		expect(terminal.viewportY() === 0, `a paste left the view ${terminal.viewportY()} lines back`);
+		return `the view stays on the same lines while output arrives, and stays at the bottom when it was there; in the tab, output kept the view ${kept} lines back, sending and pasting brought it to the bottom`;
 	});
 
 	await check("terminal-find", async () => {

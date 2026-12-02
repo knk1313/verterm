@@ -65,6 +65,9 @@ export interface TerminalTab extends TabView {
 	inputElement(): HTMLTextAreaElement | null;
 	/** Active renderer metrics used by the terminal-input smoke check. */
 	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number; charHeight: number } | null;
+	/** How many lines the view is scrolled back from the bottom, and scrolling it back (for tests). */
+	viewportY(): number;
+	scrollBack(lines: number): void;
 	/**
 	 * Which of our patches into ghostty-web's private fields took effect (for
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
@@ -201,6 +204,8 @@ export function createTerminalTab(
 		term?.scrollToBottom();
 		send({ type: "input", data });
 	};
+	/** True while output is being written: what onData gives then are the terminal's own answers. */
+	let answering = false;
 	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
 	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
 	let nextDispatch = 1;
@@ -366,7 +371,16 @@ export function createTerminalTab(
 				return;
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
-			if (term) writeKeepingView(term, bytes);
+			if (term) {
+				// ghostty-web answers the program's queries (cursor position, status)
+				// through onData while it writes: those answers are not typing.
+				answering = true;
+				try {
+					writeKeepingView(term, bytes);
+				} finally {
+					answering = false;
+				}
+			}
 			written++;
 			renderer?.poke();
 			unsavedOutput = true;
@@ -385,7 +399,7 @@ export function createTerminalTab(
 			}
 		});
 
-		term.onData(typeIn);
+		term.onData((data) => (answering ? send({ type: "input", data }) : typeIn(data)));
 		term.onResize(({ cols, rows }) => {
 			written++; // the lines may be reflowed: find results are stale
 			send({ type: "resize", cols, rows });
@@ -447,6 +461,8 @@ export function createTerminalTab(
 		toggleQueue: () => view.queue?.panel.toggle(),
 		queueAvailable: () => view.queue?.available() ?? false,
 		inputElement: () => term?.textarea ?? null,
+		viewportY: () => term?.getViewportY() ?? 0,
+		scrollBack: (lines) => term?.scrollLines(-lines),
 		fontMetrics: () =>
 			term?.renderer
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
