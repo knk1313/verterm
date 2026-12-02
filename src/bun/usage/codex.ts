@@ -25,8 +25,6 @@ interface Recorded {
 	limits: CodexLimits;
 	/** When the record was made (ms), null if the line had no time. */
 	at: number | null;
-	/** Which Codex wrote the log (session_meta's originator), null if unknown. */
-	originator: string | null;
 }
 
 // This runs every minute and the logs can be large: a file is read again only after it changed.
@@ -58,9 +56,8 @@ async function latestLimits(file: { path: string; mtimeMs: number }): Promise<Re
 		const limits = (entry.payload as { rate_limits?: CodexLimits } | undefined)?.rate_limits;
 		if (!limits?.primary && !limits?.secondary) return;
 		const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-		recorded = { limits, at: Number.isNaN(at) ? null : at, originator: null };
+		recorded = { limits, at: Number.isNaN(at) ? null : at };
 	}).catch(() => {});
-	if (recorded) (recorded as Recorded).originator = await originatorOf(file.path);
 	limitsCache.set(file.path, { mtimeMs: file.mtimeMs, recorded });
 	return recorded;
 }
@@ -112,7 +109,7 @@ export async function codex(now: number): Promise<UsageProvider> {
 			];
 		};
 		const plan = limits.plan_type ?? null;
-		return { ...base, plan, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null, source: codexNote(recorded) };
+		return { ...base, plan, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null, source: codexNote({ at: recorded.at, originator: await originatorOf(file.path) }) };
 	}
 	return { ...base, note: files.length > 0 ? "制限の記録がありません" : "Codex の記録がありません" };
 }
