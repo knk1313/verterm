@@ -2735,7 +2735,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The picker's box keeps its height with a long list, and the Enter that
 		// confirms an IME conversion (isComposing, or WebKit's keyCode 229 after
 		// compositionend) does not choose (#78).
-		let ran: number = 0;
+		let ran = 0;
+		// Read through a function: expect() asserts, which would narrow the counter to 0.
+		const chosen = () => ran;
 		commandPalette(Array.from({ length: 200 }, (_, n) => ({ title: `smoke ime ${n}`, run: () => ran++ })));
 		const input = await until("palette", () => document.querySelector<HTMLInputElement>(".palette-input"));
 		await until("palette rows", () => document.querySelectorAll(".palette-row").length > 20);
@@ -2750,11 +2752,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				input.dispatchEvent(event);
 			};
 			enter({ isComposing: true });
-			expect(ran === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (isComposing) chose a command");
+			expect(chosen() === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (isComposing) chose a command");
 			enter({}, 229);
-			expect(ran === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (keyCode 229) chose a command");
+			expect(chosen() === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (keyCode 229) chose a command");
 			enter({});
-			expect(ran === 1, `a plain Enter ran ${ran} commands (expected 1)`);
+			expect(chosen() === 1, `a plain Enter ran ${chosen()} commands (expected 1)`);
 		} finally {
 			if (document.querySelector(".palette")) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		}
@@ -2780,16 +2782,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const search = sidebar.search;
 		const box = search.el.querySelector<HTMLInputElement>(".side-input")!;
 		const run = search.run;
-		let searches: number = 0;
+		let searches = 0;
+		const searched = () => searches;
 		search.run = async () => {
 			searches++;
 			return null;
 		};
 		try {
 			box.dispatchEvent(conversionEnter());
-			expect(searches === 0, "the Enter that confirms a conversion searched in the sidebar");
+			expect(searched() === 0, "the Enter that confirms a conversion searched in the sidebar");
 			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-			expect(searches === 1, `a plain Enter searched ${searches} times in the sidebar (expected 1)`);
+			expect(searched() === 1, `a plain Enter searched ${searched()} times in the sidebar (expected 1)`);
 		} finally {
 			search.run = run;
 			sidebar.show("files");
