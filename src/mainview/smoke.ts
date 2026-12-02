@@ -22,7 +22,7 @@ import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
-import type { TerminalTab } from "./terminal";
+import { type TerminalTab, writeKeepingView } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
@@ -891,6 +891,35 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			return `${tab}; mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid; a left-button drag goes to a tracking program (press/release, motion only with 1002, clamped, Option as a modifier) instead of selecting, and Shift+drag or no tracking selects on the terminal`;
 		} finally {
 			stopMouseWheel();
+			testTerm.dispose();
+			host.remove();
+		}
+	});
+
+	await check("scroll-on-output", async () => {
+		// Output does not pull someone reading the scrollback down to the bottom
+		// (#68; Ghostty's default scroll-to-bottom = keystroke, no-output).
+		await init();
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 40, rows: 10, scrollback: 1_000_000 });
+		try {
+			testTerm.open(host);
+			const lines = (from: number, count: number) => new TextEncoder().encode(Array.from({ length: count }, (_, i) => `line-${from + i}\r\n`).join(""));
+			testTerm.write(lines(0, 100));
+			testTerm.scrollLines(-10);
+			expect(testTerm.getViewportY() === 10, `the test could not scroll up (viewport ${testTerm.getViewportY()})`);
+			writeKeepingView(testTerm, lines(100, 5));
+			const kept = testTerm.getViewportY();
+			expect(kept === 15, `output moved the view: ${kept} lines back, expected 15 (10 + the 5 new lines)`);
+			// ghostty-web on its own scrolls to the bottom on every write (what writeKeepingView prevents).
+			testTerm.write(lines(105, 1));
+			expect(testTerm.getViewportY() === 0, "ghostty-web no longer scrolls to the bottom on output: writeKeepingView may not be needed");
+			writeKeepingView(testTerm, lines(106, 5));
+			expect(testTerm.getViewportY() === 0, "output scrolled up a view that was at the bottom");
+			return "the view stays on the same lines while output arrives, and stays at the bottom when it was there";
+		} finally {
 			testTerm.dispose();
 			host.remove();
 		}

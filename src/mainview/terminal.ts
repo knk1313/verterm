@@ -107,6 +107,47 @@ export interface TerminalHooks {
 
 const ANSI_NAMES = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
 
+/** ghostty-web's private scroll position: lines scrolled back from the bottom. */
+interface Viewport {
+	viewportY: number;
+	targetViewportY?: number;
+	scrollToBottom(): void;
+}
+
+/**
+ * Write the program's output without moving the view of someone reading
+ * further up (#68). ghostty-web 0.4.0 scrolls to the bottom on every write;
+ * Ghostty does not by default (scroll-to-bottom = keystroke, no-output), so
+ * with Claude Code's spinner printing all the time the scrollback could not
+ * be read. Input still brings the view down (see `typeIn`).
+ *
+ * The view moves up by the lines the write pushed into the scrollback, so
+ * the same lines stay in view. Once the scrollback is full, old lines drop
+ * off as new ones come and the view drifts with them.
+ */
+export function writeKeepingView(term: Terminal, data: Uint8Array) {
+	const view = term as unknown as Viewport;
+	const back = view.viewportY;
+	if (!back || typeof view.scrollToBottom !== "function" || Object.hasOwn(view, "scrollToBottom")) {
+		term.write(data);
+		return;
+	}
+	const before = term.getScrollbackLength();
+	view.scrollToBottom = () => {};
+	try {
+		term.write(data);
+	} finally {
+		delete (view as { scrollToBottom?: unknown }).scrollToBottom;
+	}
+	const length = term.getScrollbackLength();
+	// The alternate screen (a full-screen program) has no scrollback: the clamp brings the view to 0.
+	const kept = Math.max(0, Math.min(length, back + Math.max(0, length - before)));
+	if (kept === back) return;
+	view.viewportY = kept;
+	// A scroll animation in progress would otherwise carry on from the old position.
+	if (view.targetViewportY !== undefined) view.targetViewportY = kept;
+}
+
 export function createTerminalTab(
 	boot: ClientBootstrap,
 	files: RootApi,
@@ -154,6 +195,11 @@ export function createTerminalTab(
 
 	const send = (message: TerminalClientMessage) => {
 		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+	};
+	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
+	const typeIn = (data: string) => {
+		term?.scrollToBottom();
+		send({ type: "input", data });
 	};
 	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
 	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
@@ -244,7 +290,7 @@ export function createTerminalTab(
 		if (boot.platform !== "win32") {
 			term.attachCustomKeyEventHandler((event) => {
 				if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
-				send({ type: "input", data: "\x1b\r" });
+				typeIn("\x1b\r");
 				return true;
 			});
 		}
@@ -320,7 +366,7 @@ export function createTerminalTab(
 				return;
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
-			term?.write(bytes);
+			if (term) writeKeepingView(term, bytes);
 			written++;
 			renderer?.poke();
 			unsavedOutput = true;
@@ -339,7 +385,7 @@ export function createTerminalTab(
 			}
 		});
 
-		term.onData((data) => send({ type: "input", data }));
+		term.onData(typeIn);
 		term.onResize(({ cols, rows }) => {
 			written++; // the lines may be reflowed: find results are stale
 			send({ type: "resize", cols, rows });
@@ -395,7 +441,7 @@ export function createTerminalTab(
 		closeWarning: () =>
 			!exited && view.status?.process ? `「${view.title}」で ${view.status.process} が実行中です。もう一度閉じると終了します。` : null,
 		output: () => log,
-		send: (text) => send({ type: "input", data: text }),
+		send: typeIn,
 		paste: (text) => term?.paste(text),
 		queue: null,
 		toggleQueue: () => view.queue?.panel.toggle(),
