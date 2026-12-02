@@ -926,6 +926,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The app's own tab: output from the shell keeps the view, input brings it down.
 		workspaces.switchTo(first);
 		layout.revealView(terminal);
+		// Enough scrollback to scroll back into, whatever the earlier checks left.
+		terminal.send(isWindows ? `1..40 | % { "sfill-$_" }\r` : `seq -f 'sfill-%g' 1 40\r`);
+		await until("scrollback filled", () => terminal.output().includes("sfill-40"), 15_000);
+		await sleep(200);
 		terminal.send(isWindows ? `Start-Sleep 1; 1..30 | % { "sok-$_" }\r` : `sleep 1; seq -f 'sok-%g' 1 30\r`);
 		terminal.scrollBack(20);
 		expect(terminal.viewportY() === 20, `the tab could not scroll up (viewport ${terminal.viewportY()})`);
