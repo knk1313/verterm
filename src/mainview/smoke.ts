@@ -2762,6 +2762,29 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 		await until("palette closed", () => !document.querySelector(".palette"));
 
+		// The panels (notifications) have the same layout: their header keeps its height over a long list.
+		const panel = document.createElement("div");
+		panel.className = "panel";
+		Object.assign(panel.style, { position: "fixed", left: "0", top: "0" });
+		const head = document.createElement("header");
+		head.className = "panel-head";
+		head.textContent = "smoke";
+		const panelList = document.createElement("div");
+		panelList.className = "panel-list";
+		for (let n = 0; n < 200; n++) {
+			const row = document.createElement("div");
+			row.className = "palette-row";
+			row.textContent = `row ${n}`;
+			panelList.append(row);
+		}
+		panel.append(head, panelList);
+		document.body.append(panel);
+		const headHeight = head.getBoundingClientRect().height;
+		const panelOverflows = panelList.scrollHeight > panelList.clientHeight;
+		panel.remove();
+		expect(panelOverflows, "the panel's list is not long enough to fill it");
+		expect(headHeight >= 38, `a panel's header shrank to ${headHeight}px with a long list (expected 38px)`);
+
 		// The same Enter in the file tree's name box does not take the name, and
 		// in the sidebar's search box does not search.
 		const conversionEnter = () => new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
@@ -2797,7 +2820,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			search.run = run;
 			sidebar.show("files");
 		}
-		return `box ${Math.round(height)}px tall over a long list; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses; the file tree's name box and the sidebar's search box ignore it too`;
+		return `box ${Math.round(height)}px tall over a long list, a panel's header ${Math.round(headHeight)}px; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses; the file tree's name box and the sidebar's search box ignore it too`;
 	});
 
 	await check("shell-integration", async () => {
