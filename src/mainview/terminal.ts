@@ -52,7 +52,7 @@ window.addEventListener("pagehide", () => {
 const newScrollbackId = () => crypto.randomUUID().replaceAll("-", "");
 
 export interface TerminalTab extends TabView {
-	/** Everything the shell has printed so far (bounded); used by the smoke test. */
+	/** Everything the shell has printed so far (bounded); kept only in smoke runs, for the checks. */
 	output(): string;
 	send(text: string): void;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
@@ -70,7 +70,9 @@ export interface TerminalTab extends TabView {
 	 * tests): the on-demand drawing, re-theming a running terminal, the copy
 	 * correction. Each silently falls back to the library's behaviour otherwise.
 	 */
-	hooked(): { render: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
+	hooked(): { render: boolean; readsOnce: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
+	/** Frames drawn and screen reads made by the renderer so far (for tests; see terminal-render.ts). */
+	renderStats(): { frames: number; reads: number } | null;
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
@@ -319,7 +321,8 @@ export function createTerminalTab(
 			written++;
 			renderer?.poke();
 			unsavedOutput = true;
-			log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
+			// Only the smoke checks read it: building the string for every chunk cost time while output streamed.
+			if (boot.smoke) log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
 		});
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
 		socket.addEventListener("close", () => {
@@ -399,8 +402,10 @@ export function createTerminalTab(
 			term?.renderer
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
+		renderStats: () => renderer?.stats() ?? null,
 		hooked: () => ({
 			render: renderer !== null,
+			readsOnce: renderer?.readsOnce ?? false,
 			cursorBlink: (term?.renderer as unknown as { cursorBlink?: boolean } | undefined)?.cursorBlink ?? false,
 			recolor: typeof (term?.renderer as unknown as { rgbToCSS?: unknown } | undefined)?.rgbToCSS === "function",
 			copy: input?.copyHooked ?? false,

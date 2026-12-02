@@ -202,7 +202,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// These patches fall back silently to ghostty-web's own behaviour if its
 		// private fields change (an upgrade); only this check would notice.
 		const hooked = terminal.hooked();
-		expect(hooked.render && hooked.recolor && hooked.copy && hooked.wideGlyphs, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
+		expect(hooked.render && hooked.readsOnce && hooked.recolor && hooked.copy && hooked.wideGlyphs, `ghostty-web internals changed: ${JSON.stringify(hooked)}`);
 		// A wide character is drawn centred in its two cells: its left margin
 		// matches the glyph drawn centred on a scratch canvas with the same font.
 		terminal.send("echo WIDE_あ_END\r");
@@ -259,6 +259,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		);
 		const placement = `left margin ${drawnLeft}px; centred ${centredLeft}px, left-aligned ${leftAlignedLeft}px`;
 		return `shell evaluated the command without Claude Code's session markers (backend=${backend}, canvas=${canvas.width}x${canvas.height}); ghostty-web patches in place; "あ" ${measurable ? `drawn centred in two cells (${placement})` : `fills its two cells, centring not measurable (${placement})`}`;
+	});
+
+	await check("terminal-render", async () => {
+		// A frame reads the screen from the WASM side once, not once per row
+		// (src/mainview/terminal-render.ts): a full screen of output, then a
+		// repaint of the whole terminal, must each cost one read a frame.
+		workspaces.switchTo(first);
+		first.layout.revealView(terminal);
+		const before = terminal.renderStats();
+		expect(before, "the terminal has no renderer");
+		terminal.send(isWindows ? "1..200 | ForEach-Object { \"render-line-$_\" }\r" : "for i in $(seq 1 200); do echo render-line-$i; done\r");
+		await until("output drawn", () => terminal.screenText().includes("render-line-200"), 10_000);
+		await sleep(600);
+		const extra = workspaces.create(boot.root); // hides the terminal; showing it again repaints it whole
+		workspaces.switchTo(first);
+		workspaces.close(extra.workspace);
+		await sleep(600);
+		const after = terminal.renderStats()!;
+		const frames = after.frames - before.frames;
+		const reads = after.reads - before.reads;
+		// Every read of the screen made while drawing is counted, whoever makes it:
+		// without the patch, each frame would read it once per row it draws.
+		expect(terminal.hooked().readsOnce, "the one-read patch is not in place (ghostty-web internals changed)");
+		expect(frames > 0, "nothing was drawn");
+		expect(reads > 0, `no screen read was counted over ${frames} frames (the count no longer sees the reads)`);
+		expect(reads <= frames, `${reads} screen reads for ${frames} frames (more than one a frame)`);
+		return `${frames} frames, ${reads} screen reads`;
 	});
 
 	await check("scrollback-lines", async () => {
