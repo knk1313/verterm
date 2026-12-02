@@ -607,6 +607,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			`a composition that ended by itself was not reported as dropped (${JSON.stringify(dropped)})`,
 		);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset after a dropped composition");
+		// The report reaches the log as one line of counts and times (the request
+		// in terminal.ts ignores failures, so check the route itself).
+		const reported = await api.reportComposition({ ...dropped[0]!, sinceInputMs: null, recent: ["window-blur 80s", "bad entry"] });
+		expect(
+			/^\[ime\] composition dropped without a key: 2 chars, idle \d+s, last key\/click none yet,/.test(reported.line) && reported.line.endsWith("recent: window-blur 80s") && !reported.line.includes("bad"),
+			`the composition report was not written as expected (${reported.line})`,
+		);
 
 		// Text an IME inserts without composing it (a full-width space; its
 		// keydown is the IME's keyCode 229) arrives only as an "input" event.

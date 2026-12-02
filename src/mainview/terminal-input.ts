@@ -18,7 +18,11 @@ import { copyText } from "./overlay";
  * kinds, counts and timings: never the text itself, which is terminal input.
  */
 export interface CompositionEnding {
-	/** "dropped": it ended with nothing committed; "committed": its text was committed without a key or click. */
+	/**
+	 * "dropped": it ended with nothing committed; "committed": its text was
+	 * committed without a key or click (picking a candidate with the mouse
+	 * in the IME's own window may also look like this).
+	 */
 	kind: "dropped" | "committed";
 	/** Characters that were pending (dropped) or committed. */
 	length: number;
@@ -39,6 +43,8 @@ export interface CompositionEnding {
 const USER_ENDED_MS = 1000;
 /** How far back `recent` looks. */
 const RECENT_MS = 5 * 60_000;
+/** At most this many of them (the server keeps as many). */
+const RECENT_COUNT = 20;
 const pageEvents: { at: number; what: string }[] = [];
 let lastUserInput: number | null = null;
 let trackingPage = false;
@@ -54,14 +60,12 @@ function trackPage() {
 	window.addEventListener("focus", () => notePage("window-focus"));
 	document.addEventListener("visibilitychange", () => notePage(document.hidden ? "page-hidden" : "page-visible"));
 	// Capture: a key or click anywhere in the page counts, even one a handler stops.
+	// Clicks are not kept in pageEvents: they are frequent and would push out the rarer events above.
 	window.addEventListener("keydown", () => (lastUserInput = performance.now()), true);
-	window.addEventListener("pointerdown", () => {
-		lastUserInput = performance.now();
-		notePage("pointerdown");
-	}, true);
+	window.addEventListener("pointerdown", () => (lastUserInput = performance.now()), true);
 }
 function recentPageEvents(now: number): string[] {
-	return pageEvents.filter(({ at }) => now - at <= RECENT_MS).map(({ at, what }) => `${what} ${Math.round((now - at) / 1000)}s`);
+	return pageEvents.filter(({ at }) => now - at <= RECENT_MS).slice(-RECENT_COUNT).map(({ at, what }) => `${what} ${Math.round((now - at) / 1000)}s`);
 }
 
 export interface TerminalInput {

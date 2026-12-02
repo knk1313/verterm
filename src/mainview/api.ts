@@ -171,7 +171,7 @@ export const api = {
 	/** Show an OS notification. */
 	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
 	/** Write a composition that ended on its own into verterm.log (#89). */
-	reportComposition: (ending: CompositionEnding) => request("/api/ime-report", {}, post(ending)),
+	reportComposition: (ending: CompositionEnding) => request<{ ok: boolean; line: string }>("/api/ime-report", {}, post(ending)),
 	forRoot(root: string): RootApi {
 		return {
 			id: root,
