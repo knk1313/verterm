@@ -37,6 +37,11 @@ state=$2
 transcript=
 session=
 notify=
+# The first "<key>": "<id>" in the JSON $2, as one word. Top-level keys come before a tool's
+# input or output in the hooks' JSON, and a later match may be theirs.
+first_id() {
+	printf '%s\\n' "$2" | tr ',{}' '\\n\\n\\n' | sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)"[[:space:]]*$/\\1/p' 2>/dev/null | head -n 1
+}
 if [ "$state" = notify ]; then
 	# Codex's notify: its JSON comes last. Any arguments before it are the notify
 	# command the user had before verTerm's, called below the way Codex would.
@@ -48,15 +53,13 @@ if [ "$state" = notify ]; then
 	*'"type":"agent-turn-complete"'*) state=done ;;
 	*) state= ;;
 	esac
-	session=$(printf '%s\\n' "$payload" | sed -n 's/.*"thread-id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
+	session=$(first_id thread-id "$payload")
 elif { [ "$agent" = claude ] || [ "$agent" = codex ]; } && [ ! -t 0 ]; then
 	# For Codex this also takes the whole JSON, so that Codex's write to stdin completes.
 	input=$(cat 2>/dev/null)
 	[ "$agent" = claude ] && transcript=$(printf '%s\\n' "$input" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' 2>/dev/null | head -n 1)
-	case $input in
-	*'"agent_id"'*) ;;
-	*) session=$(printf '%s\\n' "$input" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p' 2>/dev/null | head -n 1) ;;
-	esac
+	# A subagent's hook (it names an agent_id) speaks for the subagent, not the conversation to resume.
+	[ -z "$(first_id agent_id "$input")" ] && session=$(first_id session_id "$input")
 fi
 tty=/dev/tty
 if ! { : > /dev/tty; } 2>/dev/null; then

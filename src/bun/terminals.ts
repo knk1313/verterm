@@ -350,7 +350,8 @@ export function terminalSocketHandler(
 								state.asking = previous.asking;
 							}
 							terminal.status.agentState = state;
-							if (!state) terminal.status.agentSession = null; // the agent ended its session
+							// Not dropped on "exit": quitting verTerm ends the agent (SessionEnd) possibly before the layout
+							// is saved, and the conversation must still be there to resume. Back at the prompt drops it.
 							terminal.agentStateAt = Date.now();
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);

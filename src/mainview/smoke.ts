@@ -1556,8 +1556,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// while the agent runs, and drops it back at the prompt (the conversation is over).
 			const live = terminalsOf(open())[0]!;
 			await withTimeout(live.whenReady, 30_000, "terminal ready");
-			live.send(`printf '\\033]7777;verterm-session;claude;${id}\\007\\033]7777;verterm-agent;claude;running;\\007'; sleep 4\r`);
+			live.send(`printf '\\033]7777;verterm-session;claude;${id}\\007\\033]7777;verterm-agent;claude;running;\\007'; sleep 2; printf '\\033]7777;verterm-agent;claude;exit;\\007'; sleep 4\r`);
 			await until("the tab keeps the session", () => (savedTab(live).resume?.id === id && live.status?.agentSession?.agent === "claude" ? true : null));
+			// Quitting verTerm ends the agent (SessionEnd) before the layout is saved: the conversation stays until the prompt.
+			await until("the agent's exit keeps the session", () => (live.status?.agentState === null && savedTab(live).resume?.id === id ? true : null));
 			await until("dropped back at the prompt", () => (live.status?.agentSession === null && !savedTab(live).resume ? true : null), 15_000);
 
 			// Restored with that session: a bar offers it; the button types the resume command.
@@ -1566,7 +1568,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await withTimeout(view.whenReady, 30_000, "restored terminal ready");
 			const bar = await until("the resume bar", () => barOf(view));
 			expect(bar.textContent?.includes("前回の Claude Code の会話"), `the bar says ${JSON.stringify(bar.textContent)}`);
-			expect(savedTab(view).resume?.id === id, "a session not yet resumed is not kept for the next launch");
+			expect(savedTab(view).resume?.id === id, "a conversation not resumed yet must stay saved for the next launch");
 			// A second copy of the same layout does not offer it again.
 			const twice = open(restoredWith({ agent: "claude", id }));
 			const other = await until("the second copy's terminal", () => terminalsOf(twice)[0]);
