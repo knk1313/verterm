@@ -2,6 +2,9 @@ import type {
 	ClientBootstrap,
 	FileStat,
 	FsOperation,
+	FolderLayoutInfo,
+	FolderLayoutSource,
+	FolderLayoutSpec,
 	HookAgent,
 	VertermConfig,
 	LayoutState,
@@ -139,6 +142,13 @@ export const api = {
 		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
 	/** The panes and tabs last used in this folder, if it was open before. */
 	projectLayout: async (rootId: string) => (await request<{ layout: LayoutState | null }>("/api/project-layout", { root: rootId })).layout,
+	/** The folder's own layout and commands (.verterm/layout.json, ~/.verterm/layouts.json). */
+	folderLayout: (rootId: string) => request<FolderLayoutInfo>("/api/folder-layout", { root: rootId }),
+	/** Approve the folder's .verterm/layout.json as it was read (`hash`); false when it changed since. */
+	trustFolderLayout: async (rootId: string, hash: string) => (await request<{ trusted: boolean }>("/api/folder-layout/trust", {}, post({ root: rootId, hash }))).trusted,
+	saveFolderLayout: (rootId: string, target: FolderLayoutSource, layout: FolderLayoutSpec) =>
+		request<{ ok: true }>("/api/folder-layout/save", {}, post({ root: rootId, target, layout })),
+	smokeFolderLayout: (text: string | null, remove = false) => request<{ root?: RootInfo }>("/api/smoke/folder-layout", {}, post({ text, remove })),
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
 	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
 	saveSession: (session: SessionState) =>

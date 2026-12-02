@@ -196,9 +196,40 @@ export type TabState =
 			cwd: string | null;
 			/** Random id naming the tab's saved text (session.restoreScrollback). Absent in sessions saved before it existed. */
 			id?: string;
+			/** Command to run once the shell is up: only in a folder's own layout (.verterm/layout.json), never in a saved session. */
+			command?: string;
 	  }
 	| { kind: "file" | "diff"; path: string }
 	| { kind: "browser"; url: string };
+
+/** Where a folder's layout or command is written: the folder's own .verterm/layout.json, or the user's ~/.verterm/layouts.json. */
+export type FolderLayoutSource = "repo" | "personal";
+
+/** A named command a folder offers in the command palette. */
+export interface FolderCommand {
+	name: string;
+	command: string;
+	source: FolderLayoutSource;
+}
+
+/** A folder's own layout and commands, as the view gets them (src/bun/folder-layout.ts). */
+export interface FolderLayoutInfo {
+	/** The layout to open the folder with (terminal tabs may carry a command), or null. */
+	layout: LayoutState | null;
+	layoutSource: FolderLayoutSource | null;
+	commands: FolderCommand[];
+	/** The folder's file may run its commands: it has none, or the user approved this very content. */
+	trusted: boolean;
+	/** The folder's file's hash as read, to approve exactly that content; null when there is no file. */
+	hash: string | null;
+	/** Why a file was (partly) not used, to show; null when all was well. */
+	error: string | null;
+}
+
+/** A layout as written in .verterm/layout.json: a split of two, or a pane of terminal tabs. */
+export type FolderLayoutSpec =
+	| { direction: "row" | "column"; ratio?: number; a: FolderLayoutSpec; b: FolderLayoutSpec }
+	| { tabs: { cwd?: string; command?: string }[] };
 
 /** A pane layout as remembered between launches (mirrors the split tree). */
 export type LayoutState =

@@ -26,6 +26,7 @@ import type {
 import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from "./files";
 import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
+import { folderLayoutStore } from "./folder-layout";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
 import { removeLeftovers } from "./verterm-home";
@@ -144,6 +145,8 @@ export function startServer(options: ServerOptions) {
 	if (!options.smoke && !options.demo) void codexHome().catch(() => {});
 	const roots = new RootRegistry();
 	const firstRoot = roots.add(options.root);
+	// Each folder's own layout and commands (smoke runs: the user's own files and approvals stay in memory).
+	const folderLayouts = folderLayoutStore(options.smoke);
 
 	const bootstrap = (): ClientBootstrap => ({
 		config,
@@ -373,6 +376,32 @@ export function startServer(options: ServerOptions) {
 				return root ? json({ layout: options.projectLayout(root) }) : fail(404, "unknown root");
 			}
 
+			case "/api/folder-layout": {
+				const root = roots.path(rootId);
+				return root ? json(folderLayouts.read(root)) : fail(404, "unknown root");
+			}
+
+			case "/api/folder-layout/trust": {
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json().catch(() => ({}))) as { root?: unknown; hash?: unknown };
+				const root = roots.path(typeof body.root === "string" ? body.root : null);
+				if (!root || typeof body.hash !== "string") return fail(400, "bad request");
+				return json({ trusted: folderLayouts.trust(root, body.hash) });
+			}
+
+			case "/api/folder-layout/save": {
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json().catch(() => ({}))) as { root?: unknown; target?: unknown; layout?: unknown };
+				const root = roots.path(typeof body.root === "string" ? body.root : null);
+				if (!root || (body.target !== "repo" && body.target !== "personal")) return fail(400, "bad request");
+				try {
+					folderLayouts.save(root, body.target, body.layout);
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+				return json({ ok: true });
+			}
+
 			case "/api/session": {
 				if (request.method === "PUT") {
 					const session = (await request.json()) as SessionState;
@@ -584,6 +613,23 @@ export function startServer(options: ServerOptions) {
 					await Bun.write(join(dir, "prompt-judge", "on"), "");
 				}
 				return json({ home, script, left: (await readdir(dir)).sort() });
+			}
+
+			case "/api/smoke/folder-layout": {
+				// A scratch folder in the smoke workspace (samples/smoke-layout), with `text` as its
+				// .verterm/layout.json (none when null), opened as a root; `remove` deletes it.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const { text, remove } = (await request.json().catch(() => ({}))) as { text?: unknown; remove?: unknown };
+				const folder = join(options.root, "smoke-layout");
+				if (remove === true) {
+					await rm(folder, { recursive: true, force: true });
+					return json({ ok: true });
+				}
+				await mkdir(join(folder, ".verterm"), { recursive: true });
+				await mkdir(join(folder, "sub"), { recursive: true });
+				if (typeof text === "string") await Bun.write(join(folder, ".verterm", "layout.json"), text);
+				else await rm(join(folder, ".verterm", "layout.json"), { force: true });
+				return json({ root: roots.info(roots.add(folder)) });
 			}
 
 			case "/api/smoke/info-plist": {

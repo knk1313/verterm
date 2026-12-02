@@ -3,6 +3,9 @@
 
 import type {
 	ClientBootstrap,
+	FolderCommand,
+	FolderLayoutInfo,
+	FolderLayoutSource,
 	GitStatus,
 	LayoutState,
 	PullRequest,
@@ -15,6 +18,7 @@ import type {
 import { sameJson } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
+import { approvalBar, specFromLayout } from "./folder-layout";
 import { PaneLayout, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
@@ -96,8 +100,10 @@ export class WorkspaceManager {
 	/**
 	 * Open a workspace on `root` (default: same folder as the current one).
 	 * It starts with one terminal, or with `saved` tabs and splits from a previous run.
+	 * With `folder` (the folder's own layout, as `saved`), its terminals run their commands
+	 * once allowed (see startCommands).
 	 */
-	create(root: RootInfo = this.current.root, saved?: LayoutState): { workspace: Workspace; terminal: TerminalTab } {
+	create(root: RootInfo = this.current.root, saved?: LayoutState, folder?: FolderLayoutInfo): { workspace: Workspace; terminal: TerminalTab } {
 		const files = api.forRoot(root.id);
 		let lastTerminal!: TerminalTab;
 		const workspace: Workspace = {
@@ -128,9 +134,86 @@ export class WorkspaceManager {
 		this.stage.append(workspace.layout.el);
 		workspace.explorer.refresh().catch(console.error);
 		this.switchTo(workspace);
-		const restored = saved ? workspace.layout.restore(saved, (tab) => this.restoreTab(workspace, tab)) : false;
+		const restored = saved ? workspace.layout.restore(saved, (tab) => this.restoreTab(workspace, tab, !!folder)) : false;
 		if (!restored) workspace.layout.newTerminal();
+		if (folder && restored) this.startCommands(workspace, folder);
 		return { workspace, terminal: lastTerminal };
+	}
+
+	/**
+	 * Run the commands the folder's own layout gives its terminals. The user's
+	 * own layout runs at once; the folder's file (which may come from anyone, as
+	 * a cloned repository) runs once they approve its content, which is then
+	 * remembered until the file changes.
+	 */
+	private startCommands(workspace: Workspace, folder: FolderLayoutInfo) {
+		const terminals = workspace.layout
+			.views()
+			.filter((view): view is TerminalTab => view.kind === "terminal" && !!(view as TerminalTab).startCommand);
+		if (terminals.length === 0) return;
+		const runAll = () => {
+			for (const view of terminals) runIn(view, view.startCommand!);
+		};
+		if (folder.layoutSource === "personal" || folder.trusted) return runAll();
+		this.askToRun(
+			workspace,
+			terminals[0]!,
+			terminals.map((view) => view.startCommand!),
+			folder,
+			runAll,
+		);
+	}
+
+	/** Show the folder file's commands over `view`; on 実行する, approve the file as it was read and call `run`. */
+	private askToRun(workspace: Workspace, view: TerminalTab, commands: string[], folder: FolderLayoutInfo, run: () => void) {
+		approvalBar(view.el, commands, {
+			run: () => {
+				if (!folder.hash) return;
+				void api
+					.trustFolderLayout(workspace.root.id, folder.hash)
+					.then((trusted) => {
+						if (trusted) run();
+						else toast(".verterm/layout.json が、確かめたあとで変わりました。もう一度開くと、新しい内容を確かめられます。", "error");
+					})
+					.catch((error) => toast(`コマンドを実行できませんでした: ${error instanceof Error ? error.message : String(error)}`, "error"));
+			},
+			skip: () => {},
+		});
+	}
+
+	/** A folder's command (command palette): in a new terminal tab of `workspace`, asked first when it comes from the folder's file. */
+	runFolderCommand(workspace: Workspace, command: FolderCommand, folder: FolderLayoutInfo) {
+		const view = this.createTerminal(workspace, null, null, command.command);
+		workspace.layout.open(view);
+		if (command.source === "personal" || folder.trusted) runIn(view, command.command);
+		else this.askToRun(workspace, view, [command.command], folder, () => runIn(view, command.command));
+	}
+
+	/** Open `root` in a new workspace with its own layout, running its commands as startCommands does. */
+	openFolderLayout(root: RootInfo, folder: FolderLayoutInfo) {
+		if (!folder.layout) return null;
+		return this.create(root, folder.layout, folder);
+	}
+
+	/** Write the workspace's terminals (their split, folders and layout commands) as its folder's layout. */
+	async saveFolderLayout(workspace: Workspace, target: FolderLayoutSource): Promise<boolean> {
+		const commands = new Map<string, string | null>();
+		for (const view of workspace.layout.views()) {
+			if (view.kind === "terminal") commands.set((view as TerminalTab).scrollbackId, (view as TerminalTab).startCommand);
+		}
+		const spec = specFromLayout(workspace.layout.serialize(), workspace.root.path, (id) => (id ? (commands.get(id) ?? null) : null));
+		if (!spec) {
+			toast("保存するターミナルがありません");
+			return false;
+		}
+		try {
+			await api.saveFolderLayout(workspace.root.id, target, spec);
+		} catch (error) {
+			toast(`レイアウトを保存できませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
+			return false;
+		}
+		toast(target === "repo" ? "このフォルダーの .verterm/layout.json に保存しました" : "自分用のレイアウト（~/.verterm/layouts.json）に保存しました");
+		return true;
 	}
 
 	/**
@@ -201,8 +284,14 @@ export class WorkspaceManager {
 		this.switchTo(this.list[next]!);
 	}
 
-	/** A workspace for `root`, continuing with the panes and tabs last used in that folder. */
+	/**
+	 * A workspace for `root`: with the folder's own layout if it has one (its
+	 * commands run as startCommands says), else the panes and tabs last used in that folder.
+	 */
 	async open(root: RootInfo) {
+		const folder = await api.folderLayout(root.id).catch(() => null);
+		if (folder?.error) toast(`このフォルダーのレイアウトを一部使えません: ${folder.error}`, "error");
+		if (folder?.layout) return this.create(root, folder.layout, folder);
 		const saved = await api.projectLayout(root.id).catch(() => null);
 		return this.create(root, saved ?? undefined);
 	}
@@ -266,10 +355,11 @@ export class WorkspaceManager {
 	}
 
 	/** Recreate a tab remembered from the previous run. */
-	private restoreTab(workspace: Workspace, tab: TabState): TabView | null {
+	private restoreTab(workspace: Workspace, tab: TabState, withCommands = false): TabView | null {
 		switch (tab.kind) {
 			case "terminal":
-				return this.createTerminal(workspace, tab.cwd, tab.id ?? null);
+				// Commands come only with the folder's own layout, never from a saved session.
+				return this.createTerminal(workspace, tab.cwd, tab.id ?? null, withCommands ? (tab.command ?? null) : null);
 			case "file":
 				return this.createFileView(workspace, tab.path).view;
 			case "diff": {
@@ -379,7 +469,7 @@ export class WorkspaceManager {
 		};
 	}
 
-	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null): TerminalTab {
+	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null, startCommand: string | null = null): TerminalTab {
 		// Per-terminal memo of "is this text a file?" answers, so hovering a
 		// screenful of paths does not ask the server over and over.
 		const known = new Map<string, Promise<string | null>>();
@@ -418,6 +508,7 @@ export class WorkspaceManager {
 			},
 			startDirectory,
 			savedId,
+			startCommand,
 		);
 	}
 
@@ -500,4 +591,9 @@ export class WorkspaceManager {
 			this.onChange();
 		});
 	}
+}
+
+/** Type `command` into the terminal once its shell is up. */
+function runIn(view: TerminalTab, command: string) {
+	void view.whenReady.then(() => view.send(`${command}\r`)).catch(() => {});
 }

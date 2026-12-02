@@ -391,6 +391,14 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 .pane:not(.focused) .terminal-view { opacity: 0.7; }
 /* A terminal has no viewer bar above it to clear. */
 .terminal-view > .find-bar { top: 8px; }
+/* The question before a folder's .verterm/layout.json runs its commands (src/mainview/folder-layout.ts). */
+.layout-approval { position: absolute; top: 12px; right: 18px; z-index: 5; width: min(460px, calc(100% - 36px)); max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: 0 6px 20px var(--shadow); }
+.layout-approval-title { font-weight: 600; }
+.layout-approval-list { margin: 0; padding-left: var(--space-5); }
+.layout-approval-list code { font-family: var(--mono); font-size: var(--font-sm); overflow-wrap: anywhere; }
+.layout-approval-note { color: var(--text-muted); font-size: var(--font-sm); }
+.layout-approval-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.layout-approval-skip { padding: 6px var(--space-4); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: transparent; cursor: pointer; }
 
 /* ── Viewers ──────────────────────────────────────── */
 .viewer { display: flex; flex-direction: column; container-type: inline-size; }
