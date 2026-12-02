@@ -292,6 +292,8 @@ export async function typingScenarios() {
 	};
 	await Promise.all([line.run(piece("a", true)).catch(() => {}), line.run(piece("b")), line.run(piece("c"))]);
 	const taskUnconfirmed = fake({ model: null });
+	// After /clear the session is new and unknown: the status line's report is not trusted for it.
+	const cleared = fake({ model: "opus" });
 	const taskGone = fake({ claude: false });
 	return {
 		pasteModes,
@@ -302,6 +304,7 @@ export async function typingScenarios() {
 		enterNotTaken: { taken: await submit(deaf.target, "本文", times), written: deaf.written },
 		task: { result: await dispatchTask(task.target, { context: "compact", model: "opus", prompt: "タスク" }, task.reader, times), written: task.written },
 		taskKeepsModel: { result: await dispatchTask(kept.target, { context: "continue", model: "opus", prompt: "タスク" }, kept.reader, times), written: kept.written },
+		taskCleared: { result: await dispatchTask(cleared.target, { context: "clear", model: "opus", prompt: "タスク" }, cleared.reader, times), written: cleared.written },
 		taskUnconfirmed: { error: await failure(dispatchTask(taskUnconfirmed.target, { context: "continue", model: "sonnet", prompt: "タスク" }, taskUnconfirmed.reader, times)), written: taskUnconfirmed.written },
 		taskGone: { error: await failure(dispatchTask(taskGone.target, { context: "clear", model: "sonnet", prompt: "タスク" }, taskGone.reader, times)), written: taskGone.written },
 	};

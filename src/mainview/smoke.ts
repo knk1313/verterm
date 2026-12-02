@@ -2063,6 +2063,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// which can outlast the mark), the text; with the model kept, no /model at all. "started" when the hook said so.
 		same(typing.task, { result: { switched: true, started: true }, written: ["/compact\r", "/model opus\r", "judged:タスク", "タスク", "\r"] }, "a task");
 		same(typing.taskKeepsModel, { result: { switched: false, started: false }, written: ["judged:タスク", "タスク", "\r", "\r", "\r"] }, "a task on the same model");
+		same(typing.taskCleared, { result: { switched: true, started: false }, written: ["/clear\r", "/model opus\r", "judged:タスク", "タスク", "\r", "\r", "\r"] }, "a task after /clear on the model reported before");
 		// Unconfirmed: the queue stops before the text; without Claude Code nothing is typing.
 		expect(typing.taskUnconfirmed!.error?.includes("Sonnet に切り替わったことを、ステータスラインで確かめられませんでした") && JSON.stringify(typing.taskUnconfirmed!.written) === JSON.stringify(["/model sonnet\r"]), `an unconfirmed task: ${JSON.stringify(typing.taskUnconfirmed)}`);
 		expect(typing.taskGone!.error?.includes("Claude Code が終わっていた") && typing.taskGone!.written.length === 0, `a task without Claude Code: ${JSON.stringify(typing.taskGone)}`);
