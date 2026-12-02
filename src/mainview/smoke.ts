@@ -2811,6 +2811,27 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 	});
 
+	await check("cwd-while-busy", async () => {
+		// The shell's directory is looked up once for each new command, even while
+		// one runs: `cd` between two commands (no prompt in between) is followed
+		// without waiting for the second to end.
+		expect(second, "no second workspace");
+		if (isWindows) return "skipped on Windows (no process inspection)";
+		const shell = second.terminal;
+		shell.send(`d=$(mktemp -d ./cwdbusy.XXXXXX) && echo "cwd-busy-$d-start" && sleep 3 && cd "$d" && sleep 15\r`);
+		try {
+			const name = await until("the folder made", () => shell.output().match(/cwd-busy-\.\/(cwdbusy\.\w+)-start/)?.[1] ?? null, 10_000);
+			await until("the second command's directory", () => (shell.status?.cwdPath ?? "").endsWith(`/${name}`), 20_000);
+			expect(shell.status?.process === "sleep", `the second command is not running (${shell.status?.process})`);
+			return `followed \`cd ${name}\` while \`sleep\` ran (${shell.status?.cwd})`;
+		} finally {
+			shell.send("\x03");
+			await sleep(300);
+			shell.send("case $PWD in */cwdbusy.*) cd ..;; esac; rmdir ./cwdbusy.* 2>/dev/null\r");
+			await sleep(300);
+		}
+	});
+
 	await check("workspace-order", async () => {
 		expect(second, "no second workspace");
 		const original = [...workspaces.list];

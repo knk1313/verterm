@@ -44,6 +44,9 @@ interface Terminal {
 	lastOutputAt: number;
 	/** Working directory reported by the shell itself (OSC 7 / OSC 9;9). */
 	reportedCwd: string | null;
+	/** The foreground process group last seen, and whether the shell's directory is still to be looked up since it changed (see poll). */
+	foregroundGroup: number | null;
+	cwdDue: boolean;
 	status: TerminalStatus;
 	sentStatus: string;
 	/** The prompt verTerm is about to send again after switching the model (or the queue's, judged already). */
@@ -270,14 +273,19 @@ export function terminalSocketHandler(
 			const pids = [...terminals.values()].flatMap((terminal) => terminal.session.pid ?? []);
 			// While a program runs in the foreground (an agent, a server), the
 			// shell waits for it and cannot change directory: its cwd is looked
-			// up again once it is back at its prompt.
-			const cwdPids = [...terminals.values()].flatMap((terminal) => (terminal.status.process === null ? (terminal.session.pid ?? []) : []));
+			// up again once it is back at its prompt. A new command seen since
+			// the last look (the shell may have run `cd` in between) gets one
+			// look while it runs: the shell's directory stays as it was then.
+			const cwdPids = [...terminals.values()].flatMap((terminal) => (terminal.status.process === null || terminal.cwdDue ? (terminal.session.pid ?? []) : []));
 			const info = await inspectShells(pids, withPorts, cwdPids);
 			const now = Date.now();
 			for (const terminal of terminals.values()) {
 				const found = terminal.session.pid ? info.get(terminal.session.pid) : undefined;
 				if (found) {
-					setCwd(terminal, found.cwd ?? (cwdPids.includes(terminal.session.pid!) ? terminal.reportedCwd : null));
+					const looked = cwdPids.includes(terminal.session.pid!);
+					setCwd(terminal, found.cwd ?? (looked ? terminal.reportedCwd : null));
+					terminal.cwdDue = !looked && found.group !== terminal.foregroundGroup;
+					terminal.foregroundGroup = found.group;
 					terminal.status.process = found.foreground;
 					terminal.status.agent = found.agent;
 					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.
@@ -327,6 +335,8 @@ export function terminalSocketHandler(
 					scanner: new OscScanner(),
 					lastOutputAt: 0,
 					reportedCwd: null,
+					foregroundGroup: null,
+					cwdDue: false,
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
 					resent: { current: null },

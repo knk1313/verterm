@@ -14,6 +14,8 @@ export interface ProcessInfo {
 	cwd: string | null;
 	/** Foreground command name, null when the shell itself is in the foreground. */
 	foreground: string | null;
+	/** The foreground process group (each command gets its own), null when the shell itself is in the foreground. */
+	group: number | null;
 	agent: string | null;
 	ports: number[];
 }
@@ -77,6 +79,7 @@ export async function inspectShells(shellPids: number[], withPorts: boolean, cwd
 		result.set(shell, {
 			cwd: cwds.get(shell)?.[0] ?? null,
 			foreground: leader?.name ?? null,
+			group: leader ? row!.tpgid : null,
 			agent: descendants.map((pid) => rows.get(pid)?.name ?? "").find((name) => AGENTS.test(name)) ?? null,
 			ports: [...ports].sort((a, b) => a - b),
 		});
