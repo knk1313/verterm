@@ -82,7 +82,7 @@ export interface TerminalTab extends TabView {
 	/** Frames drawn and screen reads made by the renderer so far (for tests; see terminal-render.ts). */
 	renderStats(): { frames: number; reads: number } | null;
 	/** The grid size, and how many times the grid and the PTY were resized (for tests). */
-	resizeStats(): { cols: number; rows: number; grid: number; pty: number };
+	resizeStats(): { cols: number; rows: number; grid: number; pty: number; gridTimes: number[] };
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
@@ -247,6 +247,9 @@ export function createTerminalTab(
 	// (Claude Code, vim) redraws on every SIGWINCH, and the in-between sizes of
 	// a drag only made it flicker.
 	let gridResizes = 0;
+	// When the last grid resizes happened (the times the PTY timer was
+	// restarted), for the smoke check to tell a pause in a drag from a burst.
+	const gridTimes: number[] = [];
 	let ptyResizes = 0;
 	const sendSize = debounce(() => {
 		if (!term) return;
@@ -425,6 +428,8 @@ export function createTerminalTab(
 		term.onResize(() => {
 			written++; // the lines may be reflowed: find results are stale
 			gridResizes++;
+			gridTimes.push(performance.now());
+			if (gridTimes.length > 64) gridTimes.shift();
 			sendSize();
 		});
 		term.onTitleChange((title) => {
@@ -491,7 +496,7 @@ export function createTerminalTab(
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
 		renderStats: () => renderer?.stats() ?? null,
-		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes }),
+		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes, gridTimes: [...gridTimes] }),
 		hooked: () => ({
 			render: renderer !== null,
 			readsOnce: renderer?.readsOnce ?? false,
