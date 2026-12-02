@@ -28,6 +28,7 @@ import { attachMouseButtonReporting, attachMouseWheelReporting } from "./termina
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
+import { debounce, throttle } from "./settle";
 import { decodeText, fileKey } from "./viewers/shared";
 import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
@@ -303,6 +304,52 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const columns = charWidth ? Math.floor(terminal.el.querySelector<HTMLElement>(".terminal-host")!.clientWidth / charWidth) : "?";
 		expect(kept.includes(`sbl-${printed - back}`), `the line printed ${back} lines back is gone (setting ${setting}; about ${columns} columns, the setting holds up to 200; oldest kept ${oldest})`);
 		return `${printed} lines printed with the setting at ${setting}: the one ${back} lines back is kept (oldest read ${oldest})`;
+	});
+
+	await check("resize-settle", async () => {
+		// The helpers: a burst runs once at once and once at the end; a debounced
+		// burst runs once, after it.
+		let throttled = 0;
+		const limited = throttle(() => throttled++, 50);
+		for (let i = 0; i < 10; i++) limited();
+		expect(throttled === 1, `throttle ran ${throttled} times at once for a burst of 10 (expected 1)`);
+		await sleep(120);
+		expect(throttled === 2, `throttle ran ${throttled} times in all for a burst of 10 (expected 2: the last call must not be lost)`);
+		let settled = 0;
+		const later = debounce(() => settled++, 50);
+		for (let i = 0; i < 10; i++) later();
+		await sleep(120);
+		expect(settled === 1, `debounce ran ${settled} times for a burst of 10 (expected 1)`);
+
+		// The terminal, with the scrollback just filled: narrow it by one column
+		// per frame, as a drag of the pane divider does.
+		const host = terminal.el.querySelector<HTMLElement>(".terminal-host")!;
+		const charWidth = terminal.fontMetrics()?.charWidth ?? 0;
+		expect(charWidth > 0, "terminal has no measured cell width");
+		const width = host.clientWidth;
+		const steps = Math.min(20, Math.floor(width / charWidth) - 10);
+		expect(steps >= 5, `terminal too narrow for the check (${width}px)`);
+		const wanted = () => Math.max(2, Math.floor(host.clientWidth / charWidth));
+		const before = terminal.resizeStats();
+		const started = performance.now();
+		try {
+			for (let i = 1; i <= steps; i++) {
+				host.style.width = `${width - i * charWidth}px`;
+				await sleep(16);
+			}
+			const dragged = performance.now() - started;
+			await until("grid follows the last width", () => terminal.resizeStats().cols === wanted(), 5_000);
+			await sleep(300);
+			const after = terminal.resizeStats();
+			const grid = after.grid - before.grid;
+			const pty = after.pty - before.pty;
+			expect(grid >= 1 && grid < steps, `the grid was resized ${grid} times for ${steps} widths (expected fewer, and at least once)`);
+			expect(pty === 1, `the PTY was told ${pty} sizes for one drag (expected 1, the last)`);
+			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told once (${after.cols}x${after.rows})`;
+		} finally {
+			host.style.width = "";
+			await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000).catch(() => {});
+		}
 	});
 
 	await check("terminal-input", async () => {
