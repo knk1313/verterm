@@ -28,10 +28,11 @@ export function runsScript(command: unknown, script: string): boolean {
 /**
  * What earlier versions left in ~/.verterm and nothing reads any more: the
  * folder where the prompt hook left prompts for verTerm to choose a model
- * (with its "on" switch), and the status line's per-session copies that
- * confirmed a /model. Model choice is lca's now (local-coding-agent).
+ * (with its "on" switch), the status line's per-session copies that
+ * confirmed a /model, and the task queue judge's working folder. Model
+ * choice and the queue are lca's now (local-coding-agent).
  */
-const LEFTOVERS = ["prompt-judge", "claude-status"];
+const LEFTOVERS = ["prompt-judge", "claude-status", "judge"];
 
 /** Remove LEFTOVERS from `home` (~/.verterm). Never throws. */
 export async function removeLeftovers(home = VERTERM_HOME) {

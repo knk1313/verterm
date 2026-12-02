@@ -9,9 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import type { AgentState, TaskContext, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
-import { TASK_CONTEXTS } from "../shared/config";
-import { BracketedPasteWatch, dispatchTask, TypingLine, type TypingTarget } from "./claude-typing";
+import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
@@ -53,30 +51,9 @@ interface Terminal {
 	cwdDue: boolean;
 	status: TerminalStatus;
 	sentStatus: string;
-	/** Whether the program asked for bracketed paste (DECSET 2004), as last seen in its output. */
-	bracketedPaste: BracketedPasteWatch;
-	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. Typing compares it with when it pressed Enter, so an old one counts for nothing. */
-	turnStartedAt: number | null;
 	/** When the agent's hook last reported a state: a poll that began before it cannot say the agent is gone. */
 	agentStateAt: number;
-	/** What verTerm is typing into the terminal (src/bun/claude-typing.ts), one thing at a time. */
-	typing: TypingLine;
 }
-
-/** How verTerm types into Claude Code: whether Claude Code is there. Smoke runs stand in for it. */
-export interface TypingDeps {
-	claudeHere(status: TerminalStatus): boolean;
-}
-
-export const realTyping: TypingDeps = {
-	claudeHere: (status) => status.agentState?.agent === "claude",
-};
-
-/** Smoke runs: no Claude Code. The shell stands in for it. */
-export const SMOKE_TYPING: TypingDeps = {
-	claudeHere: () => true,
-};
-
 
 /** How often to look at the shells while something is happening in a terminal. */
 const POLL_MS = 1500;
@@ -160,7 +137,6 @@ export function terminalSocketHandler(
 	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
-	typing: TypingDeps = realTyping,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -217,19 +193,6 @@ export function terminalSocketHandler(
 	};
 
 	const send = (socket: Socket, message: TerminalServerMessage) => deliver(socket, JSON.stringify(message));
-
-	const typingTarget = (terminal: Terminal): TypingTarget => ({
-		write: (data) => {
-			lastActivityAt = Date.now();
-			terminal.session.write(data);
-		},
-		lastOutputAt: () => terminal.lastOutputAt,
-		bracketedPaste: () => terminal.bracketedPaste.on,
-		claudeHere: () => typing.claudeHere(terminal.status),
-		turnStartedAt: () => terminal.turnStartedAt,
-		closed: () => terminal.socket.data.closed,
-	});
-
 
 	const setCwd = (terminal: Terminal, path: string | null) => {
 		if (!path) return;
@@ -348,10 +311,7 @@ export function terminalSocketHandler(
 					cwdDue: false,
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
-					bracketedPaste: new BracketedPasteWatch(),
-					turnStartedAt: null,
 					agentStateAt: 0,
-					typing: new TypingLine(),
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -366,14 +326,10 @@ export function terminalSocketHandler(
 					if (chunk.length === 0) return;
 					deliver(socket, chunk);
 					terminal.lastOutputAt = Date.now();
-					terminal.bracketedPaste.feed(chunk);
 					lastActivityAt = terminal.lastOutputAt;
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
-						} else if (event.type === "turn") {
-							// Claude Code took a prompt (src/bun/claude-typing.ts waits for this after Enter).
-							terminal.turnStartedAt = Date.now();
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
@@ -421,20 +377,6 @@ export function terminalSocketHandler(
 				socket.data.held = parsed.hold === true;
 				socket.data.backlogLimit = parsed.hold === true && typeof parsed.limit === "number" ? Math.max(0, parsed.limit) : MAX_BACKLOG_BYTES;
 				flush(socket);
-			} else if (parsed.type === "dispatch" && typeof parsed.id === "number") {
-				const { id } = parsed;
-				const terminal = terminals.get(socket);
-				const context = TASK_CONTEXTS.includes(parsed.context as TaskContext) ? (parsed.context as TaskContext) : null;
-				// Always answered: the queue waits for it and would hang otherwise.
-				if (!terminal || !context || typeof parsed.prompt !== "string") {
-					send(socket, { type: "dispatched", id, started: false, error: "タスクを受け付けられませんでした（シェルがまだ起動していないか、依頼の形が違います）" });
-					return;
-				}
-				const prompt = parsed.prompt;
-				void terminal.typing.run(() => dispatchTask(typingTarget(terminal), { context, prompt })).then(
-					({ started }) => send(socket, { type: "dispatched", id, started }),
-					(error) => send(socket, { type: "dispatched", id, started: false, error: error instanceof Error ? error.message : String(error) }),
-				);
 			}
 		},
 		drain(socket) {

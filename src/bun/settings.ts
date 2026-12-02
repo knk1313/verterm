@@ -70,20 +70,22 @@ export const configProblem = () => userConfigProblem;
 
 /**
  * Keys earlier versions had and this one no longer uses: dropped without a
- * word, since nothing is wrong with the user's file. (The model choice moved
- * to lca, local-coding-agent.) The next save leaves them out.
+ * word, since nothing is wrong with the user's file. The next save leaves
+ * them out. A section alone ([section]) drops the whole section: the task
+ * queue ("queue", with its judge and skills) moved to lca's /queue
+ * (local-coding-agent), as the model choice did before it.
  */
-const RETIRED_KEYS: [section: string, key: string][] = [
-	["queue", "defaultModel"],
-	["queue", "directJudge"],
-	["queue", "directMinChars"],
-];
+const RETIRED_KEYS: ([section: string] | [section: string, key: string])[] = [["queue"]];
 
 /** `raw` without RETIRED_KEYS (a copy; `raw` is left as it is). */
 export function withoutRetiredKeys(raw: unknown): unknown {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
 	const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
 	for (const [section, key] of RETIRED_KEYS) {
+		if (key === undefined) {
+			delete out[section];
+			continue;
+		}
 		const part = out[section];
 		if (part === null || typeof part !== "object" || Array.isArray(part) || !(key in part)) continue;
 		const { [key]: _retired, ...rest } = part as Record<string, unknown>;

@@ -11,7 +11,6 @@ import type {
 	RootInfo,
 	SearchResult,
 	SessionState,
-	TaskVerdict,
 	TreeEntry,
 	UsageReport,
 	UsageProvider,
@@ -114,8 +113,6 @@ export const api = {
 	/** Smoke runs only: resize the native window (its frame afterwards), or just read its frame. */
 	smokeResize: (width: number, height: number) => request<{ width: number; height: number }>("/api/smoke/window-size", {}, post({ width, height })),
 	smokeWindowSize: () => request<{ width: number; height: number }>("/api/smoke/window-size"),
-	/** Smoke runs only: how verTerm types into Claude Code, on made-up terminals (src/bun/claude-typing.ts). */
-	smokeTyping: () => request<{ pasteModes: boolean[]; order: string[] } & Record<string, { outcome?: string; written: string[]; result?: { started: boolean }; taken?: boolean; error?: string | null }>>("/api/smoke/typing", {}, post()),
 	/**
 	 * Smoke runs only: the real hook script in a made-up home, next to what an earlier version left
 	 * there; with `tidy`, after launch's tidy-up of it (src/bun/verterm-home.ts). `left`: what ~/.verterm holds.
@@ -137,8 +134,6 @@ export const api = {
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
-	/** Ask the judge (the user's own `claude -p`) which context and skill a queued task needs. */
-	judgeTask: (task: string, previous: string) => request<TaskVerdict>("/api/queue/judge", {}, post({ task, previous })),
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: VertermConfig) =>
 		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
