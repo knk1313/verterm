@@ -82,7 +82,7 @@ export interface TerminalTab extends TabView {
 	/** Frames drawn and screen reads made by the renderer so far (for tests; see terminal-render.ts). */
 	renderStats(): { frames: number; reads: number } | null;
 	/** The grid size, and how many times the grid and the PTY were resized (for tests). */
-	resizeStats(): { cols: number; rows: number; grid: number; pty: number; gridTimes: number[] };
+	resizeStats(): { cols: number; rows: number; grid: number; pty: number; gridTimes: number[]; ptyTimes: number[] };
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
@@ -251,9 +251,12 @@ export function createTerminalTab(
 	// restarted), for the smoke check to tell a pause in a drag from a burst.
 	const gridTimes: number[] = [];
 	let ptyResizes = 0;
+	const ptyTimes: number[] = [];
 	const sendSize = debounce(() => {
 		if (!term) return;
 		ptyResizes++;
+		ptyTimes.push(performance.now());
+		if (ptyTimes.length > 64) ptyTimes.shift();
 		send({ type: "resize", cols: term.cols, rows: term.rows });
 	}, PTY_RESIZE_MS);
 
@@ -496,7 +499,7 @@ export function createTerminalTab(
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
 		renderStats: () => renderer?.stats() ?? null,
-		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes, gridTimes: [...gridTimes] }),
+		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes, gridTimes: [...gridTimes], ptyTimes: [...ptyTimes] }),
 		hooked: () => ({
 			render: renderer !== null,
 			readsOnce: renderer?.readsOnce ?? false,

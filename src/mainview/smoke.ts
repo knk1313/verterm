@@ -357,6 +357,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			let pauses = 0;
 			for (let i = 1; i < times.length; i++) if (times[i]! - times[i - 1]! > PTY_RESIZE_MS) pauses++;
 			expect(grid >= 1 && grid < steps, `the grid was resized ${grid} times for ${steps} widths (expected fewer, and at least once)`);
+			// And each size the PTY heard came after the grid had been still for
+			// PTY_RESIZE_MS (timers fire no earlier than asked; 10% for rounding):
+			// a debounce that told the PTY on every resize fails this on any machine.
+			for (const told of after.ptyTimes.filter((time) => time >= started)) {
+				const resized = times.filter((time) => time <= told).at(-1);
+				const still = resized === undefined ? Infinity : told - resized;
+				expect(still >= PTY_RESIZE_MS * 0.9, `the PTY was told a size ${Math.round(still)} ms after the grid last changed (expected at least ${PTY_RESIZE_MS} ms of stillness first)`);
+			}
 			expect(pty >= 1 && pty <= 1 + pauses, `the PTY was told ${pty} sizes for one drag with ${pauses} pauses over ${PTY_RESIZE_MS} ms (expected at most ${1 + pauses}: the last, and one per pause)`);
 			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told ${pty === 1 ? "once" : `${pty} times`} (${pauses} pauses over ${PTY_RESIZE_MS} ms; ${after.cols}x${after.rows})`;
 		} catch (error) {
