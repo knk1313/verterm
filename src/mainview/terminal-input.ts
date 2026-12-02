@@ -12,6 +12,58 @@ import { glyphX, rendererMetrics } from "./terminal-glyphs";
 import { copyText } from "./overlay";
 
 
+/**
+ * A composition that ended without the user confirming or cancelling it (#89:
+ * Japanese text being composed sometimes vanished while left alone). Only
+ * kinds, counts and timings: never the text itself, which is terminal input.
+ */
+export interface CompositionEnding {
+	/** "dropped": it ended with nothing committed; "committed": its text was committed without a key or click. */
+	kind: "dropped" | "committed";
+	/** Characters that were pending (dropped) or committed. */
+	length: number;
+	/** How long it had been left alone (since it last changed), in ms. */
+	idleMs: number;
+	/** Since the last key or click in the window, in ms (null: none yet). */
+	sinceInputMs: number | null;
+	windowFocused: boolean;
+	pageVisible: boolean;
+	inputFocused: boolean;
+	/** Built-in browser tabs open in the window (their native views sit over the page). */
+	browserViews: number;
+	/** What happened in the window over the last few minutes, oldest first: "window-blur 80s". */
+	recent: string[];
+}
+
+/** A key or click this long before a composition ends means the user ended it. */
+const USER_ENDED_MS = 1000;
+/** How far back `recent` looks. */
+const RECENT_MS = 5 * 60_000;
+const pageEvents: { at: number; what: string }[] = [];
+let lastUserInput: number | null = null;
+let trackingPage = false;
+const notePage = (what: string) => {
+	pageEvents.push({ at: performance.now(), what });
+	if (pageEvents.length > 30) pageEvents.shift();
+};
+/** Window-wide events that can end a composition; installed once for all terminals. */
+function trackPage() {
+	if (trackingPage) return;
+	trackingPage = true;
+	window.addEventListener("blur", () => notePage("window-blur"));
+	window.addEventListener("focus", () => notePage("window-focus"));
+	document.addEventListener("visibilitychange", () => notePage(document.hidden ? "page-hidden" : "page-visible"));
+	// Capture: a key or click anywhere in the page counts, even one a handler stops.
+	window.addEventListener("keydown", () => (lastUserInput = performance.now()), true);
+	window.addEventListener("pointerdown", () => {
+		lastUserInput = performance.now();
+		notePage("pointerdown");
+	}, true);
+}
+function recentPageEvents(now: number): string[] {
+	return pageEvents.filter(({ at }) => now - at <= RECENT_MS).map(({ at, what }) => `${what} ${Math.round((now - at) / 1000)}s`);
+}
+
 export interface TerminalInput {
 	focus(): void;
 	setFocused(focused: boolean): void;
@@ -72,6 +124,8 @@ export function attachTerminalInput(
 	/** Read on every use, so a theme switch applies to the next composition. */
 	colors: () => { background: string; text: string; accent: string },
 	isMac: boolean,
+	/** Called when a composition ends without the user ending it (see CompositionEnding). */
+	onCompositionEnding?: (ending: CompositionEnding) => void,
 ): TerminalInput {
 	const input = term.textarea;
 	if (!input) {
@@ -95,7 +149,11 @@ export function attachTerminalInput(
 
 	// Nothing may be typed into the host itself.
 	host.removeAttribute("contenteditable");
+	trackPage();
 	let composing = false;
+	/** Characters pending in the composition, and when it last changed (for CompositionEnding). */
+	let pendingLength = 0;
+	let changedAt = 0;
 	// The composition is drawn on a canvas with the renderer's font, cell
 	// grid and glyph placement, so it looks exactly like the committed text.
 	const composition = document.createElement("div");
@@ -222,12 +280,39 @@ export function attachTerminalInput(
 	};
 
 	const onStart = () => {
+		pendingLength = 0;
+		changedAt = performance.now();
 		follow();
 		reveal(true);
 	};
-	const onUpdate = () =>
+	const onUpdate = (event: Event) => {
+		pendingLength = ((event as CompositionEvent).data ?? input.value).length;
+		changedAt = performance.now();
 		queueMicrotask(renderComposition);
-	const onEnd = () => {
+	};
+	/** Report a composition that ended with no key or click just before it (#89). */
+	const checkEnding = (event: Event) => {
+		const now = performance.now();
+		const committed = ((event as CompositionEvent).data ?? "").length;
+		const sinceInput = lastUserInput === null ? null : now - lastUserInput;
+		const kind = committed > 0 ? "committed" : "dropped";
+		// Nothing was pending (an empty composition), or the user ended it (Enter, Escape, Backspace, a click).
+		if ((kind === "dropped" && pendingLength === 0) || (sinceInput !== null && sinceInput < USER_ENDED_MS)) return;
+		onCompositionEnding?.({
+			kind,
+			length: kind === "dropped" ? pendingLength : committed,
+			idleMs: Math.round(now - changedAt),
+			sinceInputMs: sinceInput === null ? null : Math.round(sinceInput),
+			windowFocused: document.hasFocus(),
+			pageVisible: !document.hidden,
+			inputFocused: document.activeElement === input,
+			browserViews: document.querySelectorAll("electrobun-webview").length,
+			recent: recentPageEvents(now),
+		});
+	};
+	const onEnd = (event: Event) => {
+		checkEnding(event);
+		pendingLength = 0;
 		// ghostty-web's own listener (on the host) sends the committed text;
 		// clear our copy after it has run.
 		setTimeout(() => {
@@ -322,10 +407,12 @@ export function attachTerminalInput(
 	const onFocusChange = () => term.renderer?.setCursorBlink(paneFocused && inputFocused && cursorBlink);
 	const onFocus = () => {
 		inputFocused = true;
+		notePage("terminal-focus");
 		onFocusChange();
 	};
 	const onBlur = () => {
 		inputFocused = false;
+		notePage("terminal-blur");
 		onFocusChange();
 	};
 

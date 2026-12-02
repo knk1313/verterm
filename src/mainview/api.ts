@@ -17,6 +17,7 @@ import type {
 	UsageProvider,
 } from "../shared/config";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
+import type { CompositionEnding } from "./terminal-input";
 
 // The token arrives in the page's URL. It is taken out of the address at once
 // (so it cannot leak through a referrer or a copied URL) and kept for this
@@ -169,6 +170,8 @@ export const api = {
 	windowTitle: () => request<{ title: string }>("/api/window-title"),
 	/** Show an OS notification. */
 	notify: (title: string, body: string) => request("/api/notify", {}, post({ title, body })),
+	/** Write a composition that ended on its own into verterm.log (#89). */
+	reportComposition: (ending: CompositionEnding) => request("/api/ime-report", {}, post(ending)),
 	forRoot(root: string): RootApi {
 		return {
 			id: root,

@@ -15,7 +15,7 @@ import { terminalKey } from "./keys";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { centreWideGlyphs } from "./terminal-glyphs";
-import { attachTerminalInput, type TerminalInput } from "./terminal-input";
+import { attachTerminalInput, type CompositionEnding, type TerminalInput } from "./terminal-input";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
@@ -69,6 +69,8 @@ export interface TerminalTab extends TabView {
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
+	/** The compositions that ended without the user ending them, the last 20 (for tests; see CompositionEnding). */
+	compositionEndings(): CompositionEnding[];
 	/** Active renderer metrics used by the terminal-input smoke check. */
 	fontMetrics(): { fontFamily: string; fontSize: number; charWidth: number; charHeight: number } | null;
 	/** How many lines the view is scrolled back from the bottom, and scrolling it back (for tests). */
@@ -181,6 +183,7 @@ export function createTerminalTab(
 
 	let term: Terminal | null = null;
 	let input: TerminalInput | null = null;
+	const compositionEndings: CompositionEnding[] = [];
 	let renderer: RenderDriver | null = null;
 	let socket: WebSocket | null = null;
 	let started = false;
@@ -319,7 +322,12 @@ export function createTerminalTab(
 		created = colors() as Record<string, string>;
 		term.open(host);
 		glyphsCentred = centreWideGlyphs(term);
-		input = attachTerminalInput(term, host, () => ({ background: theme.background, text: options.foreground ?? theme.text, accent: theme.accent }), boot.platform === "darwin");
+		input = attachTerminalInput(term, host, () => ({ background: theme.background, text: options.foreground ?? theme.text, accent: theme.accent }), boot.platform === "darwin", (ending) => {
+			compositionEndings.push(ending);
+			if (compositionEndings.length > 20) compositionEndings.shift();
+			// Into verterm.log, to find what ends a composition left alone (#89).
+			api.reportComposition(ending).catch(() => {});
+		});
 		input.setCursorBlink(options.cursorBlink);
 		input.setFocused(paneFocused);
 		// Shift+Enter starts a new line instead of submitting (Claude Code and
@@ -519,6 +527,7 @@ export function createTerminalTab(
 		toggleQueue: () => view.queue?.panel.toggle(),
 		queueAvailable: () => view.queue?.available() ?? false,
 		inputElement: () => term?.textarea ?? null,
+		compositionEndings: () => [...compositionEndings],
 		viewportY: () => term?.getViewportY() ?? 0,
 		scrollBack: (lines) => term?.scrollLines(-lines),
 		fontMetrics: () =>

@@ -343,6 +343,24 @@ export function startServer(options: ServerOptions) {
 				return json({ ok: true });
 			}
 
+			case "/api/ime-report": {
+				// A composition that ended with no key or click (#89). Only fixed
+				// fields are written: never text, which is terminal input.
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json()) as Record<string, unknown>;
+				const ms = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? `${Math.max(0, Math.round(value / 1000))}s` : "-");
+				const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
+				const recent = Array.isArray(body.recent) ? body.recent.filter((item): item is string => typeof item === "string" && /^[a-z-]{1,20} \d{1,4}s$/.test(item)).slice(-20) : [];
+				console.warn(
+					`[ime] composition ${body.kind === "committed" ? "committed" : "dropped"} without a key: ` +
+						`${count(body.length)} chars, idle ${ms(body.idleMs)}, last key/click ${ms(body.sinceInputMs)} ago, ` +
+						`window ${body.windowFocused === true ? "focused" : "unfocused"}, page ${body.pageVisible === true ? "visible" : "hidden"}, ` +
+						`input ${body.inputFocused === true ? "focused" : "unfocused"}, browser tabs ${count(body.browserViews)}, ` +
+						`recent: ${recent.join(", ") || "none"}`,
+				);
+				return json({ ok: true });
+			}
+
 			case "/api/pick-folder": {
 				if (!isPost) return fail(405, "method not allowed");
 				const picked = await options.pickFolder();
