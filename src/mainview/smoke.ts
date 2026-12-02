@@ -22,7 +22,7 @@ import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
-import type { TerminalTab } from "./terminal";
+import { type TerminalTab, writeKeepingView } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
@@ -894,6 +894,54 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			testTerm.dispose();
 			host.remove();
 		}
+	});
+
+	await check("scroll-on-output", async () => {
+		// Output does not pull someone reading the scrollback down to the bottom
+		// (#68; Ghostty's default scroll-to-bottom = keystroke, no-output).
+		await init();
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 40, rows: 10, scrollback: 1_000_000 });
+		try {
+			testTerm.open(host);
+			const lines = (from: number, count: number) => new TextEncoder().encode(Array.from({ length: count }, (_, i) => `line-${from + i}\r\n`).join(""));
+			testTerm.write(lines(0, 100));
+			testTerm.scrollLines(-10);
+			expect(testTerm.getViewportY() === 10, `the test could not scroll up (viewport ${testTerm.getViewportY()})`);
+			writeKeepingView(testTerm, lines(100, 5));
+			const kept = testTerm.getViewportY();
+			expect(kept === 15, `output moved the view: ${kept} lines back, expected 15 (10 + the 5 new lines)`);
+			// ghostty-web on its own scrolls to the bottom on every write (what writeKeepingView prevents).
+			testTerm.write(lines(105, 1));
+			expect(testTerm.getViewportY() === 0, "ghostty-web no longer scrolls to the bottom on output: writeKeepingView may not be needed");
+			writeKeepingView(testTerm, lines(106, 5));
+			expect(testTerm.getViewportY() === 0, "output scrolled up a view that was at the bottom");
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+
+		// The app's own tab: output from the shell keeps the view, input brings it down.
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		// Enough scrollback to scroll back into, whatever the earlier checks left.
+		terminal.send(isWindows ? `1..40 | % { "sfill-$_" }\r` : `seq -f 'sfill-%g' 1 40\r`);
+		await until("scrollback filled", () => terminal.output().includes("sfill-40"), 15_000);
+		await sleep(200);
+		terminal.send(isWindows ? `Start-Sleep 1; 1..30 | % { "sok-$_" }\r` : `sleep 1; seq -f 'sok-%g' 1 30\r`);
+		terminal.scrollBack(20);
+		expect(terminal.viewportY() === 20, `the tab could not scroll up (viewport ${terminal.viewportY()})`);
+		await until("output while scrolled up", () => terminal.output().includes("sok-30"), 15_000);
+		const kept = terminal.viewportY();
+		expect(kept >= 20, `the shell's output moved the tab's view to ${kept} lines back (it was 20)`);
+		terminal.send("");
+		expect(terminal.viewportY() === 0, `sending to the shell left the view ${terminal.viewportY()} lines back`);
+		terminal.scrollBack(20);
+		terminal.paste("");
+		expect(terminal.viewportY() === 0, `a paste left the view ${terminal.viewportY()} lines back`);
+		return `the view stays on the same lines while output arrives, and stays at the bottom when it was there; in the tab, output kept the view ${kept} lines back, sending and pasting brought it to the bottom`;
 	});
 
 	await check("terminal-find", async () => {
