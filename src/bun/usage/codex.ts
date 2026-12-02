@@ -37,10 +37,15 @@ const originatorCache = new Map<string, string | null>();
 async function originatorOf(path: string): Promise<string | null> {
 	if (originatorCache.has(path)) return originatorCache.get(path) ?? null;
 	let originator: string | null = null;
-	await eachJsonLine(path, '"session_meta"', (entry) => {
-		const found = (entry.payload as { originator?: unknown } | undefined)?.originator;
-		if (typeof found === "string" && !originator) originator = found;
-	}).catch(() => {});
+	try {
+		await eachJsonLine(path, '"session_meta"', (entry) => {
+			const found = (entry.payload as { originator?: unknown } | undefined)?.originator;
+			if (typeof found === "string" && !originator) originator = found;
+		});
+	} catch {
+		// Not readable now: tried again at the next update, not remembered as unknown.
+		return null;
+	}
 	originatorCache.set(path, originator);
 	return originator;
 }
