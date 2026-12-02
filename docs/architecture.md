@@ -43,6 +43,7 @@ src/bun/                 メインプロセス（Bun）
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
   agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
   task-judge.ts          タスクのキューの判定（claude -p）と、セッションのモデルの読み取り
+  claude-typing.ts       Claude Code への打ち込み（送り直しとタスクのキュー。/model の確認、Enter の押し直し）
   direct-prompt.ts       Claude Code に直接打ち込んだプロンプトの判定（フックとのやり取り）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
@@ -76,7 +77,7 @@ src/mainview/            画面（WebView）
   terminal-input.ts      ターミナルのキー入力と日本語入力
   terminal-glyphs.ts     全角の文字を2セルの中央に描く（変換中の文字と共通）
   terminal-render.ts     ターミナルを変化があったときだけ描く
-  terminal-mouse.ts      ホイールを、マウス報告か矢印キーとしてプログラムに送る
+  terminal-mouse.ts      ホイールと左ボタンのドラッグを、マウス報告としてプログラムに送る
   terminal-links.ts      ターミナルに出たパスのリンク
   terminal-search.ts     ターミナルの画面とスクロールバックの検索
   terminal-scrollback.ts ターミナルの文字の読み出しと、前回の文字の書き戻し

@@ -308,15 +308,21 @@ export type TerminalServerMessage =
 	| { type: "error"; message: string }
 	| { type: "notify"; title: string; body: string }
 	| { type: "status"; status: TerminalStatus }
-	/** A prompt typed into Claude Code was stopped: switch to `model` and send it again (src/bun/direct-prompt.ts). */
-	| { type: "resend"; prompt: string; model: TaskModel; reason: string };
+	/**
+	 * A prompt typed into Claude Code was stopped, and verTerm switched to `model` and sent it again
+	 * (src/bun/claude-typing.ts): "unconfirmed" when the status line did not confirm the switch,
+	 * "gone" when Claude Code had ended and nothing was typed. `taken`: its hook reported taking the text.
+	 */
+	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; taken: boolean; model: TaskModel; reason: string }
+	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
+	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string };
 
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
-	/** The view is about to type this prompt, already judged (the task queue): let it through (src/bun/direct-prompt.ts). */
-	| { type: "judged"; prompt: string };
+	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `/model` only when not on `model` already. */
+	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel; prompt: string };
 
 export interface GitFileStatus {
 	path: string;

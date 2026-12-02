@@ -11,11 +11,13 @@
 // Typing into the terminal is the only way in (Claude Code has no documented
 // socket or CLI to hand a session a prompt), so every step is checked against
 // what Claude Code reports, and the queue stops (and says why) when a check
-// fails. POSIX only: the hooks and status line it reads are (docs/platforms.md).
+// fails. The typing itself is done next to the PTY (src/bun/claude-typing.ts),
+// whose timers keep running while this window is hidden. POSIX only: the
+// hooks and status line it reads are (docs/platforms.md).
 
 import type { AgentState, TaskContext, TaskModel, TaskVerdict, TerminalStatus, VertermConfig } from "../shared/config";
 import { skillCommand, TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
-import { isModel } from "../shared/direct-prompt";
+import { MODEL_NAMES } from "../shared/direct-prompt";
 import { api } from "./api";
 import { toast } from "./overlay";
 import { h, iconButton } from "./dom";
@@ -33,14 +35,8 @@ export const FABLE_SUFFIX = `このタスクは複雑なので、調査から実
 4. 子エージェントから報告を受けたら、根拠となるコードを自分で確認したうえで、結果を採用してください。
 5. 最後に、リポジトリで定められている型チェックとテストを実行してください。変更した内容、確認できたこと、確認できなかったこととその理由を報告してください。`;
 
-export const MODEL_NAMES: Record<TaskModel, string> = { sonnet: "Sonnet", opus: "Opus", fable: "Fable" };
+export { MODEL_NAMES };
 export const CONTEXT_NAMES: Record<TaskContext, string> = { continue: "続ける", compact: "圧縮", clear: "クリア" };
-
-/** How long Claude Code may take to confirm a /model on its status line. */
-const MODEL_CONFIRM_MS = 15_000;
-/** /compact summarises the conversation, which can take a while; /clear is quick. */
-const COMPACT_MAX_MS = 180_000;
-const QUIET_MS = 2_500;
 
 export interface QueuedTask {
 	id: number;
@@ -64,20 +60,18 @@ export function verdictLabel(verdict: TaskVerdict): string {
 
 export { isModel } from "../shared/direct-prompt";
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** What the queue needs of its terminal. */
 export interface QueueTerminal {
 	el: HTMLElement;
 	send(text: string): void;
-	/** Type text as a paste (bracketed when the program asked for it), so its line breaks do not send it early. */
-	paste(text: string): void;
-	output(): string;
+	/**
+	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, `/model` (unless the
+	 * status line says it is on that model already) confirmed, then the text. Rejects with what to tell the user.
+	 */
+	dispatch(steps: { context: TaskContext; model: TaskModel; prompt: string }): Promise<{ switched: boolean; started: boolean }>;
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
-	/** Tell verTerm's prompt hook that this text, about to be typed, is already judged (src/bun/direct-prompt.ts). */
-	markJudged?(text: string): void;
 }
 
 export class TaskQueue {
@@ -91,6 +85,8 @@ export class TaskQueue {
 	/** Sent; the agent has not yet reported it started on it. */
 	private awaitingStart = false;
 	private awaitingTimer: ReturnType<typeof setTimeout> | undefined;
+	/** A turn was reported running while a task was being typed (its start, already seen). */
+	private ranWhileSending = false;
 	/** The last prompt sent (what the next task's "previous" is, once the queue is empty). */
 	private lastSent = "";
 	/** The model the queue last switched the session to, if it did. */
@@ -188,6 +184,7 @@ export class TaskQueue {
 		const before = this.lastState;
 		this.lastState = state;
 		if (state?.state === "running") {
+			if (this.sending) this.ranWhileSending = true;
 			this.awaitingStart = false;
 			clearTimeout(this.awaitingTimer);
 		}
@@ -228,11 +225,16 @@ export class TaskQueue {
 			return;
 		}
 		this.sending = true;
+		this.ranWhileSending = false;
+		let started = false;
 		this.dispatch(next)
 			.then(
-				() => {
+				(result) => {
+					// The turn's start was seen (reported by the typing, or as a status meanwhile): its end may even have come.
+					started = result.started || this.ranWhileSending;
 					this.tasks = this.tasks.filter((task) => task !== next);
 					this.lastSent = next.text;
+					if (started) return;
 					this.awaitingStart = true;
 					// A turn that never reports starting (a hook missing) must not hold the queue forever.
 					this.awaitingTimer = setTimeout(() => {
@@ -245,6 +247,8 @@ export class TaskQueue {
 			.finally(() => {
 				this.sending = false;
 				this.changed();
+				// A turn that started and ended while the task was being typed is not reported again.
+				if (started) this.pump();
 			});
 	}
 
@@ -255,45 +259,16 @@ export class TaskQueue {
 		this.changed();
 	}
 
-	private async dispatch(task: QueuedTask) {
+	private async dispatch(task: QueuedTask): Promise<{ started: boolean }> {
 		const { verdict } = task;
-		// A /clear starts a new session: its id is not known until its hook reports.
-		let sessionId = this.terminal.status?.agentState?.sessionId ?? null;
-		if (verdict.context === "compact") {
-			this.terminal.send("/compact\r");
-			await this.quiet(COMPACT_MAX_MS);
-		} else if (verdict.context === "clear") {
-			this.terminal.send("/clear\r");
-			await this.quiet(10_000);
-			sessionId = null;
-		}
+		// verTerm skips /model when the session is on it already: it knows, the view may not yet (a prompt sent again meanwhile).
+		const { switched, started } = await this.terminal.dispatch({ context: verdict.context, model: verdict.model, prompt: promptFor(task) });
 		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
-		if (await this.switchModel(verdict.model, sessionId)) this.queueSwitched = true;
-		// Judged already: "直接の入力もモデルを選ぶ" must not judge it again and undo the queue's choice.
-		this.terminal.markJudged?.(promptFor(task));
-		this.terminal.paste(promptFor(task));
-		await sleep(150);
-		this.terminal.send("\r");
-	}
-
-	/** Type `/model` and wait for the status line to report it (`force`: even if the queue switched to it last). */
-	private async switchModel(model: TaskModel, sessionId: string | null, force = false): Promise<boolean> {
-		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
-		if (!force && this.switchedTo === model) return false;
-		const cwd = this.terminal.status?.cwdPath;
-		if (!cwd) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
-		const since = Date.now();
-		this.terminal.send(`/model ${model}\r`);
-		const deadline = since + MODEL_CONFIRM_MS;
-		while (Date.now() < deadline) {
-			await sleep(500);
-			const report = await api.claudeModel(cwd, since, sessionId).catch(() => null);
-			if (report?.id && isModel(report, model)) {
-				this.switchedTo = model;
-				return true;
-			}
+		if (switched) {
+			this.switchedTo = verdict.model;
+			this.queueSwitched = true;
 		}
-		throw new Error(`モデルが ${MODEL_NAMES[model]} に切り替わったことを、ステータスラインで確かめられませんでした（使用量のパネルの「使用率を表示する」で登録します）`);
+		return { started };
 	}
 
 	/** After the queue: back to the default model, since /model also changed it for new sessions. */
@@ -306,61 +281,16 @@ export class TaskQueue {
 		this.terminal.send(`/model ${model}\r`);
 	}
 
-	/**
-	 * A prompt typed into Claude Code that verTerm stopped to switch the model
-	 * first (src/bun/direct-prompt.ts). Claude Code puts a stopped prompt back
-	 * in its input box: clear the box, switch, and send the same text again.
-	 * The text is sent whatever happens, so what the user typed is never lost.
-	 */
-	async resendDirect(prompt: string, model: TaskModel, reason: string) {
-		// Not in the middle of a queued task being typed.
-		while (this.sending) await sleep(200);
-		this.sending = true;
-		let switched = true;
-		try {
-			// Claude Code redraws the stopped prompt into its box first.
-			await this.quiet(5_000);
-			// Claude Code ended meanwhile: typing /model and the text would go to the shell.
-			if (this.terminal.status?.agentState?.agent !== "claude") {
-				toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
-				return;
-			}
-			// Ctrl+U clears one line of the box at a time (a pasted block counts as one).
-			this.terminal.send("\x15".repeat(prompt.split("\n").length + 2));
-			await sleep(200);
-			try {
-				await this.switchModel(model, this.terminal.status?.agentState?.sessionId ?? null, true);
-			} catch {
-				switched = false;
-			}
-			this.terminal.paste(prompt);
-			await sleep(150);
-			this.terminal.send("\r");
-		} finally {
-			this.sending = false;
-			this.changed();
-		}
-		if (switched) toast(`${MODEL_NAMES[model]} に切り替えて送りました（${reason}）`);
+	/** verTerm stopped a prompt typed into Claude Code, switched the model and sent it again (src/bun/claude-typing.ts): say how it went. */
+	onResent(outcome: "switched" | "unconfirmed" | "gone", taken: boolean, model: TaskModel, reason: string) {
+		// The session is on that model now (or, unconfirmed, on an unknown one): the next task checks again unless it is known.
+		if (outcome !== "gone") this.switchedTo = outcome === "switched" ? model : null;
+		if (outcome === "gone") return toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
+		// Not taken: the text is in the input box, typed but maybe not sent (Enter pressed 3 times).
+		const sent = taken ? "送りました" : "本文を入力欄に入れましたが、送信されたかは確かめられませんでした";
+		if (outcome === "switched") toast(`${MODEL_NAMES[model]} に切り替えて${sent}（${reason}）`, taken ? "info" : "error");
 		// /model may have been typed before the check failed: say what is known, not what model it ran on.
-		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。本文はそのまま送りました`, "error");
-	}
-
-	/** Wait until the terminal has printed nothing for a moment (a slash command finished), or `max` ms. */
-	private async quiet(max: number) {
-		const end = Date.now() + max;
-		// The text itself, not its length: output() keeps only the last 20,000
-		// characters, so in a long session its length stops changing while
-		// Claude Code is still printing.
-		let seen = this.terminal.output();
-		let still = Date.now();
-		while (Date.now() < end) {
-			await sleep(250);
-			const now = this.terminal.output();
-			if (now !== seen) {
-				seen = now;
-				still = Date.now();
-			} else if (Date.now() - still >= QUIET_MS) return;
-		}
+		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。${taken ? "本文はそのまま送りました" : sent}`, "error");
 	}
 
 	private changed() {

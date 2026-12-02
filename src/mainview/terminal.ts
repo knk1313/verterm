@@ -15,7 +15,7 @@ import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { centreWideGlyphs } from "./terminal-glyphs";
 import { attachTerminalInput, type TerminalInput } from "./terminal-input";
-import { attachMouseWheelReporting } from "./terminal-mouse";
+import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
 import { TaskQueue } from "./task-queue";
@@ -153,6 +153,9 @@ export function createTerminalTab(
 	const send = (message: TerminalClientMessage) => {
 		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
+	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
+	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
+	let nextDispatch = 1;
 
 	const refit = () => {
 		if (!term || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
@@ -240,7 +243,12 @@ export function createTerminalTab(
 				return true;
 			});
 		}
-		stopMouseWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
+		const stopWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
+		const stopButtons = attachMouseButtonReporting(term, host, (data) => send({ type: "input", data }), () => input?.focus());
+		stopMouseWheel = () => {
+			stopWheel();
+			stopButtons();
+		};
 		renderer = driveRendering(term, host);
 		refit();
 		observer.observe(host);
@@ -280,9 +288,16 @@ export function createTerminalTab(
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
 						break;
-					case "resend":
-						void view.queue?.resendDirect(message.prompt, message.model, message.reason);
+					case "resent":
+						view.queue?.onResent(message.outcome, message.taken, message.model, message.reason);
 						break;
+					case "dispatched": {
+						const waiting = dispatches.get(message.id);
+						dispatches.delete(message.id);
+						if (message.error) waiting?.reject(new Error(message.error));
+						else waiting?.resolve({ switched: message.switched, started: message.started });
+						break;
+					}
 					case "ready":
 						resolveReady(message.backend);
 						// The grid may have been resized while the socket was connecting.
@@ -309,6 +324,8 @@ export function createTerminalTab(
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
 		socket.addEventListener("close", () => {
 			rejectReady(new Error("websocket closed before ready"));
+			for (const waiting of dispatches.values()) waiting.reject(new Error("シェルとの接続が切れました"));
+			dispatches.clear();
 			// Not a normal `exit` (that closes the tab): the backend went away.
 			if (!exited && !disposed) {
 				term?.write("\r\n\x1b[33m[verTerm] シェルとの接続が切れました。新しいタブを開いてください。\x1b[0m\r\n");
@@ -467,13 +484,17 @@ export function createTerminalTab(
 			{
 				el,
 				send: (text) => view.send(text),
-				paste: (text) => view.paste(text),
-				output: () => log,
+				dispatch: (steps) =>
+					new Promise((resolve, reject) => {
+						if (socket?.readyState !== WebSocket.OPEN) return reject(new Error("シェルとの接続がありません"));
+						const id = nextDispatch++;
+						dispatches.set(id, { resolve, reject });
+						send({ type: "dispatch", id, ...steps });
+					}),
 				get status() {
 					return view.status;
 				},
 				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
-				markJudged: (text) => send({ type: "judged", prompt: text }),
 			},
 			() => boot.config,
 		);

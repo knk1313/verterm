@@ -7,7 +7,7 @@
 
 import { skipJudging, switchTo } from "../shared/direct-prompt";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskModel, type TerminalStatus } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskContext, type TaskModel } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -23,7 +23,7 @@ import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
 import type { TerminalTab } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
-import { attachMouseWheelReporting } from "./terminal-mouse";
+import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
@@ -564,6 +564,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			terminal.send("\r");
 			await until("pasted command runs", () => terminal.output().includes("paste=42"), TERMINAL_WAIT_MS);
 		} else {
+			// A raw read that timed out: what the terminal shows and what it printed last.
+			const withScreen = (error: Error): never => {
+				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
+			};
 			const pasted = "verterm-paste";
 			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
 			// The reader gives up after 25 s without input (`time 250`; stty takes
@@ -585,7 +589,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
 				.map((byte) => byte.toString(16).padStart(2, "0"))
 				.join("");
-			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS);
+			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS).catch(withScreen);
 			// Send nothing more until the terminal is out of raw mode again. The
 			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 			// so only its leading CR is matched (the echoed command has a backslash).
@@ -606,7 +610,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			input.dispatchEvent(imagePaste);
 			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
 			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS);
+			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS).catch(withScreen);
 			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), TERMINAL_WAIT_MS);
 			if (isMac) {
 				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
@@ -624,7 +628,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				});
 				input.dispatchEvent(ctrlV);
 				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS);
+				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS).catch(withScreen);
 				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), TERMINAL_WAIT_MS);
 			}
 		}
@@ -659,7 +663,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			charHeight = testTerm.renderer?.charHeight ?? 0;
 			expect(charWidth > 0 && charHeight > 0, "terminal cell metrics are unavailable");
 			testTerm.onData((data) => (received += data));
-			stopMouseWheel = attachMouseWheelReporting(testTerm, host, (data) => (received += data));
+			const stopWheel = attachMouseWheelReporting(testTerm, host, (data) => (received += data));
+			const stopButtons = attachMouseButtonReporting(testTerm, host, (data) => (received += data), () => {});
+			stopMouseWheel = () => {
+				stopWheel();
+				stopButtons();
+			};
 			testTerm.write("\x1b[?1049h");
 			wheel(-33);
 			expect(received === "\x1b[A", `alternate-screen wheel without tracking sent ${JSON.stringify(received)}`);
@@ -727,6 +736,62 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			}));
 			expect(received === "\x1b[<64;1;1M", `wheel above and left of the grid sent ${JSON.stringify(received)} instead of a report at column 1, row 1`);
 			received = "";
+			testTerm.write("\x1b[?1000l\x1b[?1006l");
+			received = "";
+
+			// The left button (Issue #60): with tracking and SGR on, press, drag and release go to the
+			// program (Claude Code's fullscreen mode selects and scrolls itself), not to the terminal's selection.
+			const mouse = (type: string, column: number, row: number, init: MouseEventInit = {}) => {
+				const grid = host.querySelector("canvas")!;
+				const at = grid.getBoundingClientRect();
+				grid.dispatchEvent(new MouseEvent(type, { clientX: at.left + charWidth * (column - 0.5), clientY: at.top + charHeight * (row - 0.5), button: 0, buttons: type === "mouseup" ? 0 : 1, bubbles: true, cancelable: true, ...init }));
+			};
+			const drag = (init: MouseEventInit = {}) => {
+				mouse("mousedown", 3, 3, init);
+				mouse("mousemove", 3, 3, init);
+				mouse("mousemove", 4, 5, init);
+				mouse("mousemove", 4, 99, init);
+				mouse("mouseup", 4, 99, init);
+			};
+			drag();
+			expect(received === "" && testTerm.hasSelection(), `a drag without mouse tracking sent ${JSON.stringify(received)} or selected nothing`);
+			testTerm.clearSelection();
+			received = "" as string;
+			testTerm.write("\x1b[?1000;1006h");
+			drag();
+			expect(received === `\x1b[<0;3;3M\x1b[<0;4;${testTerm.rows}m`, `a drag with mode 1000 sent ${JSON.stringify(received)} instead of a press and a release only`);
+			expect(!testTerm.hasSelection(), "a drag reported to the program also selected on the terminal");
+			received = "";
+			testTerm.write("\x1b[?1002h");
+			drag({ altKey: true });
+			expect(
+				received === `\x1b[<8;3;3M\x1b[<40;4;5M\x1b[<40;4;${testTerm.rows}M\x1b[<8;4;${testTerm.rows}m`,
+				`a drag with mode 1002 sent ${JSON.stringify(received)} instead of press, motion (one per cell, clamped to the grid, with Option) and release`,
+			);
+			received = "";
+			drag({ shiftKey: true });
+			expect(received === "" && testTerm.hasSelection(), `Shift+drag sent ${JSON.stringify(received)} instead of selecting on the terminal`);
+			received = "" as string;
+			// A click that goes to the program clears that selection (the canvas's own handler is skipped).
+			mouse("mousedown", 2, 2);
+			expect(!testTerm.hasSelection(), "a click reported to the program left the terminal's selection");
+			// Released where the window got no mouseup (over another app): the next move ends the drag.
+			mouse("mousemove", 3, 4, { buttons: 0 });
+			mouse("mousemove", 5, 5);
+			expect(received === "\x1b[<0;2;2M\x1b[<0;3;4m", `a drag released outside the window sent ${JSON.stringify(received)} instead of a press, a release, and nothing more`);
+			received = "" as string;
+			// The program stops tracking mid-drag (it ended): nothing more is sent to what runs next.
+			mouse("mousedown", 2, 2);
+			testTerm.write("\x1b[?1002l\x1b[?1000l");
+			mouse("mousemove", 4, 4);
+			mouse("mouseup", 4, 4);
+			testTerm.write("\x1b[?1000;1002h");
+			expect(received === "\x1b[<0;2;2M", `a drag after tracking stopped sent ${JSON.stringify(received)}`);
+			testTerm.clearSelection();
+			received = "" as string;
+			// Back as the checks below expect: mode 1000 with SGR.
+			testTerm.write("\x1b[?1002l");
+
 			testTerm.write("\x1b[?1049l");
 			testTerm.write(`${Array.from({ length: 80 }, (_, i) => `line-${i}`).join("\r\n")}\r\n`);
 			wheel(-33);
@@ -765,7 +830,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				}
 				tab = "the app's terminal tab sends the report to the program";
 			}
-			return `${tab}; mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid`;
+			return `${tab}; mouse reports work on either screen when enabled; otherwise alternate-screen arrows and normal-screen scrollback remain; modes 1000, 1002, and 1003 report buttons 64/65 at the correct cell, small deltas accumulate, excess deltas are discarded, and coordinates clamp to the grid; a left-button drag goes to a tracking program (press/release, motion only with 1002, clamped, Option as a modifier) instead of selecting, and Shift+drag or no tracking selects on the terminal`;
 		} finally {
 			stopMouseWheel();
 			testTerm.dispose();
@@ -1929,17 +1994,6 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The first task never clears the conversation already in the session.
 		const firstTask = parseVerdict('{"model":"sonnet","context":"clear","skill":""}', skills, "opus", false);
 		expect(firstTask.context === "continue", `the first task was judged to ${firstTask.context}`);
-		// Waiting for /compact to finish: output that keeps changing counts as busy even when the
-		// kept output is at its 20,000-character cap and so keeps the same length.
-		let tick = 0;
-		const busy = new TaskQueue(
-			{ el: document.createElement("div"), send() {}, paste() {}, output: () => `${tick++ % 10}`.padEnd(20_000, "x"), status: null, notify() {} },
-			() => boot.config,
-		);
-		const waitStarted = performance.now();
-		await (busy as unknown as { quiet(max: number): Promise<void> }).quiet(4_000);
-		const waited = performance.now() - waitStarted;
-		expect(waited >= 3_900, `output at its length cap was taken as quiet after ${Math.round(waited)} ms while it was still changing`);
 		// What is typed for a task: a skill takes the text as its argument; Fable alone gets the sub-agent instructions.
 		const verdict = (model: TaskModel, skill: string | null = null) => ({ model, context: "continue" as const, skill, reasons: { model: "", context: "", skill: "" } });
 		expect(promptFor({ text: "直して", verdict: verdict("fable") }).endsWith(FABLE_SUFFIX) && promptFor({ text: "見て", verdict: verdict("opus", "/code-review high") }) === "/code-review high 見て", "the prompt for a task is wrong");
@@ -1989,25 +2043,38 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(skipJudging(typed, 20, typed) === "verTerm が送り直した本文" && skipJudging(typed, 20, "別の本文") === null, "the prompt verTerm sends again is not recognised");
 		expect(skipJudging(`${typed}\r\n`, 20, ` ${typed}`) === "verTerm が送り直した本文", "the prompt sent again is not recognised with other line endings or spaces");
 		expect(switchTo("sonnet", { id: "claude-opus-5-5", displayName: null }) === "sonnet" && switchTo("opus", { id: "claude-opus-5-5", displayName: null }) === null && switchTo("sonnet", null) === null, "when to switch is decided wrongly");
-		// Sending it again: the box is cleared line by line, then the same text is typed and
-		// sent, even when the switch cannot be confirmed (no status line here).
-		const sent: string[] = [];
-		const claudeStatus: TerminalStatus = { cwd: null, cwdPath: null, root: null, process: null, agent: "claude", busy: false, agentState: { agent: "claude", state: "running", since: Date.now() }, ports: [] };
-		const fakeTerminal = { el: document.createElement("div"), send: (text: string) => sent.push(`send:${text}`), paste: (text: string) => sent.push(`paste:${text}`), output: () => "", status: claudeStatus as TerminalStatus | null, notify() {} };
-		const resender = new TaskQueue(fakeTerminal, () => boot.config);
-		await resender.resendDirect("一行目\n二行目", "sonnet", "小さな修正");
-		expect(
-			JSON.stringify(sent) === JSON.stringify(["send:\x15\x15\x15\x15", "paste:一行目\n二行目", "send:\r"]),
-			`sending again typed ${JSON.stringify(sent)}`,
-		);
+		// Typing into Claude Code, done next to the PTY (src/bun/claude-typing.ts) on made-up terminals.
+		const typing = await api.smokeTyping();
+		const same = (got: unknown, want: unknown, what: string) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
+		// Bracketed paste followed in the output, also when a sequence is split across two reads.
+		// Also in a list of modes, and reset by RIS and DECSTR.
+		same(typing.pasteModes, [false, true, true, true, false, true, false, true, false], "bracketed paste followed across chunks");
+		// A prompt sent again and a task at the same time are typed one after the other, never interleaved.
+		same(typing.order, ["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"], "typing in order");
+		// Claude Code gone by then: nothing is typed (it would land in the shell).
+		same(typing.resendGone, { outcome: "gone", taken: false, written: [] }, "sending again without Claude Code");
+		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.
+		same(typing.resendUnconfirmed, { outcome: "unconfirmed", taken: false, written: ["\x15\x15\x15\x15", "/model sonnet\r", "一行目\n二行目", "\r", "\r", "\r"] }, "sending again unconfirmed");
+		// A program that asked for bracketed paste gets the text as one; Claude Code reports the turn, so Enter once.
+		same(typing.resendBracketed, { outcome: "switched", taken: true, written: ["\x15\x15\x15", "/model opus\r", "\x1b[200~本文\x1b[201~", "\r"] }, "sending again with bracketed paste");
+		// No turn reported after Enter (Claude Code was still busy with the paste): Enter again, at most three times.
+		same(typing.enterNotTaken, { taken: false, written: ["本文", "\r", "\r", "\r"] }, "Enter not taken");
+		// A task: /compact, the model confirmed, marked as judged just before the text (not before /compact,
+		// which can outlast the mark), the text; with the model kept, no /model at all. "started" when the hook said so.
+		same(typing.task, { result: { switched: true, started: true }, written: ["/compact\r", "/model opus\r", "judged:タスク", "タスク", "\r"] }, "a task");
+		same(typing.taskKeepsModel, { result: { switched: false, started: false }, written: ["judged:タスク", "タスク", "\r", "\r", "\r"] }, "a task on the same model");
+		same(typing.taskCleared, { result: { switched: true, started: false }, written: ["/clear\r", "/model opus\r", "judged:タスク", "タスク", "\r", "\r", "\r"] }, "a task after /clear on the model reported before");
+		// Unconfirmed: the queue stops before the text; without Claude Code nothing is typing.
+		expect(typing.taskUnconfirmed!.error?.includes("Sonnet に切り替わったことを、ステータスラインで確かめられませんでした") && JSON.stringify(typing.taskUnconfirmed!.written) === JSON.stringify(["/model sonnet\r"]), `an unconfirmed task: ${JSON.stringify(typing.taskUnconfirmed)}`);
+		expect(typing.taskGone!.error?.includes("Claude Code が終わっていた") && typing.taskGone!.written.length === 0, `a task without Claude Code: ${JSON.stringify(typing.taskGone)}`);
 		// What the user is told (docs/features.md quotes these).
 		const toasts = () => document.querySelector(".toasts")?.textContent ?? "";
+		const told = new TaskQueue({ el: document.createElement("div"), send() {}, dispatch: async () => ({ switched: false, started: false }), status: null, notify() {} }, () => boot.config);
+		told.onResent("unconfirmed", true, "sonnet", "小さな修正");
 		expect(toasts().includes("Sonnet に切り替わったかを確かめられませんでした。本文はそのまま送りました"), `the unconfirmed switch was not told: ${JSON.stringify(toasts())}`);
-		// Claude Code gone by then: nothing is typed (it would land in the shell).
-		sent.length = 0;
-		fakeTerminal.status = null;
-		await resender.resendDirect("一行目", "sonnet", "小さな修正");
-		expect(sent.length === 0, `sending again without Claude Code typed ${JSON.stringify(sent)}`);
+		told.onResent("switched", true, "sonnet", "小さな修正");
+		expect(toasts().includes("Sonnet に切り替えて送りました（小さな修正）"), `the switch was not told: ${JSON.stringify(toasts())}`);
+		told.onResent("gone", false, "sonnet", "小さな修正");
 		expect(toasts().includes("Claude Code が終わっていたため、プロンプトを送り直しませんでした"), `sending again without Claude Code was not told: ${JSON.stringify(toasts())}`);
 		// Requests a killed hook left behind are removed at launch once they are a minute old; fresh ones are kept.
 		const tidied = await api.smokePromptTidy();
@@ -2056,10 +2123,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// view sends it again (here into the shell, which runs it). The status line is stood
 		// in for too, so the switch is confirmed at once.
 		const directBefore = boot.config.queue.directJudge;
-		const readModel = api.claudeModel;
 		boot.config.queue.directJudge = true;
 		await api.saveConfig(boot.config);
-		api.claudeModel = async () => ({ id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", sessionId: null, at: Date.now() });
 		try {
 			// claude -p has no input box to send a prompt again from: the hook does not ask there
 			// (Claude Code tells hooks CLAUDE_CODE_ENTRYPOINT=sdk-cli), even for a prompt that would switch.
@@ -2079,10 +2144,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			});
 			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
-			// A prompt the task queue is about to type is judged already: it goes through untouched.
-			const queued = "タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
-			terminal.queue?.terminal.markJudged?.(queued);
-			await sleep(200);
+			// A prompt the task queue typed is judged already: it goes through untouched. (Typed into the
+			// shell here, as a comment, after a /model the stand-in status line confirms.) A task verTerm cannot take is answered too, so the queue never hangs.
+			const queued = "# タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
+			await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: queued });
+			const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, model: "opus", prompt: queued }).then(() => null, (error: Error) => error.message);
+			expect(refused?.includes("タスクを受け付けられませんでした"), `a task with an unknown context was answered ${JSON.stringify(refused)}`);
 			await api.smokePromptRequest("4-4", { hook_event_name: "UserPromptSubmit", prompt: queued, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;4-4\\007'\r");
 			const fromQueue = await until("verTerm answered the queue's prompt", async () => {
@@ -2090,13 +2157,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return reply.answered ? reply : null;
 			}, 10_000);
 			expect(fromQueue.reply === "", `a prompt the queue sent was judged again: ${JSON.stringify(fromQueue.reply)}`);
-			// The queue sees Claude Code running here (a shell's prompt would clear a reported state),
-			// so it sends the prompt again; the shell then runs it.
-			const queueTerminal = terminal.queue!.terminal;
-			Object.defineProperty(queueTerminal, "status", {
-				configurable: true,
-				get: () => ({ ...(terminal.status ?? { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, ports: [] }), agentState: { agent: "claude", state: "waiting", since: 0 } }),
-			});
+			// Smoke runs take the shell for Claude Code (SMOKE_TYPING in src/bun/terminals.ts), so verTerm
+			// sends the prompt again into it, and the shell runs it.
 			const prompt = "echo smoke-resent-$((40+2)) # SMOKE-SWITCH の流れを確かめる";
 			await api.smokePromptRequest("2-2", { hook_event_name: "UserPromptSubmit", prompt, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;2-2\\007'\r");
@@ -2107,7 +2169,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const decision = JSON.parse(stopped.reply || "{}") as { decision?: string; reason?: string };
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
-			expect(toasts().includes("Sonnet に切り替えて送りました（スモークテスト）"), `the switch was not told: ${JSON.stringify(toasts())}`);
+			// Told once the typing is done. The shell has no hook to report a turn, so verTerm presses
+			// Enter all 3 times, 3 s apart, and says it cannot tell whether the text was sent.
+			await until("the switch was told", () => toasts().includes("Sonnet に切り替えて本文を入力欄に入れましたが、送信されたかは確かめられませんでした（スモークテスト）"), 15_000).catch(() => {
+				throw new Error(`the switch was not told: ${JSON.stringify(toasts())}`);
+			});
 			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");
 			// Still waiting for the resent text (the shell ran it, so no hook came back): another prompt
 			// that would switch is let through, so the model never goes back and forth.
@@ -2118,9 +2184,21 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return reply.answered ? reply : null;
 			}, 10_000);
 			expect(meanwhile.reply === "", `a prompt arriving while one was being sent again was stopped too: ${JSON.stringify(meanwhile.reply)}`);
+			// Last, since typing a task marks its text as judged for a minute (other prompts then go through).
+			// The whole way from the hook to the typing: the task here runs verTerm's real hook script as
+			// Claude Code's UserPromptSubmit, which reports the turn (OSC 7777;verterm-turn), so typing it
+			// comes back "started". Another event (PostToolUse) reports no turn.
+			const turnInput = (event: string) => quote(JSON.stringify({ hook_event_name: event, session_id: "smoke-session", cwd: boot.root.path, prompt: "はい" }));
+			const runHook = (event: string, mark: string) => `printf '%s' ${turnInput(event)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "${mark}[$?]"`;
+			const taken = await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: runHook("UserPromptSubmit", "turn-hook") });
+			expect(taken.started, "a prompt whose hook reported the turn was not taken as started");
+			terminal.send(`${runHook("PostToolUse", "tool-hook")}\r`);
+			await until("the PostToolUse hook finished", () => terminal.output().includes("tool-hook[0]"), 10_000);
+			// From the task's own command line on (the output kept is capped, so not by length).
+			const turnOut = terminal.output().slice(terminal.output().lastIndexOf('echo "turn-hook[$?]"'));
+			const turns = turnOut.split("\x1b]7777;verterm-turn;claude\x07").length - 1;
+			expect(turns === 1, `the hooks reported ${turns} turns for a UserPromptSubmit and a PostToolUse, not 1`);
 		} finally {
-			if (terminal.queue) Object.defineProperty(terminal.queue.terminal, "status", { configurable: true, get: () => terminal.status });
-			api.claudeModel = readModel;
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
 		}

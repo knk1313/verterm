@@ -35,7 +35,8 @@ import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
-import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+import { typingScenarios } from "./claude-typing";
+import { realTyping, SMOKE_TYPING, terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
 	config: VertermConfig;
@@ -510,6 +511,12 @@ export function startServer(options: ServerOptions) {
 				return json({ answered: await reply.exists(), reply: (await reply.exists()) ? await reply.text() : null });
 			}
 
+			case "/api/smoke/typing": {
+				// How verTerm types into Claude Code (src/bun/claude-typing.ts), on made-up terminals.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				return json(await typingScenarios());
+			}
+
 			case "/api/smoke/prompt-tidy": {
 				// What launch does with requests left behind: an old one is removed, a fresh one kept.
 				if (!isPost || !options.smoke) return fail(404, "not found");
@@ -607,7 +614,7 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.smoke ? SMOKE_JUDGING : options.demo ? null : realJudging),
+		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.smoke ? SMOKE_JUDGING : options.demo ? null : realJudging, options.smoke ? SMOKE_TYPING : realTyping),
 	});
 
 	return {
