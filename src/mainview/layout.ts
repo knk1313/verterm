@@ -31,6 +31,11 @@ export interface TabView {
 	closeWarning?(): string | null;
 	el: HTMLElement;
 	onShow?(): void;
+	/**
+	 * The tab was on screen and still is, but the panes were rearranged around
+	 * it (a split, a pane closed). Without it, onShow is called instead.
+	 */
+	onRelayout?(): void;
 	/** The tab stopped being visible (another tab or workspace is in front). */
 	onHide?(): void;
 	/** Open the tab's find UI. */
@@ -907,7 +912,17 @@ export class PaneLayout {
 		top.style.flex = "1 1 0";
 		this.el.replaceChildren(top);
 		this.markFocus();
-		if (this.onScreen) for (const pane of this.panes()) pane.active?.view.onShow?.();
+		// The front tabs were already on screen (a split adds an empty pane and a
+		// closed pane takes its tabs with it): a terminal only refits rather
+		// than repainting every cell, which with several panes made each split
+		// and close stall (#72).
+		if (this.onScreen) {
+			for (const pane of this.panes()) {
+				const view = pane.active?.view;
+				if (view?.onRelayout) view.onRelayout();
+				else view?.onShow?.();
+			}
+		}
 	}
 
 	private resizer(split: Split, apply: () => void): HTMLElement {

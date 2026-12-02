@@ -159,8 +159,9 @@ export function createTerminalTab(
 	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
 	let nextDispatch = 1;
 
-	const refit = () => {
-		if (!term || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return;
+	/** Fit the grid to the host; true when that changed its size. */
+	const refit = (): boolean => {
+		if (!term || disposed || host.offsetWidth === 0 || host.offsetHeight === 0) return false;
 		// Sized here rather than with ghostty-web's FitAddon, which
 		//   - drops any call made within 50 ms of the previous resize, so a pane
 		//     that settled in two steps kept a stale, narrow grid, and
@@ -168,10 +169,12 @@ export function createTerminalTab(
 		//     canvas, which left a wide empty strip on the right of narrow panes.
 		const cellWidth = term.renderer?.charWidth ?? 0;
 		const cellHeight = term.renderer?.charHeight ?? 0;
-		if (cellWidth <= 0 || cellHeight <= 0) return; // not measurable yet; the ResizeObserver will retry
+		if (cellWidth <= 0 || cellHeight <= 0) return false; // not measurable yet; the ResizeObserver will retry
 		const cols = Math.max(2, Math.floor(host.clientWidth / cellWidth));
 		const rows = Math.max(1, Math.floor(host.clientHeight / cellHeight));
-		if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
+		if (cols === term.cols && rows === term.rows) return false;
+		term.resize(cols, rows);
+		return true;
 	};
 
 	// Refit in the observer itself (it already runs once per frame, after
@@ -463,6 +466,13 @@ export function createTerminalTab(
 				// Nothing is drawn while a terminal is hidden (see terminal-render.ts).
 				renderer?.redraw();
 			}
+		},
+		onRelayout() {
+			// Still on screen and still drawn: only a new size (the pane was split or
+			// grew) needs every cell painted again, at once, since resizing the
+			// canvas cleared it and the window may be covered (then nothing else draws).
+			if (refit()) renderer?.redraw();
+			else renderer?.poke();
 		},
 		focus() {
 			input?.focus();

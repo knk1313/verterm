@@ -3415,6 +3415,47 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 	});
 
+	await check("pane-relayout", async () => {
+		// Splitting a pane and closing one again only refits the terminals that
+		// stay on screen (no repaint of every cell, #72): what they show must
+		// still be drawn afterwards, also in the pane that was halved.
+		workspaces.switchTo(first);
+		const background = hexChannels(boot.config.theme.background);
+		const ink = (view: TerminalTab) => {
+			const canvas = view.el.querySelector("canvas");
+			if (!canvas || canvas.width === 0) return 0;
+			const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+			let inked = 0;
+			let total = 0;
+			for (let at = 0; at < data.length; at += 64) {
+				total++;
+				if (Math.abs(data[at]! - background[0]) + Math.abs(data[at + 1]! - background[1]) + Math.abs(data[at + 2]! - background[2]) > 48) inked++;
+			}
+			return inked / Math.max(1, total);
+		};
+		const shown = () => layout.visibleViews().filter((view): view is TerminalTab => view.kind === "terminal");
+		const kept = shown();
+		expect(kept.length >= 2, `expected at least 2 terminals on screen, got ${kept.length}`);
+		await Promise.all(kept.map((view) => withTimeout(view.whenReady, 30_000, "pane terminal ready")));
+		// Screens of reverse-video blanks: most of each canvas inked.
+		for (const view of kept) {
+			view.send(isWindows ? 'Write-Host ("$([char]27)[7m" + (" " * 20000) + "$([char]27)[0m")\r' : "printf '\\033[7m%20000s\\033[0m\\n' ''\r");
+		}
+		const filled = () => Math.min(...kept.map(ink));
+		await until("terminals filled", () => filled() > 0.5, 10_000).catch(() => null);
+		const before = filled();
+		layout.split("row"); // halves the focused pane, adds one
+		const added = layout.activeView as TerminalTab;
+		await withTimeout(added.whenReady, 30_000, "added terminal ready");
+		layout.closeView(added); // closes it again: the halved pane grows back
+		await sleep(600);
+		const after = filled();
+		for (const view of kept) view.clear?.();
+		expect(before > 0.5, `the terminals were not filled before the split (${Math.round(before * 100)}%)`);
+		expect(after > 0.5, `a terminal is not drawn after a split and a close (${Math.round(after * 100)}% inked)`);
+		return `terminals still drawn after a split and a close (${Math.round(before * 100)}% -> ${Math.round(after * 100)}% inked)`;
+	});
+
 	await check("layout", async () => {
 		// The same UI at several window sizes and pane widths: nothing may be
 		// drawn outside its own box, the window must never scroll sideways, and
