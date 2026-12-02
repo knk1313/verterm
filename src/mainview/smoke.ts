@@ -602,7 +602,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
 		// It is reported a little after compositionend (KEY_AFTER_END_MS).
 		await sleep(400);
-		const dropped = terminal.compositionEndings().slice(endings);
+		// Only this composition: an earlier one may be reported late (KEY_AFTER_END_MS).
+		const dropped = terminal.compositionEndings().slice(endings).filter((ending) => ending.kind === "dropped");
 		expect(
 			dropped.length === 1 && dropped[0]!.kind === "dropped" && dropped[0]!.length === 2 && dropped[0]!.idleMs >= 1000 && !JSON.stringify(dropped[0]).includes("あ"),
 			`a composition that ended by itself was not reported as dropped (${JSON.stringify(dropped)})`,
