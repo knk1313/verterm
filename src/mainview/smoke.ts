@@ -157,9 +157,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		if (boot.platform !== "darwin") return `view loaded, workspace=${boot.root.path}`;
 		const { microphone, plist, dockIcon, icon } = await api.smokeInfoPlist();
 		expect(microphone, `the app's Info.plist (${plist}) has no NSMicrophoneUsageDescription`);
-		// The Dock shows Bun, not the bundle: verTerm sets its icon from the bundle's (src/bun/dock-icon.ts).
-		expect(dockIcon, `the Dock icon was not set from ${icon}`);
-		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used; Dock icon set`;
+		// The Dock shows Bun, not the bundle: verTerm asks for the bundle's icon at launch (src/bun/dock-icon.ts).
+		// Whether AppKit then shows it is checked by eye only.
+		expect(dockIcon, `the Dock icon was not asked for from ${icon}`);
+		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used; Dock icon asked for`;
 	});
 
 	await check("startup", async () => {
@@ -1944,6 +1945,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const source = panel.querySelector('[data-provider="openai"] .usage-source')?.textContent ?? "";
 		expect(/^Codex アプリの \d+\/\d+ \d+:\d\d の記録$/.test(source), `the Codex record's source reads ${JSON.stringify(source)}`);
 		await shot("usage-open");
+		// Read from a real-shaped log: the desktop app's session (originator), the record's time, its 30-day window.
+		const { provider: fromLog, at } = await api.smokeCodexUsage();
+		const recorded = new Date(at);
+		const want = `Codex アプリの ${recorded.getMonth() + 1}/${recorded.getDate()} ${recorded.getHours()}:${String(recorded.getMinutes()).padStart(2, "0")} の記録`;
+		expect(
+			fromLog.source === want && fromLog.plan === "free" && fromLog.meters.length === 1 && fromLog.meters[0]!.label === "30日" && fromLog.meters[0]!.usedPercent === 1,
+			`Codex's usage read from a log: ${JSON.stringify(fromLog)} (source wanted ${JSON.stringify(want)})`,
+		);
 		const sidebarEl = document.getElementById("sidebar")!;
 		expect(panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "usage panel is cut off");
 

@@ -12,8 +12,22 @@ import { dirname, join } from "node:path";
 /** The bundle's icon: Contents/Resources/AppIcon.icns, next to Contents/MacOS/bun. */
 export const bundleIcon = (executable = process.execPath) => join(dirname(executable), "..", "Resources", "AppIcon.icns");
 
-/** Set the Dock icon to `file`. False when it could not be (not macOS, no file, no image). */
+let lastResult = false;
+
+/** Whether the last setDockIcon read the image and asked for it (smoke runs check it). */
+export const dockIconRequested = () => lastResult;
+
+/**
+ * Set the Dock icon to `file`. True once the image was read and AppKit asked to
+ * use it (on the main thread, later: whether it then did is not known here).
+ * False when it could not be (not macOS, no file, no image).
+ */
 export function setDockIcon(file = bundleIcon()): boolean {
+	lastResult = requestDockIcon(file);
+	return lastResult;
+}
+
+function requestDockIcon(file: string): boolean {
 	if (process.platform !== "darwin" || !existsSync(file)) return false;
 	try {
 		const objc = dlopen("/usr/lib/libobjc.A.dylib", {

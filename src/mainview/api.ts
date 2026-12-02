@@ -15,6 +15,7 @@ import type {
 	TaskVerdict,
 	TreeEntry,
 	UsageReport,
+	UsageProvider,
 } from "../shared/config";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
 
@@ -99,6 +100,7 @@ export const api = {
 	smokeScrollback: (tidy?: SessionState) =>
 		request<{ dirMode: number | null; files: { id: string; mode: number }[] }>("/api/smoke/scrollback", {}, post({ tidy })),
 	/** Smoke runs only: what the running app's Info.plist says (macOS). */
+	smokeCodexUsage: () => request<{ provider: UsageProvider; at: number }>("/api/smoke/codex-usage", {}, post()),
 	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string; dockIcon: boolean; icon?: string }>("/api/smoke/info-plist"),
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	/** Smoke runs only: resize the native window (its frame afterwards), or just read its frame. */

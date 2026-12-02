@@ -9,9 +9,9 @@
 // request must carry the per-launch random token, and the Host header must be
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
-import { bundleIcon, setDockIcon } from "./dock-icon";
+import { bundleIcon, dockIconRequested } from "./dock-icon";
 import { claudeModel, judgeTask } from "./task-judge";
-import { readdir, realpath, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, readdir, realpath, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
@@ -32,6 +32,7 @@ import { buildTex, texTarget } from "./tex";
 import { realJudging, SMOKE_JUDGING, tidyPromptRequests } from "./direct-prompt";
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
+import { codex } from "./usage/codex";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
@@ -512,6 +513,26 @@ export function startServer(options: ServerOptions) {
 				return json({ answered: await reply.exists(), reply: (await reply.exists()) ? await reply.text() : null });
 			}
 
+			case "/api/smoke/codex-usage": {
+				// Codex's usage read from a session log as the desktop app writes it, in the smoke run's
+				// made-up Codex folder (scripts/smoke.mjs sets CODEX_HOME); removed afterwards.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const folder = join(await codexHome(), "sessions", "smoke");
+				const log = join(folder, "rollout-smoke.jsonl");
+				const at = "2026-11-30T05:50:40.379Z";
+				const lines = [
+					{ timestamp: "2026-11-30T05:44:03.000Z", type: "session_meta", payload: { id: "smoke", originator: "codex_work_desktop", cwd: "/smoke" } },
+					{ timestamp: at, type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { used_percent: 1, window_minutes: 43200, resets_at: Math.floor(Date.now() / 1000) + 86400 }, plan_type: "free" } } },
+				];
+				await mkdir(folder, { recursive: true });
+				await Bun.write(log, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+				try {
+					return json({ provider: await codex(Date.now()), at: Date.parse(at) });
+				} finally {
+					await rm(folder, { recursive: true, force: true });
+				}
+			}
+
 			case "/api/smoke/typing": {
 				// How verTerm types into Claude Code (src/bun/claude-typing.ts), on made-up terminals.
 				if (!isPost || !options.smoke) return fail(404, "not found");
@@ -545,12 +566,12 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/smoke/info-plist": {
 				// The running app's Info.plist (macOS): the usage descriptions scripts/mac-info-plist.mjs adds,
-				// and whether the Dock icon could be set from the bundle's icon (src/bun/dock-icon.ts).
+				// and whether launching read the bundle's icon and asked for it in the Dock (src/bun/dock-icon.ts).
 				if (!options.smoke) return fail(404, "not found");
 				if (process.platform !== "darwin") return json({ microphone: null, dockIcon: false });
 				const plist = resolve(dirname(process.execPath), "..", "Info.plist");
 				const result = Bun.spawnSync(["/usr/bin/plutil", "-extract", "NSMicrophoneUsageDescription", "raw", "-o", "-", plist]);
-				return json({ microphone: result.exitCode === 0 ? result.stdout.toString().trim() : null, plist, dockIcon: setDockIcon(), icon: bundleIcon() });
+				return json({ microphone: result.exitCode === 0 ? result.stdout.toString().trim() : null, plist, dockIcon: dockIconRequested(), icon: bundleIcon() });
 			}
 
 			case "/api/smoke/snapshot": {

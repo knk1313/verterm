@@ -101,5 +101,5 @@ export async function codex(now: number): Promise<UsageProvider> {
 		const plan = limits.plan_type ?? null;
 		return { ...base, plan, meters: [...meter(limits.primary), ...meter(limits.secondary)], note: null, source: codexNote(recorded) };
 	}
-	return { ...base, note: files.length > 0 ? "制限の記録がありません" : "Codex CLI の記録がありません" };
+	return { ...base, note: files.length > 0 ? "制限の記録がありません" : "Codex の記録がありません" };
 }
