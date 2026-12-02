@@ -28,6 +28,12 @@ export interface TerminalSocketData {
 	/** Frames held back while the socket's send buffer is full (see deliver). */
 	backlog: (string | Uint8Array)[];
 	backlogBytes: number;
+	/** Output bytes dropped since the backlog was last empty: the view is told once it reads again. */
+	droppedBytes: number;
+	/** Most output the backlog may hold (smoke runs lower it, see the "smoke-backlog" message). */
+	backlogLimit: number;
+	/** Smoke runs only: treat the socket as full, as if the view had stopped reading. */
+	held: boolean;
 }
 
 type Socket = ServerWebSocket<TerminalSocketData>;
@@ -100,7 +106,7 @@ const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
 export function terminalSocketData(cwd: string, cols: unknown, rows: unknown): TerminalSocketData {
-	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0 };
+	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false };
 }
 
 function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -167,26 +173,46 @@ export function terminalSocketHandler(
 	// backpressureLimit (16 MB by default) is waiting to go out. The PTY cannot
 	// be paused, so rather than lose output, a refused frame and everything
 	// after it (to keep the order) wait here until the socket drains.
+	//
+	// A view that stops reading altogether (its page stopped or hung) would
+	// make that grow without bound, so past backlogLimit the output is dropped
+	// (#83): from then until the backlog has gone out, so the gap is in one
+	// place, and the view is then told how much is missing ("dropped"). The
+	// JSON messages (status, notify, exit, ...) are small and never dropped.
+	const sent = (socket: Socket, frame: string | Uint8Array) => !socket.data.held && socket.send(frame) !== 0;
 	const flush = (socket: Socket) => {
 		const { data } = socket;
 		while (data.backlog.length > 0 && !data.closed) {
 			const frame = data.backlog[0]!;
-			if (socket.send(frame) === 0) return; // still full: wait for the next drain
+			if (!sent(socket, frame)) return; // still full: wait for the next drain
 			data.backlog.shift();
-			data.backlogBytes -= frame.length;
+			if (typeof frame !== "string") data.backlogBytes -= frame.length;
+		}
+		if (data.backlog.length === 0 && data.droppedBytes > 0 && !data.closed) {
+			const notice = JSON.stringify({ type: "dropped", bytes: data.droppedBytes } satisfies TerminalServerMessage);
+			data.droppedBytes = 0;
+			if (!sent(socket, notice)) data.backlog.push(notice);
 		}
 	};
 	const deliver = (socket: Socket, frame: string | Uint8Array) => {
 		const { data } = socket;
 		if (data.closed) return;
-		if (data.backlog.length === 0 && socket.send(frame) !== 0) return;
-		if (data.backlogBytes + frame.length > MAX_BACKLOG_BYTES) {
-			// The view has stopped reading altogether; do not grow without bound.
-			console.error("[verterm] terminal output dropped: the view is not reading it");
+		const output = typeof frame !== "string";
+		if (output && data.droppedBytes > 0) {
+			if (data.backlog.length > 0) {
+				data.droppedBytes += frame.length;
+				return;
+			}
+			flush(socket); // the backlog went out: tell the view about the gap first
+		}
+		if (data.backlog.length === 0 && sent(socket, frame)) return;
+		if (output && data.backlogBytes + frame.length > data.backlogLimit) {
+			if (data.droppedBytes === 0) console.error("[verterm] terminal output dropped: the view is not reading it");
+			data.droppedBytes += frame.length;
 			return;
 		}
 		data.backlog.push(frame);
-		data.backlogBytes += frame.length;
+		if (output) data.backlogBytes += frame.length;
 		flush(socket);
 	};
 
@@ -390,6 +416,11 @@ export function terminalSocketHandler(
 				session.write(parsed.data);
 			} else if (parsed.type === "resize") {
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
+			} else if (parsed.type === "smoke-backlog" && smoke) {
+				// Smoke runs: stand in for a view that stopped reading, with a small limit.
+				socket.data.held = parsed.hold === true;
+				socket.data.backlogLimit = parsed.hold === true && typeof parsed.limit === "number" ? Math.max(0, parsed.limit) : MAX_BACKLOG_BYTES;
+				flush(socket);
 			} else if (parsed.type === "dispatch" && typeof parsed.id === "number") {
 				const { id } = parsed;
 				const terminal = terminals.get(socket);
@@ -413,6 +444,7 @@ export function terminalSocketHandler(
 			socket.data.closed = true;
 			socket.data.backlog = [];
 			socket.data.backlogBytes = 0;
+			socket.data.droppedBytes = 0;
 			socket.data.session?.kill();
 			untrack(socket);
 		},

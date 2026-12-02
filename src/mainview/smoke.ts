@@ -10,6 +10,7 @@ import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type Smoke
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
+import { readRows } from "./terminal-search";
 import { api, ConflictError } from "./api";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { promptFor, verdictLabel } from "./task-queue";
@@ -1297,14 +1298,31 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const started = performance.now();
 		const none = await terminal.finder.search("no-such-text-here");
 		const fullMs = Math.round(performance.now() - started);
-		terminal.finder.close();
-		expect(none === 0, `found ${none} matches for text that was never printed`);
 		// The whole setting's worth of lines is kept (see scrollbackBytes in
 		// terminal.ts) and searched. Generous ceiling: this guards against regressions.
 		const scanned = terminal.finder.scanned();
+		const reader = terminal.finder.reader();
+		// Typing more of the query with no output in between reads no row again (#83).
+		const typedAt = performance.now();
+		const more = await terminal.finder.search("no-such-text-here-either");
+		const typedMs = Math.round(performance.now() - typedAt);
+		const rescanned = terminal.finder.scanned();
+		const last = await terminal.finder.search("tfull42");
+		// Output while the box stays open: the kept text is dropped and the new line found.
+		terminal.send(isWindows ? `echo "tnew$(6*7)"\r` : `echo tnew$((6*7))\r`);
+		await until("a new line after the kept text", () => terminal.output().includes("tnew42"), 15_000);
+		const fresh = await terminal.finder.search("tnew42");
+		const reread = terminal.finder.scanned();
+		terminal.finder.close();
+		expect(none === 0 && more === 0, `found ${none} / ${more} matches for text that was never printed`);
 		expect(scanned >= boot.config.terminal.scrollback, `only ${scanned} lines were searched after printing ${lines}`);
 		expect(fullMs < 500, `searching ${scanned} lines took ${fullMs} ms`);
-		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms`;
+		// ghostty-web's internals are read directly (a pinned version): a change there falls back to the public API.
+		expect(reader === "wasm", `the rows were read through ${reader}, not ghostty-web's WASM terminal (its internals changed?)`);
+		expect(rescanned === 0, `searching again with no output read ${rescanned} lines again`);
+		expect(last === 1, `the last line printed was found ${last} times on the kept text (expected 1)`);
+		expect(fresh === 1 && reread > 0, `after new output, "tnew42" was found ${fresh} times reading ${reread} lines (expected once, reading the rows again)`);
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms (read through ${reader}), searched again with no output in ${typedMs} ms reading no line; new output read again and found`;
 	});
 
 	await check("encoding", async () => {
@@ -1725,6 +1743,126 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; drags released outside the window (tab, resizer, lost focus) dropped nothing; ${layout.paneCount} panes`;
 	});
 
+	await check("terminal-find-fallback", async () => {
+		// The terminal's find reads rows from ghostty-web's internals and compares a
+		// few with the public API (#83). When they differ, that terminal goes back
+		// to the public API for good, and the others are not affected.
+		await init();
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 40, rows: 10, scrollback: 1_000_000 });
+		try {
+			testTerm.open(host);
+			testTerm.write(new TextEncoder().encode(Array.from({ length: 300 }, (_, i) => `Row ${i} 全角 ΑΣ\r\n`).join("")));
+			const fast = readRows(testTerm);
+			expect(fast.fast, "a fresh terminal was not read through ghostty-web's WASM terminal");
+			expect(fast.texts[0] === "row 0 全角 ασ", `the first row read as ${JSON.stringify(fast.texts[0])}`);
+			// Internals that cannot be used (a function missing): the public API this
+			// time only. The terminal is seen through a stand-in whose WASM terminal
+			// hides one function while `hide` is on; its buffer is the real one.
+			let hide: "missing" | "throws" | false = "missing";
+			const realWasm = (testTerm as unknown as { wasmTerm: object }).wasmTerm;
+			const wasmView = new Proxy(realWasm, {
+				get(target, key) {
+					const value: unknown = Reflect.get(target, key);
+					if (key === "exports" && hide === "missing") return { ...(value as object), ghostty_terminal_get_scrollback_line: undefined };
+					if (key === "exports" && hide === "throws")
+						return {
+							...(value as object),
+							ghostty_terminal_get_scrollback_line: () => {
+								throw new RangeError("stand-in for a WASM trap");
+							},
+						};
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const standIn = { buffer: testTerm.buffer, cols: testTerm.cols, rows: testTerm.rows, wasmTerm: wasmView } as unknown as Terminal;
+			const missing = readRows(standIn);
+			expect(!missing.fast && missing.texts.join("\n") === fast.texts.join("\n"), "without the internals, the public API did not give the same text");
+			hide = "throws";
+			const thrown = readRows(standIn);
+			expect(!thrown.fast && thrown.texts.join("\n") === fast.texts.join("\n"), "when the internals threw, the public API did not give the same text");
+			hide = false;
+			expect(readRows(standIn).fast, "a read without the internals switched the terminal to the public API for good");
+			// Stand in for a ghostty-web whose public API reads the first row differently.
+			const buffer = testTerm.buffer.active;
+			const getLine = buffer.getLine.bind(buffer);
+			const changed = { length: 3, getCell: (x: number) => ({ getChars: () => "abc"[x] ?? "", getWidth: () => 1 }) };
+			buffer.getLine = ((y: number) => (y === 0 ? changed : getLine(y))) as typeof buffer.getLine;
+			const fallback = readRows(testTerm);
+			expect(!fallback.fast, "a different text from the public API did not switch to it");
+			expect(fallback.texts[0] === "abc" && fallback.texts[150] === fast.texts[150], "the rows read through the public API are not its text");
+			buffer.getLine = getLine;
+			expect(!readRows(testTerm).fast, "the switch to the public API did not stay");
+			terminal.send(isWindows ? `echo "tfb$(6*7)"\r` : `echo tfb$((6*7))\r`);
+			await until("output in the app's terminal", () => terminal.output().includes("tfb42"), 15_000);
+			await terminal.finder.search("tfb42");
+			const appReader = terminal.finder.reader();
+			terminal.finder.close();
+			expect(appReader === "wasm", `the switch in one terminal affected the others (the app's terminal was read through ${appReader})`);
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+		return "without the internals, or when they throw, one read goes through the public API with the same text; a terminal whose public API reads a row differently is read through it from then on; other terminals keep the fast reading";
+	});
+
+	await check("terminal-backlog", async () => {
+		// A view that stops reading (its page stopped or hung) does not make the
+		// server keep output without bound: past the limit, output is dropped,
+		// and once the view reads again the terminal says how much (#83).
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		const before = terminal.droppedReports().length;
+		const seenStatuses = new Set(terminal.statusReports());
+		// After the output, the shell, which is in the root, reports the root and
+		// then docs/ as its directory (OSC 7, or OSC 9;9 on Windows): a status
+		// message with docs/ is sent while output is dropped, and only then.
+		const docs = `${boot.root.path}/docs`;
+		const where = [boot.root.path, docs];
+		const report = where
+			.map((path) => (isWindows ? `Write-Host -NoNewline "$([char]27)]9;9;${path}$([char]7)"` : `printf '\\033]7;%s\\007' '${new URL(`file://localhost${path}`).href}'`))
+			.join("; ");
+		// The shell leaves this file once the output is all written: the file API
+		// sees it, which the dropped output cannot show.
+		const done = "smoke-backlog-done";
+		const marker = `${boot.root.path}/${done}`;
+		terminal.holdOutput(true, 64 * 1024);
+		try {
+			// About 170 KB: well past the 64 KB kept.
+			terminal.send(
+				isWindows
+					? `Set-Location -LiteralPath '${boot.root.path}'; 1..30000; ${report}; Set-Content -LiteralPath '${marker}' -Value done\r`
+					: `cd '${boot.root.path}'; seq 1 30000; ${report}; echo done > '${marker}'\r`,
+			);
+			await until("the command to finish while its output is held", () => files.stat(done).then(() => true, () => false), 60_000);
+		} finally {
+			terminal.holdOutput(false);
+			await files.fs({ op: "trash", path: done }).catch(() => {});
+		}
+		await until("the report of dropped output", () => terminal.droppedReports().length > before, 15_000);
+		terminal.send(isWindows ? `echo "tbafter$(6*7)"\r` : `echo tbafter$((6*7))\r`);
+		await until("output after the gap", () => terminal.output().includes("tbafter42"), 30_000);
+		// The notice is in the terminal's buffer (read by the terminal's find, scrollback included).
+		// Find matches within one row, so the words looked for are short enough not to wrap in a narrow pane.
+		const noticed = await terminal.finder.search("表示が追いつかず");
+		terminal.finder.close();
+		const onScreen = terminal.screenText().split("\n").filter((line) => line.includes("[verTerm]")).join(" | ");
+		const reports = terminal.droppedReports().slice(before);
+		expect(reports.length === 1, `the gap was reported ${reports.length} times (expected once)`);
+		expect(reports[0]! > 0, "the report says nothing was dropped");
+		expect(noticed === 1, `the notice is in the terminal ${noticed} times (expected once); on screen: ${onScreen || "none"}`);
+		// Messages are never dropped: the status sent while output was dropped arrived.
+		const slash = (path: string | null | undefined) => path?.replace(/\\/g, "/").replace(/\/$/, "");
+		const statuses = terminal.statusReports().filter((status) => !seenStatuses.has(status));
+		expect(
+			statuses.some((status) => slash(status.cwdPath) === slash(docs)),
+			`the status sent while output was dropped did not arrive (cwd ${statuses.map((status) => status.cwdPath).join(", ") || "never reported"})`,
+		);
+		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; the status sent meanwhile arrived; output after it arrives as usual`;
+	});
+
 	await check("terminal-links", async () => {
 		const cwd = boot.root.path;
 		const hit = await workspaces.resolveTerminalPath(first, cwd, "docs/notes.md");
@@ -1767,6 +1905,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(selected.getAttribute("aria-level") === "2", "a file in docs/ is not at level 2");
 
 		// The context menu opens from the keyboard too (ContextMenu key, Shift+F10).
+		// Those keys reach the tree only while it has the keyboard; the menu gives
+		// the keyboard back to where it was on close, and a terminal left focused by
+		// an earlier check would take the front again and clear the tree's selection.
+		tree.focus();
 		for (const init of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
 			tree.dispatchEvent(new KeyboardEvent("keydown", init));
 			const menu = document.querySelector(".menu");

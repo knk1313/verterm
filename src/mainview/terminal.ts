@@ -82,6 +82,12 @@ export interface TerminalTab extends TabView {
 	hooked(): { render: boolean; readsOnce: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
 	/** Frames drawn and screen reads made by the renderer so far (for tests; see terminal-render.ts). */
 	renderStats(): { frames: number; reads: number } | null;
+	/** Have the server treat this terminal's socket as full (as if the view stopped reading) with at most `limit` bytes kept, or go back to normal (smoke runs only). */
+	holdOutput(hold: boolean, limit?: number): void;
+	/** The sizes in bytes the server reported as dropped so far (for tests). */
+	droppedReports(): number[];
+	/** The statuses the server sent so far, the last 200 (smoke runs only). */
+	statusReports(): TerminalStatus[];
 	/** The grid size, and how many times the grid and the PTY were resized (for tests). */
 	resizeStats(): { cols: number; rows: number; grid: number; pty: number; gridTimes: number[]; ptyTimes: number[] };
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
@@ -186,6 +192,8 @@ export function createTerminalTab(
 	let log = "";
 	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
 	let written = 0;
+	const droppedReports: number[] = [];
+	const statusReports: TerminalStatus[] = [];
 	// The tab keeps the id it was saved under, so its text stays its own. A
 	// second copy of the same saved tab (a layout opened twice) shows the same
 	// text but keeps its own under a new id.
@@ -372,6 +380,10 @@ export function createTerminalTab(
 				switch (message.type) {
 					case "status":
 						view.status = message.status;
+						if (boot.smoke) {
+							statusReports.push(message.status);
+							if (statusReports.length > 200) statusReports.shift();
+						}
 						hooks.onStatus(view, message.status);
 						view.queue?.onStatus(message.status);
 						break;
@@ -395,6 +407,17 @@ export function createTerminalTab(
 						exited = true;
 						hooks.onExit(view, message.code);
 						break;
+					case "dropped": {
+						// The server dropped output this view did not read in time (#83): say where the gap is.
+						droppedReports.push(message.bytes);
+						const size = message.bytes >= 1024 * 1024 ? `${(message.bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(message.bytes / 1024))} KB`;
+						const notice = `\r\n\x1b[33m[verTerm] 表示が追いつかず、出力のうち ${size} を捨てました。\x1b[0m\r\n`;
+						term?.write(notice);
+						written++;
+						renderer?.poke();
+						if (boot.smoke) log = (log + notice).slice(-20_000);
+						break;
+					}
 					case "error":
 						term?.write(`\r\n\x1b[31m[verTerm] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
 						rejectReady(new Error(message.message));
@@ -503,6 +526,9 @@ export function createTerminalTab(
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
 		renderStats: () => renderer?.stats() ?? null,
+		holdOutput: (hold, limit) => send({ type: "smoke-backlog", hold, limit }),
+		droppedReports: () => [...droppedReports],
+		statusReports: () => [...statusReports],
 		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes, gridTimes: [...gridTimes], ptyTimes: [...ptyTimes] }),
 		hooked: () => ({
 			render: renderer !== null,
