@@ -2052,11 +2052,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// A prompt sent again and a task at the same time are typed one after the other, never interleaved.
 		same(typing.order, ["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"], "typing in order");
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
-		same(typing.resendGone, { outcome: "gone", written: [] }, "sending again without Claude Code");
+		same(typing.resendGone, { outcome: "gone", taken: false, written: [] }, "sending again without Claude Code");
 		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.
-		same(typing.resendUnconfirmed, { outcome: "unconfirmed", written: ["\x15\x15\x15\x15", "/model sonnet\r", "一行目\n二行目", "\r", "\r", "\r"] }, "sending again unconfirmed");
+		same(typing.resendUnconfirmed, { outcome: "unconfirmed", taken: false, written: ["\x15\x15\x15\x15", "/model sonnet\r", "一行目\n二行目", "\r", "\r", "\r"] }, "sending again unconfirmed");
 		// A program that asked for bracketed paste gets the text as one; Claude Code reports the turn, so Enter once.
-		same(typing.resendBracketed, { outcome: "switched", written: ["\x15\x15\x15", "/model opus\r", "\x1b[200~本文\x1b[201~", "\r"] }, "sending again with bracketed paste");
+		same(typing.resendBracketed, { outcome: "switched", taken: true, written: ["\x15\x15\x15", "/model opus\r", "\x1b[200~本文\x1b[201~", "\r"] }, "sending again with bracketed paste");
 		// No turn reported after Enter (Claude Code was still busy with the paste): Enter again, at most three times.
 		same(typing.enterNotTaken, { taken: false, written: ["本文", "\r", "\r", "\r"] }, "Enter not taken");
 		// A task: /compact, the model confirmed, marked as judged just before the text (not before /compact,
@@ -2070,9 +2070,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// What the user is told (docs/features.md quotes these).
 		const toasts = () => document.querySelector(".toasts")?.textContent ?? "";
 		const told = new TaskQueue({ el: document.createElement("div"), send() {}, dispatch: async () => ({ switched: false, started: false }), status: null, notify() {} }, () => boot.config);
-		told.onResent("unconfirmed", "sonnet", "小さな修正");
+		told.onResent("unconfirmed", true, "sonnet", "小さな修正");
 		expect(toasts().includes("Sonnet に切り替わったかを確かめられませんでした。本文はそのまま送りました"), `the unconfirmed switch was not told: ${JSON.stringify(toasts())}`);
-		told.onResent("gone", "sonnet", "小さな修正");
+		told.onResent("switched", true, "sonnet", "小さな修正");
+		expect(toasts().includes("Sonnet に切り替えて送りました（小さな修正）"), `the switch was not told: ${JSON.stringify(toasts())}`);
+		told.onResent("gone", false, "sonnet", "小さな修正");
 		expect(toasts().includes("Claude Code が終わっていたため、プロンプトを送り直しませんでした"), `sending again without Claude Code was not told: ${JSON.stringify(toasts())}`);
 		// Requests a killed hook left behind are removed at launch once they are a minute old; fresh ones are kept.
 		const tidied = await api.smokePromptTidy();
@@ -2168,8 +2170,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
 			// Told once the typing is done. The shell has no hook to report a turn, so verTerm presses
-			// Enter all 3 times, 3 s apart, before it is done.
-			await until("the switch was told", () => toasts().includes("Sonnet に切り替えて送りました（スモークテスト）"), 15_000).catch(() => {
+			// Enter all 3 times, 3 s apart, and says it cannot tell whether the text was sent.
+			await until("the switch was told", () => toasts().includes("Sonnet に切り替えて本文を入力欄に入れましたが、送信されたかは確かめられませんでした（スモークテスト）"), 15_000).catch(() => {
 				throw new Error(`the switch was not told: ${JSON.stringify(toasts())}`);
 			});
 			expect(terminal.output().includes("/model sonnet"), "the model was not switched before sending again");

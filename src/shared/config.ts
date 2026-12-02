@@ -311,9 +311,9 @@ export type TerminalServerMessage =
 	/**
 	 * A prompt typed into Claude Code was stopped, and verTerm switched to `model` and sent it again
 	 * (src/bun/claude-typing.ts): "unconfirmed" when the status line did not confirm the switch,
-	 * "gone" when Claude Code had ended and nothing was typed.
+	 * "gone" when Claude Code had ended and nothing was typed. `taken`: its hook reported taking the text.
 	 */
-	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; model: TaskModel; reason: string }
+	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; taken: boolean; model: TaskModel; reason: string }
 	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
 	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string };
 

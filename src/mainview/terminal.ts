@@ -289,7 +289,7 @@ export function createTerminalTab(
 						hooks.onNotify(view, message.title, message.body);
 						break;
 					case "resent":
-						view.queue?.onResent(message.outcome, message.model, message.reason);
+						view.queue?.onResent(message.outcome, message.taken, message.model, message.reason);
 						break;
 					case "dispatched": {
 						const waiting = dispatches.get(message.id);

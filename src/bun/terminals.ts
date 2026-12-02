@@ -358,7 +358,7 @@ export function terminalSocketHandler(
 								const resend = answer.resend;
 								if (delivered && resend && !socket.data.closed) {
 									void terminal.typing.run(() => resendPrompt(typingTarget(terminal), resend.prompt, resend.model, typing.readModel)).then(
-										(outcome) => send(socket, { type: "resent", outcome, model: resend.model, reason: resend.reason }),
+										({ outcome, taken }) => send(socket, { type: "resent", outcome, taken, model: resend.model, reason: resend.reason }),
 										(error) => console.error("[verterm] could not send the prompt again:", error),
 									);
 								}

@@ -282,13 +282,15 @@ export class TaskQueue {
 	}
 
 	/** verTerm stopped a prompt typed into Claude Code, switched the model and sent it again (src/bun/claude-typing.ts): say how it went. */
-	onResent(outcome: "switched" | "unconfirmed" | "gone", model: TaskModel, reason: string) {
+	onResent(outcome: "switched" | "unconfirmed" | "gone", taken: boolean, model: TaskModel, reason: string) {
 		// The session is on that model now (or, unconfirmed, on an unknown one): the next task checks again unless it is known.
 		if (outcome !== "gone") this.switchedTo = outcome === "switched" ? model : null;
-		if (outcome === "switched") toast(`${MODEL_NAMES[model]} に切り替えて送りました（${reason}）`);
+		if (outcome === "gone") return toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
+		// Not taken: the text is in the input box, typed but maybe not sent (Enter pressed 3 times).
+		const sent = taken ? "送りました" : "本文を入力欄に入れましたが、送信されたかは確かめられませんでした";
+		if (outcome === "switched") toast(`${MODEL_NAMES[model]} に切り替えて${sent}（${reason}）`, taken ? "info" : "error");
 		// /model may have been typed before the check failed: say what is known, not what model it ran on.
-		else if (outcome === "unconfirmed") toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。本文はそのまま送りました`, "error");
-		else toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
+		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。${taken ? "本文はそのまま送りました" : sent}`, "error");
 	}
 
 	private changed() {

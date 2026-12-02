@@ -157,7 +157,11 @@ export async function submit(target: TypingTarget, text: string, times = TYPING_
 	return false;
 }
 
-export type ResendOutcome = "switched" | "unconfirmed" | "gone";
+/** How the switch went ("gone": nothing typed), and whether Claude Code reported taking the text. */
+export interface ResendOutcome {
+	outcome: "switched" | "unconfirmed" | "gone";
+	taken: boolean;
+}
 
 /**
  * A prompt the hook stopped: Claude Code puts it back in its input box. Clear
@@ -167,7 +171,7 @@ export type ResendOutcome = "switched" | "unconfirmed" | "gone";
 export async function resendPrompt(target: TypingTarget, prompt: string, model: TaskModel, readModel: ModelReader, times = TYPING_TIMES): Promise<ResendOutcome> {
 	// Claude Code redraws the stopped prompt into its box first.
 	await waitQuiet(target, 5_000, times.quietMs);
-	if (!target.claudeHere() || target.closed()) return "gone";
+	if (!target.claudeHere() || target.closed()) return { outcome: "gone", taken: false };
 	// Ctrl+U clears one line of the box at a time (a pasted block counts as one).
 	target.write("\x15".repeat(prompt.split("\n").length + 2));
 	await sleep(200);
@@ -175,9 +179,9 @@ export async function resendPrompt(target: TypingTarget, prompt: string, model: 
 	const switched = await switchModel(target, model, target.sessionId(), readModel, times);
 	// /model prints its answer: let it finish before the text goes in.
 	await waitDrawn(target, typedAt, 3_000, PASTE_QUIET_MS);
-	if (target.closed()) return "gone";
-	await submit(target, prompt, times);
-	return switched ? "switched" : "unconfirmed";
+	if (target.closed()) return { outcome: "gone", taken: false };
+	const taken = await submit(target, prompt, times);
+	return { outcome: switched ? "switched" : "unconfirmed", taken };
 }
 
 /** One task of the queue: what to do with the conversation, the model to run it on, and the text. */
@@ -298,9 +302,9 @@ export async function typingScenarios() {
 	return {
 		pasteModes,
 		order,
-		resendGone: { outcome: await resendPrompt(gone.target, "一行目", "sonnet", gone.reader, times), written: gone.written },
-		resendUnconfirmed: { outcome: await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", unconfirmed.reader, times), written: unconfirmed.written },
-		resendBracketed: { outcome: await resendPrompt(bracketed.target, "本文", "opus", bracketed.reader, times), written: bracketed.written },
+		resendGone: { ...await resendPrompt(gone.target, "一行目", "sonnet", gone.reader, times), written: gone.written },
+		resendUnconfirmed: { ...await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", unconfirmed.reader, times), written: unconfirmed.written },
+		resendBracketed: { ...await resendPrompt(bracketed.target, "本文", "opus", bracketed.reader, times), written: bracketed.written },
 		enterNotTaken: { taken: await submit(deaf.target, "本文", times), written: deaf.written },
 		task: { result: await dispatchTask(task.target, { context: "compact", model: "opus", prompt: "タスク" }, task.reader, times), written: task.written },
 		taskKeepsModel: { result: await dispatchTask(kept.target, { context: "continue", model: "opus", prompt: "タスク" }, kept.reader, times), written: kept.written },
