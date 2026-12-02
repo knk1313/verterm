@@ -2167,9 +2167,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const decision = JSON.parse(stopped.reply || "{}") as { decision?: string; reason?: string };
 			expect(decision.decision === "block" && decision.reason?.includes("sonnet"), `the prompt to switch was answered ${JSON.stringify(stopped.reply)}`);
 			await until("the stopped prompt was sent again", () => terminal.output().includes("smoke-resent-42"), 20_000);
-			// Told once the typing is done. The hook checks above reported Claude Code's turns in this
-			// terminal, so verTerm waits for one after Enter and presses it again (up to 3 × 3 s): no
-			// hook runs for a line the shell takes.
+			// Told once the typing is done. The shell has no hook to report a turn, so verTerm presses
+			// Enter all 3 times, 3 s apart, before it is done.
 			await until("the switch was told", () => toasts().includes("Sonnet に切り替えて送りました（スモークテスト）"), 15_000).catch(() => {
 				throw new Error(`the switch was not told: ${JSON.stringify(toasts())}`);
 			});
