@@ -289,6 +289,8 @@ body.mac .titlebar { height: 38px; }
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
 .tree-empty { padding: var(--space-4); color: var(--text-muted); }
 .tree-row.drop-target { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+/* Files from outside dropped on the root (or a folder not drawn): the whole tree is the target. */
+.tree.drop-target { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .tree-row.editing { cursor: text; }
 .tree-input, .side-input { flex: 1; min-width: 0; height: 22px; padding: 0 6px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
 .tree-git { margin-left: auto; padding-left: 6px; font: 600 var(--font-xs) var(--mono); }

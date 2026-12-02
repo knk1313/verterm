@@ -17,6 +17,7 @@ import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./tas
 import { parseVerdict } from "../shared/task-verdict";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
+import { type Dropped, importDropped, numbered } from "./file-import";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { TabView } from "./layout";
@@ -1684,16 +1685,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		let links = "symbolic links skipped on Windows";
 		if (!isWindows) {
 			const quoted = `'${boot.root.path.replace(/'/g, "'\\''")}'`;
-			terminal.send(`(cd ${quoted} && ln -s ../package.json smoke-out.json && ln -s smoke-dir smoke-dirlink && ln -s smoke-dir/smoke-renamed.md smoke-filelink.md)\r`);
+			terminal.send(`(cd ${quoted} && ln -s ../package.json smoke-out.json && ln -s smoke-dir smoke-dirlink && ln -s smoke-dir/smoke-renamed.md smoke-filelink.md && ln -s .. smoke-outdir)\r`);
 			const names = async () => (await files.tree("")).map((entry) => entry.name);
 			for (const deadline = Date.now() + 10_000; ; ) {
 				const now = await names();
-				if (["smoke-out.json", "smoke-dirlink", "smoke-filelink.md"].every((name) => now.includes(name))) break;
+				if (["smoke-out.json", "smoke-dirlink", "smoke-filelink.md", "smoke-outdir"].every((name) => now.includes(name))) break;
 				expect(Date.now() < deadline, `links were not created: ${now.filter((name) => name.startsWith("smoke-")).join(", ")}`);
 				await sleep(200);
 			}
 			expect(await refused(files.fileBytes("smoke-out.json")), "read through a link out of the workspace");
 			expect(await refused(files.writeText("smoke-out.json", "x")), "wrote through a link out of the workspace");
+			// A new file (a dropped one) under a folder link that leads out: refused, and nothing made there.
+			expect(await refused(files.writeNew("smoke-outdir/smoke-escape-new.txt", new Blob(["x"]))), "wrote a new file under a folder link out of the workspace");
+			// Printed by the shell, computed so the typed line never matches: 42 made, 0 not.
+			terminal.send(`test -e ${quoted}/../smoke-escape-new.txt && echo escape-made-$((7*6)) || echo escape-made-$((0))\r`);
+			const made = await until("checked outside the workspace", () => /escape-made-(42|0)\b/.exec(terminal.output())?.[1] ?? null, 10_000);
+			expect(made === "0", "a refused new file was still made outside the workspace");
+			await files.fs({ op: "trash", path: "smoke-outdir" });
 			await files.fs({ op: "trash", path: "smoke-dirlink" });
 			await files.fs({ op: "move", path: "smoke-filelink.md", to: "smoke-filelink2.md" });
 			await files.fs({ op: "trash", path: "smoke-out.json" });
@@ -1725,6 +1733,63 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		closeFront();
 		await files.fs({ op: "trash", path: "smoke-made.md" });
 		return `created a folder, moved + renamed a file into it, case-only rename; escapes (read, list, write, move) and overwrites refused; ${links}; a file named in the tree opened`;
+	});
+
+	await check("file-drop", async () => {
+		// Files and folders dragged in from outside (Finder) are copied into the folder dropped on.
+		const explorer = first.explorer;
+		const same = (got: unknown, want: unknown, what: string) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
+		// A folder of its own, removed whatever happens (nothing left behind for the next run).
+		await files.fs({ op: "create-dir", path: "smoke-drop-dir" });
+		await files.fs({ op: "create-file", path: "smoke-drop-dir/smoke-here.md" });
+		try {
+			same([numbered("notes.md", 2, false), numbered(".env", 2, false), numbered("v1.2", 3, true), numbered("README", 2, false)], ["notes 2.md", ".env 2", "v1.2 3", "README 2"], "names for a copy");
+			// Bytes go through untouched (not as text).
+			const bytes = new Uint8Array([0, 255, 1, 128, 10, 13, 0xe3, 0x81]);
+			const file = (name: string, body: BlobPart): Dropped => ({ name, file: async () => new File([body], name) });
+			const folder: Dropped = { name: "smoke-drop-folder", children: async () => [file("a.txt", "エー"), { name: "b", children: async () => [file("c.bin", bytes)] }] };
+			const dropped = [file("smoke-drop.txt", "ドロップ"), folder];
+			const once = await importDropped(files, "smoke-drop-dir", dropped);
+			same(once, { files: 3, renamed: [], top: ["smoke-drop-dir/smoke-drop.txt", "smoke-drop-dir/smoke-drop-folder"] }, "copying files and a folder in");
+			const text = async (path: string) => new TextDecoder().decode(await files.fileBytes(path));
+			expect((await text("smoke-drop-dir/smoke-drop.txt")) === "ドロップ" && (await text("smoke-drop-dir/smoke-drop-folder/a.txt")) === "エー", "copied text differs");
+			same([...(await files.fileBytes("smoke-drop-dir/smoke-drop-folder/b/c.bin"))], [...bytes], "copied bytes");
+			// Again: nothing is overwritten, the copies get a number, as Finder does.
+			const twice = await importDropped(files, "smoke-drop-dir", dropped);
+			same(twice.renamed, [{ from: "smoke-drop.txt", to: "smoke-drop 2.txt" }, { from: "smoke-drop-folder", to: "smoke-drop-folder 2" }], "names taken");
+			expect((await text("smoke-drop-dir/smoke-drop.txt")) === "ドロップ", "a dropped file overwrote one there");
+			const refused = await files.writeNew("smoke-drop-dir/smoke-drop.txt", new Blob(["x"])).then(() => null, (error: Error) => error.message);
+			expect(refused?.includes("同じ名前のファイルがあります"), `writing a new file over one was answered ${JSON.stringify(refused)}`);
+			expect(await files.writeNew("../smoke-escape.txt", new Blob(["x"])).then(() => false, () => true), "a dropped file was written outside the workspace");
+
+			// Through the tree, as a drop from Finder arrives: onto a file row (its folder), and on empty space (the root).
+			await explorer.reveal("smoke-drop-dir/smoke-here.md");
+			const row = await until("the file's row", () => [...explorer.el.querySelectorAll<HTMLElement>(".tree-row")].find((el) => el.title.startsWith("smoke-drop-dir/smoke-here.md")) ?? null);
+			const folderRow = [...explorer.el.querySelectorAll<HTMLElement>(".tree-row")].find((el) => el.title === "smoke-drop-dir")!;
+			const drag = (type: string, target: HTMLElement, name: string) => {
+				const transfer = new DataTransfer();
+				transfer.items.add(new File([`${name} の中身`], name, { type: "text/plain" }));
+				const event = new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true });
+				target.dispatchEvent(event);
+				return event;
+			};
+			const over = drag("dragover", row, "smoke-dropped.md");
+			expect(over.defaultPrevented && folderRow.classList.contains("drop-target") && !row.classList.contains("drop-target"), "dragging a file from outside over a file row did not light up its folder");
+			await shot("file-drop-target");
+			drag("drop", row, "smoke-dropped.md");
+			await until("the file dropped on a row is copied into its folder", async () => (await files.tree("smoke-drop-dir")).some((entry) => entry.name === "smoke-dropped.md"));
+			expect((await text("smoke-drop-dir/smoke-dropped.md")) === "smoke-dropped.md の中身", "the dropped file's content differs");
+			expect(!explorer.el.querySelector(".drop-target"), "the drop target stayed lit after the drop");
+			await until("the copied file is selected", () => explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title.startsWith("smoke-drop-dir/smoke-dropped.md") ?? false);
+			await until("the copy was told", () => document.querySelector(".toasts")?.textContent?.includes("smoke-drop-dir に 1 項目をコピーしました") ?? false);
+			const overRoot = drag("dragover", explorer.el, "smoke-root-drop.md");
+			expect(overRoot.defaultPrevented && explorer.el.classList.contains("drop-target"), "dragging over empty space did not light up the tree");
+			drag("drop", explorer.el, "smoke-root-drop.md");
+			await until("the file dropped on empty space is copied into the root", async () => (await files.tree("")).some((entry) => entry.name === "smoke-root-drop.md"));
+		} finally {
+			for (const path of ["smoke-drop-dir", "smoke-root-drop.md"]) await files.fs({ op: "trash", path }).catch(() => {});
+		}
+		return "files and folders copied in byte for byte, taken names numbered, never overwritten or outside; a drop on a file row goes to its folder, on empty space to the root";
 	});
 
 	await check("access-control", async () => {

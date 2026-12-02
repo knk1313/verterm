@@ -75,6 +75,8 @@ export interface RootApi {
 	ptySocket(cols: number, rows: number, cwd?: string | null): WebSocket;
 	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk. */
 	writeText(path: string, text: string, mtimeMs?: number): Promise<{ mtimeMs: number }>;
+	/** Make a new file with these bytes. Fails if something is there already (never overwrites). */
+	writeNew(path: string, body: Blob): Promise<void>;
 	/** Every file under the root (honours .gitignore inside a repository). */
 	files(): Promise<string[]>;
 	search(query: string, options: { caseSensitive: boolean; regex: boolean }): Promise<SearchResult>;
@@ -198,6 +200,20 @@ export const api = {
 					throw new Error(`保存できません: ${reason}`);
 				}
 				return (await response.json()) as { mtimeMs: number };
+			},
+			async writeNew(path, body) {
+				const response = await fetch(apiUrl("/api/file", { root, path, create: 1 }), { method: "PUT", body }).catch((error: unknown) => {
+					throw new Error(`${path}: 書き込めません: ${error instanceof Error ? error.message : String(error)}`);
+				});
+				if (!response.ok) {
+					let reason = `${response.status} ${response.statusText}`;
+					try {
+						reason = ((await response.json()) as { error?: string }).error ?? reason;
+					} catch {
+						// not JSON
+					}
+					throw new Error(`${path}: ${reason}`);
+				}
 			},
 			files: () => request<string[]>("/api/files", { root }),
 			search: (query, options) =>
