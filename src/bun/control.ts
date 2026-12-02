@@ -239,6 +239,14 @@ export async function installCli(dir = cliDir()) {
 	await installScript(join(dir, "verterm.mjs"), CLI_SCRIPT, 0o644);
 	// Bun reads bunfig.toml (preload) and .env from the directory it runs in, and the command is
 	// run in any folder, a freshly cloned one too: run it from its own folder, with no .env.
-	await installScript(join(dir, "verterm"), `#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexec "$VERTERM_BUN" --no-env-file ./verterm.mjs "$@"\n`);
-	await installScript(join(dir, "verterm.cmd"), `@echo off\r\ncd /d "%~dp0" || exit /b 1\r\n"%VERTERM_BUN%" --no-env-file .\\verterm.mjs %*\r\nexit /b %ERRORLEVEL%\r\n`);
+	// Without VERTERM_BUN (outside verTerm, or under sudo or env -i) say so, as verterm.mjs does without its address.
+	const outside = "verterm: not in a verTerm terminal, VERTERM_BUN is not set";
+	await installScript(
+		join(dir, "verterm"),
+		`#!/bin/sh\nif [ -z "$VERTERM_BUN" ]; then echo "${outside}" >&2; exit 1; fi\ncd "$(dirname "$0")" || exit 1\nexec "$VERTERM_BUN" --no-env-file ./verterm.mjs "$@"\n`,
+	);
+	await installScript(
+		join(dir, "verterm.cmd"),
+		`@echo off\r\nif not defined VERTERM_BUN (echo ${outside} 1>&2& exit /b 1)\r\ncd /d "%~dp0" || exit /b 1\r\n"%VERTERM_BUN%" --no-env-file .\\verterm.mjs %*\r\nexit /b %ERRORLEVEL%\r\n`,
+	);
 }
