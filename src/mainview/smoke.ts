@@ -309,12 +309,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 	await check("resize-settle", async () => {
 		// The helpers: a burst runs once at once and once at the end; a debounced
 		// burst runs once, after it.
+		// (Counted through a function: TypeScript would take the first check as fixing the value.)
 		let throttled = 0;
+		const throttleRuns = () => throttled;
 		const limited = throttle(() => throttled++, 50);
 		for (let i = 0; i < 10; i++) limited();
-		expect(throttled === 1, `throttle ran ${throttled} times at once for a burst of 10 (expected 1)`);
+		expect(throttleRuns() === 1, `throttle ran ${throttleRuns()} times at once for a burst of 10 (expected 1)`);
 		await sleep(120);
-		expect(throttled === 2, `throttle ran ${throttled} times in all for a burst of 10 (expected 2: the last call must not be lost)`);
+		expect(throttleRuns() === 2, `throttle ran ${throttleRuns()} times in all for a burst of 10 (expected 2: the last call must not be lost)`);
 		let settled = 0;
 		const later = debounce(() => settled++, 50);
 		for (let i = 0; i < 10; i++) later();
