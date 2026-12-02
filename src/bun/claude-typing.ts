@@ -119,25 +119,29 @@ export async function switchModel(target: TypingTarget, model: TaskModel, sessio
 
 /**
  * Type a prompt as a paste (so its line breaks do not send it early) and press
- * Enter. With the agent's hooks reporting, Enter is pressed again when no turn
- * started: Claude Code can still be busy with the paste, and takes the Enter
- * as part of it or drops it. Without hooks there is no way to tell: once.
+ * Enter. True once Claude Code's hook reports taking it (OSC verterm-turn).
+ * With turns reported before, Enter is pressed again when none comes: Claude
+ * Code can still be busy with the paste, and takes the Enter as part of it or
+ * drops it. Without such reports there is no way to tell: once.
  */
 export async function submit(target: TypingTarget, text: string, times = TYPING_TIMES): Promise<boolean> {
 	const before = Date.now();
 	target.write(target.bracketedPaste() ? `\x1b[200~${text}\x1b[201~` : text);
 	// The output before the paste does not count: wait for the paste itself to be drawn.
 	await waitDrawn(target, before, 2_000, PASTE_QUIET_MS);
+	// Turns reported before: a missing report means the Enter was not taken. Otherwise (a hook script
+	// from before verTerm reported turns, or none) it is only waited for once, never pressed again.
+	const reported = target.turnStartedAt() !== null;
 	for (let enter = 0; enter < times.enters; enter++) {
 		// Gone meanwhile (the first Enter may have ended it): another Enter would go to the shell.
 		if (target.closed() || (enter > 0 && !target.claudeHere())) return false;
 		target.write("\r");
-		if (target.turnStartedAt() === null) return false;
 		const end = Date.now() + times.takenMs;
 		while (Date.now() < end) {
 			await sleep(100);
 			if ((target.turnStartedAt() ?? 0) >= before) return true;
 		}
+		if (!reported) return false;
 	}
 	return false;
 }

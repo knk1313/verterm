@@ -2180,6 +2180,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return reply.answered ? reply : null;
 			}, 10_000);
 			expect(meanwhile.reply === "", `a prompt arriving while one was being sent again was stopped too: ${JSON.stringify(meanwhile.reply)}`);
+			// Last, since typing a task marks its text as judged for a minute (other prompts then go through).
+			// The whole way from the hook to the typing: the task here runs verTerm's real hook script as
+			// Claude Code's UserPromptSubmit, which reports the turn (OSC 7777;verterm-turn), so typing it
+			// comes back "started". Another event (PostToolUse) reports no turn.
+			const turnInput = (event: string) => quote(JSON.stringify({ hook_event_name: event, session_id: "smoke-session", cwd: boot.root.path, prompt: "はい" }));
+			const runHook = (event: string, mark: string) => `printf '%s' ${turnInput(event)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "${mark}[$?]"`;
+			const taken = await terminal.queue!.terminal.dispatch({ context: "continue", model: null, prompt: runHook("UserPromptSubmit", "turn-hook") });
+			expect(taken.started, "a prompt whose hook reported the turn was not taken as started");
+			terminal.send(`${runHook("PostToolUse", "tool-hook")}\r`);
+			await until("the PostToolUse hook finished", () => terminal.output().includes("tool-hook[0]"), 10_000);
+			// From the task's own command line on (the output kept is capped, so not by length).
+			const turnOut = terminal.output().slice(terminal.output().lastIndexOf('echo "turn-hook[$?]"'));
+			const turns = turnOut.split("\x1b]7777;verterm-turn;claude\x07").length - 1;
+			expect(turns === 1, `the hooks reported ${turns} turns for a UserPromptSubmit and a PostToolUse, not 1`);
 		} finally {
 			boot.config.queue.directJudge = directBefore;
 			await api.saveConfig(boot.config);
