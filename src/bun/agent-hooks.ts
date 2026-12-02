@@ -56,11 +56,13 @@ elif [ "$agent" = codex ] && [ ! -t 0 ]; then
 	cat > /dev/null 2>&1 # take the hook's JSON, so that Codex's write to stdin completes
 fi
 tty=/dev/tty
-if ! { : > /dev/tty; } 2>/dev/null; then
+if ! (: > /dev/tty) 2>/dev/null; then
+	tty=
 	# No terminal of its own: Codex starts its hooks in a new session. The
 	# agent's terminal is the one of the nearest ancestor that has a terminal.
-	tty=
+	# VERTERM_OWN_TTY (OpenCode's plugin) asks for its own terminal only.
 	pid=$PPID
+	[ -n "$VERTERM_OWN_TTY" ] && pid=
 	hops=0
 	while [ "$hops" -lt 20 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
 		name=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
@@ -297,12 +299,26 @@ const AGENT = process.env.LCA_CONFIG_DIR ? "lca" : "opencode";
 const ENDS = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"];
 const ASKS = { "permission.asked": true, "form.created": true, "permission.replied": false, "form.replied": false };
 
+// One report at a time, in order: two changes in quick succession (asked, then
+// replied) must not reach the terminal the other way round.
+let queue = Promise.resolve();
 function report(state) {
-	try {
-		const child = spawn(HOOK, [AGENT, state], { stdio: "ignore" });
-		child.on("error", () => {});
-		child.unref();
-	} catch {}
+	queue = queue.then(
+		() =>
+			new Promise((done) => {
+				try {
+					// VERTERM_OWN_TTY: report only to OpenCode's own terminal. A server with
+					// none (the shared background one) must not report every session's state
+					// to whichever pane an ancestor of it runs in.
+					const child = spawn(HOOK, [AGENT, state], { stdio: "ignore", env: { ...process.env, VERTERM_OWN_TTY: "1" } });
+					child.on("error", done);
+					child.on("exit", done);
+					child.unref();
+				} catch {
+					done();
+				}
+			}),
+	);
 }
 
 export default {
