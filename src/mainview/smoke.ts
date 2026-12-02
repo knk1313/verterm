@@ -1809,6 +1809,38 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "without the internals, or when they throw, one read goes through the public API with the same text; a terminal whose public API reads a row differently is read through it from then on; other terminals keep the fast reading";
 	});
 
+	await check("terminal-backlog", async () => {
+		// A view that stops reading (its page stopped or hung) does not make the
+		// server keep output without bound: past the limit, output is dropped,
+		// and once the view reads again the terminal says how much (#83).
+		workspaces.switchTo(first);
+		layout.revealView(terminal);
+		const before = terminal.droppedReports().length;
+		// The shell leaves this file once the output is all written: the file API
+		// sees it, which the dropped output cannot show.
+		const done = "smoke-backlog-done";
+		const marker = `${boot.root.path}/${done}`;
+		terminal.holdOutput(true, 64 * 1024);
+		try {
+			// About 170 KB: well past the 64 KB kept.
+			terminal.send(isWindows ? `1..30000; Set-Content -LiteralPath '${marker}' -Value done\r` : `seq 1 30000; echo done > '${marker}'\r`);
+			await until("the command to finish while its output is held", () => files.stat(done).then(() => true, () => false), 60_000);
+		} finally {
+			terminal.holdOutput(false);
+			await files.fs({ op: "trash", path: done }).catch(() => {});
+		}
+		const notice = /\[verTerm\] 表示が追いつかず、出力のうち [\d.]+ (?:KB|MB) を捨てました。/;
+		await until("the report of dropped output", () => terminal.droppedReports().length > before, 15_000);
+		const noticed = notice.test(terminal.output());
+		terminal.send(isWindows ? `echo "tbafter$(6*7)"\r` : `echo tbafter$((6*7))\r`);
+		await until("output after the gap", () => terminal.output().includes("tbafter42"), 30_000);
+		const reports = terminal.droppedReports().slice(before);
+		expect(reports.length === 1, `the gap was reported ${reports.length} times (expected once)`);
+		expect(reports[0]! > 0, "the report says nothing was dropped");
+		expect(noticed, "the report was not written into the terminal");
+		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; output after it arrives as usual`;
+	});
+
 	await check("terminal-links", async () => {
 		const cwd = boot.root.path;
 		const hit = await workspaces.resolveTerminalPath(first, cwd, "docs/notes.md");
