@@ -269,7 +269,7 @@ export class WorkspaceManager {
 	private restoreTab(workspace: Workspace, tab: TabState): TabView | null {
 		switch (tab.kind) {
 			case "terminal":
-				return this.createTerminal(workspace, tab.cwd, tab.id ?? null);
+				return this.createTerminal(workspace, tab.cwd, tab.id ?? null, tab.resume ?? null);
 			case "file":
 				return this.createFileView(workspace, tab.path).view;
 			case "diff": {
@@ -379,7 +379,7 @@ export class WorkspaceManager {
 		};
 	}
 
-	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null): TerminalTab {
+	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null, savedResume: unknown = null): TerminalTab {
 		// Per-terminal memo of "is this text a file?" answers, so hovering a
 		// screenful of paths does not ask the server over and over.
 		const known = new Map<string, Promise<string | null>>();
@@ -418,6 +418,7 @@ export class WorkspaceManager {
 			},
 			startDirectory,
 			savedId,
+			savedResume,
 		);
 	}
 

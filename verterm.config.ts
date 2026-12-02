@@ -42,6 +42,9 @@ export default defineConfig({
 		// ターミナルの文字も保存して戻すか。出力には秘密情報が含まれ得るため、既定ではオフ
 		restoreScrollback: false,
 		scrollbackLines: 1000, // 1つのターミナルにつき保存する行数（最大 10000）
+		// 終了したときに動いていた Claude Code と Codex の会話を、戻したタブで再開するか。
+		// "ask" はボタンを出す、"auto" は再開のコマンドを打つ、"off" は何もしない
+		resumeAgents: "ask",
 	},
 	notifications: {
 		desktop: true,
