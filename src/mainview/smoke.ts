@@ -11,6 +11,7 @@ import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type Smoke
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
+import { readRows } from "./terminal-search";
 import { api, ConflictError } from "./api";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { FABLE_SUFFIX, isModel, promptFor, TaskQueue, verdictLabel } from "./task-queue";
@@ -1735,6 +1736,44 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(layout.activeView?.kind === "browser" && layout.tabCount === tabsBefore + 1 && layout.paneCount === before, "the browser button did not open a browser tab in its pane");
 		closeFront();
 		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; drags released outside the window (tab, resizer, lost focus) dropped nothing; ${layout.paneCount} panes`;
+	});
+
+	await check("terminal-find-fallback", async () => {
+		// The terminal's find reads rows from ghostty-web's internals and compares a
+		// few with the public API (#83). When they differ, that terminal goes back
+		// to the public API for good, and the others are not affected.
+		await init();
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 40, rows: 10, scrollback: 1_000_000 });
+		try {
+			testTerm.open(host);
+			testTerm.write(new TextEncoder().encode(Array.from({ length: 300 }, (_, i) => `Row ${i} 全角 ΑΣ\r\n`).join("")));
+			const fast = readRows(testTerm);
+			expect(fast.fast, "a fresh terminal was not read through ghostty-web's WASM terminal");
+			expect(fast.texts[0] === "row 0 全角 ασ", `the first row read as ${JSON.stringify(fast.texts[0])}`);
+			// Stand in for a ghostty-web whose public API reads the first row differently.
+			const buffer = testTerm.buffer.active;
+			const getLine = buffer.getLine.bind(buffer);
+			const changed = { length: 3, getCell: (x: number) => ({ getChars: () => "abc"[x] ?? "", getWidth: () => 1 }) };
+			buffer.getLine = ((y: number) => (y === 0 ? changed : getLine(y))) as typeof buffer.getLine;
+			const fallback = readRows(testTerm);
+			expect(!fallback.fast, "a different text from the public API did not switch to it");
+			expect(fallback.texts[0] === "abc" && fallback.texts[150] === fast.texts[150], "the rows read through the public API are not its text");
+			buffer.getLine = getLine;
+			expect(!readRows(testTerm).fast, "the switch to the public API did not stay");
+			terminal.send(isWindows ? `echo "tfb$(6*7)"\r` : `echo tfb$((6*7))\r`);
+			await until("output in the app's terminal", () => terminal.output().includes("tfb42"), 15_000);
+			await terminal.finder.search("tfb42");
+			const appReader = terminal.finder.reader();
+			terminal.finder.close();
+			expect(appReader === "wasm", `the switch in one terminal affected the others (the app's terminal was read through ${appReader})`);
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+		return "a terminal whose public API reads a row differently is read through the public API from then on; other terminals keep the fast reading";
 	});
 
 	await check("terminal-links", async () => {

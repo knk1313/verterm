@@ -104,8 +104,8 @@ interface WasmTerm {
 /** Bytes per cell in what the WASM terminal hands back: codepoint (u32) at 0, width (u8) at 11. */
 const CELL_SIZE = 16;
 
-/** Set once the fast reader gave a different text from the public API: it is not used again. */
-let fastReaderBroken = false;
+/** WASM terminals whose fast reading gave a different text from the public API: not read that way again. */
+const fastReaderBroken = new WeakSet<object>();
 
 function wasmOf(term: Terminal): WasmTerm | null {
 	const wasm = (term as unknown as { wasmTerm?: Partial<WasmTerm> }).wasmTerm;
@@ -188,22 +188,34 @@ function publicText(term: Terminal, y: number): string {
 	return line ? rowText(line).text.trimEnd() : "";
 }
 
+/** Rows compared with the public API after a fast read: both ends of the scrollback and the screen, and 32 spread over all. */
+function sampleRows(length: number, rows: number): number[] {
+	const scrollback = length - rows;
+	const samples = [0, scrollback - 1, scrollback, length - 1];
+	for (let n = 0; n < 32; n++) samples.push(Math.floor(((n + 0.5) * length) / 32));
+	return samples.filter((y) => y >= 0 && y < length);
+}
+
 /**
  * Every row's text (folded, trailing spaces dropped), and how it was read:
  * through the WASM terminal when that gives the same text as the public API on
- * the first, the middle and the last rows of the scrollback and of the screen;
- * otherwise through the public API.
+ * the rows sampleRows() picks; otherwise through the public API, and for this
+ * terminal from then on.
+ *
+ * The two agree by construction for ghostty-web 0.4.0: its getChars() is the
+ * cell's codepoint alone (a cluster's other codepoints are not added), as
+ * here. The comparison is there for a version that reads cells differently.
  */
 export function readRows(term: Terminal): { texts: string[]; fast: boolean } {
 	const buffer = term.buffer.active;
-	if (!fastReaderBroken) {
+	const wasm = (term as unknown as { wasmTerm?: object }).wasmTerm;
+	if (wasm && !fastReaderBroken.has(wasm)) {
 		const texts = readRowsFast(term);
-		const length = texts?.length ?? 0;
-		const scrollback = length - term.rows;
-		const samples = [0, scrollback >> 1, scrollback - 1, scrollback, scrollback + (term.rows >> 1), length - 1];
-		if (texts && samples.every((y) => y < 0 || y >= length || texts[y] === publicText(term, y))) return { texts, fast: true };
-		fastReaderBroken = true;
-		console.warn("[terminal-search] reading rows from ghostty-web's WASM terminal gave a different text: using its public API");
+		if (texts && sampleRows(texts.length, term.rows).every((y) => texts[y] === publicText(term, y))) return { texts, fast: true };
+		if (texts) {
+			fastReaderBroken.add(wasm);
+			console.warn("[terminal-search] reading rows from ghostty-web's WASM terminal gave a different text: using its public API");
+		}
 	}
 	const texts: string[] = new Array(buffer.length);
 	for (let y = 0; y < buffer.length; y++) texts[y] = publicText(term, y);
