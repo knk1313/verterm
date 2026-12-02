@@ -2793,7 +2793,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Its request log (stderr) is dropped; the mark goes to the terminal.
 		shell.send(`python3 -c "${serve}" 2>/dev/null &\r`);
 		try {
-			shell.send("sleep 8\r");
+			// Longer than the port lookup's 10 s (PORTS_MS): the sleep is still running when the port shows.
+			shell.send("sleep 30\r");
 			await until("foreground process", () => shell.status?.process === "sleep");
 			const ports = await until("listening port", () => {
 				expect(!shell.output().includes("sidebar-port-busy-42"), "port 39411 is taken by another process (a server left by an earlier run?): `lsof -nP -iTCP:39411 -sTCP:LISTEN` shows which");
