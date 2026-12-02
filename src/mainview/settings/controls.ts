@@ -77,6 +77,12 @@ function toggleControl(field: ValueField, value: unknown, set: (next: unknown) =
 	return box;
 }
 
+const HOOKS_REGISTERED: Record<HookAgent, string> = {
+	claude: "登録しました。次に開く Claude Code から反映されます",
+	codex: "登録しました。次に開く Codex の /hooks で、verTerm のフックを許可してください",
+	opencode: "登録しました。次に開く OpenCode（lca）から反映されます",
+};
+
 /** Not a setting of verTerm's: a one-time registration in the agent's own settings. */
 function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 	const registered = editor.hooksRegistered?.[field.agent] ?? null;
@@ -85,7 +91,7 @@ function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 		api.enableAgentHooks(field.agent).then(
 			(result) => {
 				editor.hooksRegistered = result;
-				toast(field.agent === "codex" ? "登録しました。次に開く Codex の /hooks で、verTerm のフックを許可してください" : "登録しました。次に開く Claude Code から反映されます");
+				toast(HOOKS_REGISTERED[field.agent]);
 				editor.draw();
 			},
 			(error) => toast(error instanceof Error ? error.message : String(error), "error"),

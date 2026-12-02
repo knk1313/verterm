@@ -10,13 +10,18 @@
 // runs them only after the user trusts them in its /hooks screen), and its
 // `notify` command in $CODEX_HOME/config.toml (turn finished only, but needs
 // no trust). Codex reports nothing else: see docs/features.md.
+// OpenCode (and lca, built on it): a plugin file, verterm.js, in OpenCode's
+// global plugins folder (see OPENCODE_PLUGIN).
 //
 // POSIX only: the script is a shell script and writes to a terminal device.
 // On Windows nothing is installed or registered (see docs/platforms.md).
 
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { readClaudeSettings, writeClaudeSettings, writeSettingsText } from "./claude-code";
 import { codexHome, isArgv, parseToml, readText, setTopLevelList } from "./codex-config";
+import { folderFromShell } from "./path-env";
 import { VERTERM_HOME, installScript, runsScript } from "./verterm-home";
 
 const HOOK = join(VERTERM_HOME, "agent-hook.sh");
@@ -51,11 +56,13 @@ elif [ "$agent" = codex ] && [ ! -t 0 ]; then
 	cat > /dev/null 2>&1 # take the hook's JSON, so that Codex's write to stdin completes
 fi
 tty=/dev/tty
-if ! { : > /dev/tty; } 2>/dev/null; then
+if ! (: > /dev/tty) 2>/dev/null; then
+	tty=
 	# No terminal of its own: Codex starts its hooks in a new session. The
 	# agent's terminal is the one of the nearest ancestor that has a terminal.
-	tty=
+	# VERTERM_OWN_TTY (OpenCode's plugin) asks for its own terminal only.
 	pid=$PPID
+	[ -n "$VERTERM_OWN_TTY" ] && pid=
 	hops=0
 	while [ "$hops" -lt 20 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
 		name=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
@@ -260,3 +267,120 @@ export async function enableCodexHooks(target?: CodexTarget, install = true): Pr
 	}
 	return written;
 }
+
+/**
+ * The OpenCode plugin verTerm puts in OpenCode's global plugins folder (OpenCode
+ * 2.x loads every file there). It follows OpenCode's own events and runs the
+ * hook script with "opencode" ("lca" when lca started OpenCode) and the state.
+ *
+ * Event names and the plugin's shape ({ id, setup }, which is all that
+ * Plugin.define from @opencode/plugin returns) are from @opencode/plugin and
+ * @opencode/client 2.4.3. A plugin runs in OpenCode's server, not in its screen.
+ * `opencode --standalone` (which lca uses) starts that server as a child of the
+ * screen, in its terminal, so the script finds that terminal. Plain `opencode`
+ * connects to a background service shared by every screen: the script finds no
+ * terminal there and reports nothing (docs/features.md).
+ *
+ * The state covers every session of that server: subagents run sessions of
+ * their own, so "done" waits until none is running, and "waiting" lasts while
+ * any of them waits for a permission or a form.
+ */
+const OPENCODE_PLUGIN = `// Written by verTerm (設定 > エージェント > OpenCode の状態). Delete this file to stop.
+// Tells the verTerm terminal OpenCode runs in what it is doing ("working",
+// "waiting for you", "finished"), through ~/.verterm/agent-hook.sh. Outside
+// verTerm the script prints nothing anyone sees.
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const HOOK = join(homedir(), ".verterm", "agent-hook.sh");
+// lca passes LCA_CONFIG_DIR to the OpenCode it starts.
+const AGENT = process.env.LCA_CONFIG_DIR ? "lca" : "opencode";
+const ENDS = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"];
+const ASKS = { "permission.asked": true, "form.created": true, "permission.replied": false, "form.replied": false };
+
+// One report at a time, in order: two changes in quick succession (asked, then
+// replied) must not reach the terminal the other way round.
+let queue = Promise.resolve();
+function report(state) {
+	queue = queue.then(
+		() =>
+			new Promise((done) => {
+				try {
+					// VERTERM_OWN_TTY: report only to OpenCode's own terminal. A server with
+					// none (the shared background one) must not report every session's state
+					// to whichever pane an ancestor of it runs in.
+					const child = spawn(HOOK, [AGENT, state], { stdio: "ignore", env: { ...process.env, VERTERM_OWN_TTY: "1" } });
+					child.on("error", done);
+					child.on("exit", done);
+					child.unref();
+				} catch {
+					done();
+				}
+			}),
+	);
+}
+
+export default {
+	id: "verterm.agent-state",
+	setup(ctx) {
+		const running = new Set();
+		const asking = new Set();
+		let last = null;
+		const controller = new AbortController();
+		const types = ["session.execution.started", ...ENDS, ...Object.keys(ASKS)];
+		(async () => {
+			for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {
+				const session = event?.data?.sessionID;
+				if (typeof session !== "string") continue;
+				if (event.type === "session.execution.started") running.add(session);
+				else if (ENDS.includes(event.type)) {
+					running.delete(session);
+					asking.delete(session);
+				} else if (ASKS[event.type]) asking.add(session);
+				else asking.delete(session);
+				const state = asking.size > 0 ? "waiting" : running.size > 0 ? "running" : "done";
+				if (state !== last) report((last = state));
+			}
+		})().catch(() => {});
+		return () => {
+			controller.abort();
+			if (last !== null) report("exit");
+		};
+	},
+};
+`;
+
+/** OpenCode's global plugins folder: $XDG_CONFIG_HOME/opencode/plugins (this app's, else the user's shell's), else ~/.config/opencode/plugins. */
+export async function opencodePluginsDir(): Promise<string> {
+	const own = process.env.XDG_CONFIG_HOME;
+	const config = own && isAbsolute(own) ? own : ((await folderFromShell("XDG_CONFIG_HOME")) ?? join(homedir(), ".config"));
+	return join(config, "opencode", "plugins");
+}
+
+/** The plugin's file in `dir` (OpenCode's plugins folder). */
+const opencodePluginFile = (dir: string) => join(dir, "verterm.js");
+
+/** True if OpenCode's plugins folder has this version of the plugin (an older one counts as not registered). */
+export async function opencodePluginRegistered(dir?: string): Promise<boolean> {
+	const file = opencodePluginFile(dir ?? (await opencodePluginsDir()));
+	return (await readFile(file, "utf8").catch(() => null)) === OPENCODE_PLUGIN;
+}
+
+/**
+ * Put the plugin in OpenCode's plugins folder, on the user's request (a button
+ * in the settings). It is verTerm's own file, so it is written whole; nothing
+ * of OpenCode's is changed. Returns the file. Throws an Error with a user-facing message.
+ */
+export async function enableOpencodePlugin(dir?: string, install = true): Promise<string> {
+	if (process.platform === "win32") throw new Error("Windows では未対応です");
+	const file = opencodePluginFile(dir ?? (await opencodePluginsDir()));
+	if (install) await installAgentHook();
+	try {
+		await installScript(file, OPENCODE_PLUGIN, 0o644);
+	} catch {
+		throw new Error(`${file} に書き込めません`);
+	}
+	return file;
+}
+

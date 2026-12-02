@@ -15,7 +15,7 @@ import type {
 	TerminalStatus,
 	AgentState,
 } from "../shared/config";
-import { sameJson } from "../shared/config";
+import { agentTitle, sameJson } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { approvalBar, specFromLayout } from "./folder-layout";
@@ -559,7 +559,7 @@ export class WorkspaceManager {
 		if (!state || state.state === "running" || state.since === before?.since) return;
 		if (before?.state === "done" && state.state === "waiting") return;
 		if (before?.state === state.state && state.since - before.since < SAME_TURN_MS) return;
-		const name = state.agent.replace(/^./, (first) => first.toUpperCase());
+		const name = agentTitle(state.agent);
 		const body = state.state === "waiting" ? `${name} が入力を待っています` : `${name} の応答が終わりました`;
 		if (this.notifications.add(workspace, terminal, "", body)) workspace.layout.markAttention(terminal, workspace === this.active);
 	}
