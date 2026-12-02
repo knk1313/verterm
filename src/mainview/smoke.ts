@@ -2750,16 +2750,51 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				input.dispatchEvent(event);
 			};
 			enter({ isComposing: true });
-			expect(ran === 0 && document.querySelector(".palette"), "the Enter that confirms a conversion (isComposing) chose a command");
+			expect(ran === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (isComposing) chose a command");
 			enter({}, 229);
-			expect(ran === 0 && document.querySelector(".palette"), "the Enter that confirms a conversion (keyCode 229) chose a command");
+			expect(ran === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (keyCode 229) chose a command");
 			enter({});
 			expect(ran === 1, `a plain Enter ran ${ran} commands (expected 1)`);
 		} finally {
 			if (document.querySelector(".palette")) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		}
 		await until("palette closed", () => !document.querySelector(".palette"));
-		return `box ${Math.round(height)}px tall over a long list; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses`;
+
+		// The same Enter in the file tree's name box does not take the name, and
+		// in the sidebar's search box does not search.
+		const conversionEnter = () => new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+		workspaces.switchTo(first);
+		sidebar.show("files");
+		first.explorer.beginCreate("create-file", "");
+		const name = await until("the tree's name box", () => first.explorer.el.querySelector<HTMLInputElement>(".tree-row.editing input"));
+		name.value = "smoke-ime-name.md";
+		name.dispatchEvent(conversionEnter());
+		await sleep(100);
+		const stillNaming = name.isConnected && first.explorer.el.querySelector(".tree-row.editing input") === name;
+		name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		await until("the name box closes", () => !first.explorer.el.querySelector(".tree-row.editing"));
+		expect(stillNaming, "the Enter that confirms a conversion took the name in the file tree");
+		expect(!(await files.tree("")).some((entry) => entry.name === "smoke-ime-name.md"), "the file was created by the Enter of a conversion");
+
+		sidebar.show("search");
+		const search = sidebar.search;
+		const box = search.el.querySelector<HTMLInputElement>(".side-input")!;
+		const run = search.run;
+		let searches = 0;
+		search.run = async () => {
+			searches++;
+			return null;
+		};
+		try {
+			box.dispatchEvent(conversionEnter());
+			expect(searches === 0, "the Enter that confirms a conversion searched in the sidebar");
+			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			expect(searches === 1, `a plain Enter searched ${searches} times in the sidebar (expected 1)`);
+		} finally {
+			search.run = run;
+			sidebar.show("files");
+		}
+		return `box ${Math.round(height)}px tall over a long list; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses; the file tree's name box and the sidebar's search box ignore it too`;
 	});
 
 	await check("shell-integration", async () => {
