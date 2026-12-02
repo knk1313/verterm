@@ -25,10 +25,10 @@ const MAX_DEPTH = 6;
 const MAX_COMMANDS = 50;
 const MAX_COMMAND_LENGTH = 2000;
 const MAX_NAME_LENGTH = 80;
-// One line of plain text: no line breaks, escapes or other control characters, and none of the
-// invisible ones (zero width, line and paragraph separators, direction marks and overrides) that
-// would make the approval card show something other than what is typed.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/;
+// One line of plain text, shown on the approval card as it will be typed: no control or format
+// characters (zero width, direction marks, tags outside the BMP too), line or paragraph separators,
+// variation selectors, or fillers that show as blank space.
+const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
 
 /** The folder's own file. */
 export const folderLayoutFile = (folder: string) => join(folder, ".verterm", "layout.json");

@@ -1567,7 +1567,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(JSON.stringify(listed) === JSON.stringify([left.startCommand, right.startCommand, info.commands[0]!.command]), `the question lists ${JSON.stringify(listed)}`);
 			await sleep(800);
 			expect(!left.output().includes("LAYOUT_A_2"), "a command of the folder's file ran before it was approved");
-			expect(!JSON.stringify(left.state?.()).includes("command"), "a layout command went into the saved session");
+			const hasKey = (value: unknown, key: string): boolean =>
+				!!value && typeof value === "object" && (key in value || Object.values(value).some((inner) => hasKey(inner, key)));
+			expect(!hasKey(left.state?.(), "command"), "a layout command went into the saved session");
 			bar.querySelector<HTMLButtonElement>(".layout-approval-run")!.click();
 			await until("the layout's commands ran", () => (left.output().includes("LAYOUT_A_2") && right.output().includes("LAYOUT_B_4") ? true : null));
 			expect(/smoke-layout[\\/]sub/.test(right.output()), "the second terminal did not start in the layout's cwd (sub)");
