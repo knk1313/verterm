@@ -3283,7 +3283,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// What OpenCode does with the plugin, in the terminal OpenCode would run in (the plugin's
 		// server is a child of OpenCode's screen with --standalone): a turn with a permission
 		// asked, and a subagent that finishes first.
-		shell.send(`${quote(result.bun)} ${quote(result.runner)} ${quote(result.file)}\r`);
+		shell.send(`HOME=${quote(result.home)} ${quote(result.bun)} ${quote(result.runner)} ${quote(result.file)}\r`);
 		const state = (wanted: string) =>
 			until(`OpenCode reports ${wanted}`, () => (shell.status?.agentState?.agent === "opencode" && shell.status.agentState.state === wanted ? true : null), 15_000).catch((error: Error) => {
 				throw new Error(`${error.message} (state ${JSON.stringify(shell.status?.agentState)}, terminal: ${tail()})`);
@@ -3314,7 +3314,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			if (reported?.agent === "opencode") seen.push(reported.state);
 		}, 50);
 		shell.send(
-			`echo detached-''start; if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
+			`echo detached-''start; if command -v python3 >/dev/null; then HOME=${quote(detached.home)} python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
 		);
 		const python = await until("the detached run ended or python3 is missing", () => (tail().includes("detached-ran") ? "yes" : tail().includes("no-python3") ? "no" : null), 20_000).finally(() =>
 			clearInterval(watch),
