@@ -1685,17 +1685,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		let links = "symbolic links skipped on Windows";
 		if (!isWindows) {
 			const quoted = `'${boot.root.path.replace(/'/g, "'\\''")}'`;
-			terminal.send(`(cd ${quoted} && ln -s ../package.json smoke-out.json && ln -s smoke-dir smoke-dirlink && ln -s smoke-dir/smoke-renamed.md smoke-filelink.md)\r`);
+			terminal.send(`(cd ${quoted} && ln -s ../package.json smoke-out.json && ln -s smoke-dir smoke-dirlink && ln -s smoke-dir/smoke-renamed.md smoke-filelink.md && ln -s .. smoke-outdir)\r`);
 			const names = async () => (await files.tree("")).map((entry) => entry.name);
 			for (const deadline = Date.now() + 10_000; ; ) {
 				const now = await names();
-				if (["smoke-out.json", "smoke-dirlink", "smoke-filelink.md"].every((name) => now.includes(name))) break;
+				if (["smoke-out.json", "smoke-dirlink", "smoke-filelink.md", "smoke-outdir"].every((name) => now.includes(name))) break;
 				expect(Date.now() < deadline, `links were not created: ${now.filter((name) => name.startsWith("smoke-")).join(", ")}`);
 				await sleep(200);
 			}
 			expect(await refused(files.fileBytes("smoke-out.json")), "read through a link out of the workspace");
 			expect(await refused(files.writeText("smoke-out.json", "x")), "wrote through a link out of the workspace");
-			expect(await refused(files.writeNew("smoke-out.json", new Blob(["x"]))), "wrote a new file through a link out of the workspace");
+			// A new file (a dropped one) under a folder link that leads out: refused, and nothing made there.
+			expect(await refused(files.writeNew("smoke-outdir/smoke-escape-new.txt", new Blob(["x"]))), "wrote a new file under a folder link out of the workspace");
+			// Printed by the shell, computed so the typed line never matches: 42 made, 0 not.
+			terminal.send(`test -e ${quoted}/../smoke-escape-new.txt && echo escape-made-$((7*6)) || echo escape-made-$((0))\r`);
+			const made = await until("checked outside the workspace", () => /escape-made-(42|0)\b/.exec(terminal.output())?.[1] ?? null, 10_000);
+			expect(made === "0", "a refused new file was still made outside the workspace");
+			await files.fs({ op: "trash", path: "smoke-outdir" });
 			await files.fs({ op: "trash", path: "smoke-dirlink" });
 			await files.fs({ op: "move", path: "smoke-filelink.md", to: "smoke-filelink2.md" });
 			await files.fs({ op: "trash", path: "smoke-out.json" });
