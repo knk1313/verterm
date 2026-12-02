@@ -31,13 +31,15 @@ export interface TypingTarget {
 	closed(): boolean;
 }
 
-const PASTE_ON = new TextEncoder().encode("\x1b[?2004h");
-const PASTE_OFF = new TextEncoder().encode("\x1b[?2004l");
+/** DECSET / DECRST of private modes (any list of them), RIS and DECSTR (both reset the modes). */
+const MODE_CHANGES = /\x1b\[\?([\d;]*)([hl])|\x1bc|\x1b\[!p/g;
+/** Long enough for any mode change worth keeping across two reads. */
+const TAIL_BYTES = 64;
 
 /**
- * Follows DECSET / DECRST 2004 (bracketed paste) in a program's output: the
- * last one wins. The end of each chunk is kept, so a sequence split across
- * two reads of the PTY is still seen.
+ * Follows bracketed paste (private mode 2004) in a program's output: the last
+ * change wins. The end of each chunk is kept, so a sequence split across two
+ * reads of the PTY is still seen (one seen twice changes nothing).
  */
 export class BracketedPasteWatch {
 	on = false;
@@ -47,12 +49,12 @@ export class BracketedPasteWatch {
 		const seen = new Uint8Array(this.tail.length + chunk.length);
 		seen.set(this.tail);
 		seen.set(chunk, this.tail.length);
-		const text = Buffer.from(seen.buffer, seen.byteOffset, seen.byteLength);
-		const on = text.lastIndexOf(PASTE_ON);
-		const off = text.lastIndexOf(PASTE_OFF);
-		if (on !== off) this.on = on > off;
-		// One byte short of a whole sequence: a whole one in the tail was counted already.
-		this.tail = seen.slice(Math.max(0, seen.length - (PASTE_ON.length - 1)));
+		// Escape sequences are ASCII: latin1 keeps every byte as one character.
+		for (const match of Buffer.from(seen.buffer, seen.byteOffset, seen.byteLength).toString("latin1").matchAll(MODE_CHANGES)) {
+			if (match[2] === undefined) this.on = false;
+			else if (match[1]!.split(";").includes("2004")) this.on = match[2] === "h";
+		}
+		this.tail = seen.slice(Math.max(0, seen.length - TAIL_BYTES));
 	}
 }
 
@@ -95,7 +97,7 @@ export async function waitQuiet(target: TypingTarget, max: number, quietMs: numb
 async function waitDrawn(target: TypingTarget, since: number, max: number, quietMs: number) {
 	const end = Date.now() + max;
 	while (Date.now() < end && !target.closed()) {
-		if (target.lastOutputAt() > since && Date.now() - target.lastOutputAt() >= quietMs) return;
+		if (target.lastOutputAt() >= since && Date.now() - target.lastOutputAt() >= quietMs) return;
 		await sleep(50);
 	}
 }
@@ -127,7 +129,8 @@ export async function submit(target: TypingTarget, text: string, times = TYPING_
 	// The output before the paste does not count: wait for the paste itself to be drawn.
 	await waitDrawn(target, before, 2_000, PASTE_QUIET_MS);
 	for (let enter = 0; enter < times.enters; enter++) {
-		if (target.closed()) return false;
+		// Gone meanwhile (the first Enter may have ended it): another Enter would go to the shell.
+		if (target.closed() || (enter > 0 && !target.claudeHere())) return false;
 		target.write("\r");
 		if (target.turnStartedAt() === null) return false;
 		const end = Date.now() + times.takenMs;
@@ -135,8 +138,6 @@ export async function submit(target: TypingTarget, text: string, times = TYPING_
 			await sleep(100);
 			if ((target.turnStartedAt() ?? 0) >= before) return true;
 		}
-		// Gone meanwhile: another Enter would go to the shell.
-		if (!target.claudeHere()) return false;
 	}
 	return false;
 }
@@ -245,7 +246,7 @@ export async function typingScenarios() {
 	const task = fake({ hooks: "taken" });
 	const paste = new BracketedPasteWatch();
 	const pasteModes: boolean[] = [];
-	for (const chunk of ["abc\x1b[?20", "04h def", "\x1b[?2004l\x1b[?2004h", "\x1b[?2004", "l"]) {
+	for (const chunk of ["abc\x1b[?20", "04h def", "\x1b[?2004l\x1b[?2004h", "\x1b[?2004", "l", "\x1b[?1049;2004h", "\x1bc", "\x1b[?2004;1h\x1b[?1049l", "\x1b[!p"]) {
 		paste.feed(new TextEncoder().encode(chunk));
 		pasteModes.push(paste.on);
 	}

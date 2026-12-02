@@ -50,7 +50,7 @@ interface Terminal {
 	resent: { current: Resend | null };
 	/** Whether the program asked for bracketed paste (DECSET 2004), as last seen in its output. */
 	bracketedPaste: BracketedPasteWatch;
-	/** When the agent's hook last reported a turn starting, null until it ever has. */
+	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. */
 	turnStartedAt: number | null;
 	/** What verTerm is typing into the terminal (src/bun/claude-typing.ts), one thing at a time. */
 	typing: Promise<unknown>;
@@ -374,6 +374,9 @@ export function terminalSocketHandler(
 								// A stop that nobody read: forget the prompt it was going to send again.
 								if (!delivered && answer.resend) terminal.resent.current = null;
 							});
+						} else if (event.type === "turn") {
+							// Claude Code took a prompt (src/bun/claude-typing.ts waits for this after Enter).
+							terminal.turnStartedAt = Date.now();
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
@@ -385,10 +388,8 @@ export function terminalSocketHandler(
 							// The transcript is <session id>.jsonl; without a path, the session is the one reported before.
 							if (state) state.sessionId = sessionFromTranscript(event.transcript) ?? (previous?.agent === state.agent ? (previous.sessionId ?? null) : null);
 							terminal.status.agentState = state;
-							// A turn starting: a prompt went in. Not "running" after "waiting", which is a permission
-							// answered (PostToolUse) within the same turn. A new agent starts over.
+							// A new agent (or none): its turns are not known yet.
 							if (!state || previous?.agent !== state.agent) terminal.turnStartedAt = null;
-							if (state?.state === "running" && previous?.state !== "waiting") terminal.turnStartedAt = Date.now();
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);
 						} else {

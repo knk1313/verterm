@@ -74,6 +74,11 @@ if ! { : > /dev/tty; } 2>/dev/null; then
 fi
 if [ -n "$state" ] && [ -n "$tty" ]; then
 	{ printf '\\033]7777;verterm-agent;%s;%s;%s\\007' "$agent" "$state" "$transcript" > "$tty"; } 2>/dev/null
+	# A prompt went in (not a tool call or an answered permission, which also report "running"):
+	# verTerm, typing a prompt itself, knows its Enter was taken.
+	case $input in
+	*'"hook_event_name":"UserPromptSubmit"'*) { printf '\\033]7777;verterm-turn;%s\\007' "$agent" > "$tty"; } 2>/dev/null ;;
+	esac
 fi
 judge="$HOME/.verterm/prompt-judge"
 # Interactive Claude Code only: \`claude -p\` (CLAUDE_CODE_ENTRYPOINT=sdk-cli) has no input box to send again from.

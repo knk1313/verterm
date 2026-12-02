@@ -771,6 +771,22 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			received = "";
 			drag({ shiftKey: true });
 			expect(received === "" && testTerm.hasSelection(), `Shift+drag sent ${JSON.stringify(received)} instead of selecting on the terminal`);
+			received = "" as string;
+			// A click that goes to the program clears that selection (the canvas's own handler is skipped).
+			mouse("mousedown", 2, 2);
+			expect(!testTerm.hasSelection(), "a click reported to the program left the terminal's selection");
+			// Released where the window got no mouseup (over another app): the next move ends the drag.
+			mouse("mousemove", 3, 4, { buttons: 0 });
+			mouse("mousemove", 5, 5);
+			expect(received === "\x1b[<0;2;2M\x1b[<0;3;4m", `a drag released outside the window sent ${JSON.stringify(received)} instead of a press, a release, and nothing more`);
+			received = "" as string;
+			// The program stops tracking mid-drag (it ended): nothing more is sent to what runs next.
+			mouse("mousedown", 2, 2);
+			testTerm.write("\x1b[?1002l\x1b[?1000l");
+			mouse("mousemove", 4, 4);
+			mouse("mouseup", 4, 4);
+			testTerm.write("\x1b[?1000;1002h");
+			expect(received === "\x1b[<0;2;2M", `a drag after tracking stopped sent ${JSON.stringify(received)}`);
 			testTerm.clearSelection();
 			received = "" as string;
 			// Back as the checks below expect: mode 1000 with SGR.
@@ -2031,7 +2047,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const typing = await api.smokeTyping();
 		const same = (got: unknown, want: unknown, what: string) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
 		// Bracketed paste followed in the output, also when a sequence is split across two reads.
-		same(typing.pasteModes, [false, true, true, true, false], "bracketed paste followed across chunks");
+		// Also in a list of modes, and reset by RIS and DECSTR.
+		same(typing.pasteModes, [false, true, true, true, false, true, false, true, false], "bracketed paste followed across chunks");
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		same(typing.resendGone, { outcome: "gone", written: [] }, "sending again without Claude Code");
 		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.

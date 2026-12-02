@@ -63,13 +63,17 @@ export function attachMouseButtonReporting(term: Terminal, host: HTMLElement, se
 		send(`\x1b[<${button | modifiers(event)};${position}${release ? "m" : "M"}`);
 	};
 	const move = (event: MouseEvent) => {
+		// The program stopped tracking (or ended) mid-drag: what comes next is not for it.
+		if (!reporting(term)) return stopDrag();
+		// Released where no mouseup reached the window (another app): end the drag here.
+		if ((event.buttons & 1) === 0) return up(event);
 		// Motion is reported only when the program asked for it (1002: while a button is held, 1003: always).
 		if (term.getMode(1002) || term.getMode(1003)) report(event, 32, false);
 	};
 	const up = (event: MouseEvent) => {
 		if (event.button !== 0) return;
 		stopDrag();
-		report(event, 0, true);
+		if (reporting(term)) report(event, 0, true);
 	};
 	const stopDrag = () => {
 		window.removeEventListener("mousemove", move, true);
@@ -85,6 +89,8 @@ export function attachMouseButtonReporting(term: Terminal, host: HTMLElement, se
 		// The pane's focus listens on an ancestor in the capture phase, so it has already run.
 		event.stopPropagation();
 		event.preventDefault();
+		// The canvas's own mousedown, skipped here, would have cleared an earlier selection of the terminal's.
+		term.clearSelection();
 		focus();
 		stopDrag();
 		report(event, 0, false);

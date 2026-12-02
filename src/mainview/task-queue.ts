@@ -85,6 +85,8 @@ export class TaskQueue {
 	/** Sent; the agent has not yet reported it started on it. */
 	private awaitingStart = false;
 	private awaitingTimer: ReturnType<typeof setTimeout> | undefined;
+	/** A turn was reported running while a task was being typed (its start, already seen). */
+	private ranWhileSending = false;
 	/** The last prompt sent (what the next task's "previous" is, once the queue is empty). */
 	private lastSent = "";
 	/** The model the queue last switched the session to, if it did. */
@@ -182,6 +184,7 @@ export class TaskQueue {
 		const before = this.lastState;
 		this.lastState = state;
 		if (state?.state === "running") {
+			if (this.sending) this.ranWhileSending = true;
 			this.awaitingStart = false;
 			clearTimeout(this.awaitingTimer);
 		}
@@ -222,14 +225,15 @@ export class TaskQueue {
 			return;
 		}
 		this.sending = true;
+		this.ranWhileSending = false;
 		let started = false;
 		this.dispatch(next)
 			.then(
 				(result) => {
-					started = result.started;
+					// The turn's start was seen (reported by the typing, or as a status meanwhile): its end may even have come.
+					started = result.started || this.ranWhileSending;
 					this.tasks = this.tasks.filter((task) => task !== next);
 					this.lastSent = next.text;
-					// The hook already reported the turn starting (typing waits for it): its end may even have come.
 					if (started) return;
 					this.awaitingStart = true;
 					// A turn that never reports starting (a hook missing) must not hold the queue forever.
