@@ -2246,7 +2246,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		settingsBody.scrollTop = settingsBody.scrollHeight;
 		await shot("settings-agents-skills");
 		settingsBody.scrollTop = 0;
-		const switchRow = rowOf("モデルの自動選択");
+		const switchRow = rowOf("文脈とスキルの自動判定");
 		expect(switchRow.classList.contains("inline") && Math.abs(switchRow.querySelector<HTMLElement>(".settings-switch")!.getBoundingClientRect().top - switchRow.querySelector<HTMLElement>(".settings-label")!.getBoundingClientRect().top) < 12, "a switch is not beside its label");
 		// A choice: a row of buttons; clicking one sets the value, the arrow keys move along the row.
 		const choice = (value: string) => panel.querySelector<HTMLButtonElement>(`.settings-choice [data-value="${value}"]`)!;
