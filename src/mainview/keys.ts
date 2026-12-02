@@ -54,11 +54,14 @@ function letter(event: KeyboardEvent): string | null {
 }
 
 /**
- * What to send for a key, or null to leave it to ghostty-web. Only keydown
- * events with nothing being composed come here.
+ * What to send for a key, or null to leave it to ghostty-web. Keys that
+ * belong to the IME (being composed) are always left alone.
  */
 export function terminalKey(event: KeyboardEvent, options: KeyOptions): string | null {
 	const { shiftKey: shift, ctrlKey: ctrl, altKey: alt, metaKey: meta, code } = event;
+	// A key that belongs to the IME (Shift+Enter or Shift+Tab while converting):
+	// its `code` still reads Enter or Tab, so leave it alone here.
+	if (event.isComposing || event.keyCode === 229) return null;
 	if (meta) return null; // Cmd: verTerm's shortcuts and the menu (see terminal-input.ts)
 
 	if (shift && !ctrl && !alt) {

@@ -804,6 +804,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			["Alt+B outside macOS (ghostty-web)", press("KeyB", "b", { altKey: true }), other, null],
 			["Shift+Enter", press("Enter", "Enter", { shiftKey: true }), mac, "\x1b\r"],
 			["Shift+Enter on Windows", press("Enter", "Enter", { shiftKey: true }), other, null],
+			["Shift+Enter while the IME converts", new KeyboardEvent("keydown", { code: "Enter", key: "Process", shiftKey: true, isComposing: true }), mac, null],
+			["Shift+Tab while the IME converts", new KeyboardEvent("keydown", { code: "Tab", key: "Process", shiftKey: true, isComposing: true }), linux, null],
 		];
 		for (const [name, event, options, wanted] of table) {
 			const got = terminalKey(event, options);
@@ -820,12 +822,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// ConPTY turns the sequences into key events: PowerShell reads them as keys.
 			terminal.send(`1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
 			await sleep(800);
-			const cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
-			send(press("F2", "F2", { shiftKey: true }));
-			send(press("Home", "Home", { shiftKey: true }));
-			await until("the keys are read", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS);
-			const read = [...terminal.output().matchAll(/key=(\w+)\+(\w+)/g)].slice(-3).map((match) => `${match[1]}+${match[2]}`);
-			expect(read.join(" ") === "Tab+Shift F2+Shift Home+Shift", `PowerShell read the keys as ${read.join(" ") || "nothing"}`);
+			let cancelled = false;
+			let read = false;
+			try {
+				cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
+				send(press("F2", "F2", { shiftKey: true }));
+				send(press("Home", "Home", { shiftKey: true }));
+				await until("the keys are read", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS);
+				read = true;
+			} finally {
+				// Left waiting in ReadKey, PowerShell would take the next checks' keys.
+				if (!read) {
+					terminal.send("\x03");
+					await sleep(200);
+				}
+			}
+			const keys = [...terminal.output().matchAll(/key=(\w+)\+(\w+)/g)].slice(-3).map((match) => `${match[1]}+${match[2]}`);
+			expect(keys.join(" ") === "Tab+Shift F2+Shift Home+Shift", `PowerShell read the keys as ${keys.join(" ") || "nothing"}`);
 			expect(cancelled, "Shift+Tab was not cancelled, so the WebView would also move the focus");
 			return `${table.length} keys give the right sequences; PowerShell reads Shift+Tab, Shift+F2, Shift+Home as those keys through ConPTY; the key is cancelled`;
 		}
