@@ -55,6 +55,8 @@ interface Terminal {
 	bracketedPaste: BracketedPasteWatch;
 	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. Typing compares it with when it pressed Enter, so an old one counts for nothing. */
 	turnStartedAt: number | null;
+	/** When the agent's hook last reported a state: a poll that began before it cannot say the agent is gone. */
+	agentStateAt: number;
 	/** What verTerm is typing into the terminal (src/bun/claude-typing.ts), one thing at a time. */
 	typing: TypingLine;
 }
@@ -266,6 +268,7 @@ export function terminalSocketHandler(
 		const idle = now - lastActivityAt > IDLE_AFTER_MS;
 		if (idle && now - lastPollAt < IDLE_POLL_MS) return;
 		lastPollAt = now;
+		const pollStartedAt = now;
 		polling = true;
 		try {
 			const withPorts = lastPollAt - lastPortsAt >= PORTS_MS;
@@ -289,7 +292,9 @@ export function terminalSocketHandler(
 					terminal.status.process = found.foreground;
 					terminal.status.agent = found.agent;
 					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.
-					if (found.foreground === null) terminal.status.agentState = null;
+					// Not when the hook reported after this round looked: the shell may have been at
+					// its prompt then and started the agent since (the look takes a while on macOS).
+					if (found.foreground === null && terminal.agentStateAt < pollStartedAt) terminal.status.agentState = null;
 					if (withPorts) terminal.status.ports = found.ports;
 				}
 				terminal.status.busy = terminal.status.process !== null && now - terminal.lastOutputAt < BUSY_WINDOW_MS;
@@ -342,6 +347,7 @@ export function terminalSocketHandler(
 					resent: { current: null },
 					bracketedPaste: new BracketedPasteWatch(),
 					turnStartedAt: null,
+					agentStateAt: 0,
 					typing: new TypingLine(),
 				};
 				setCwd(terminal, socket.data.cwd);
@@ -398,6 +404,7 @@ export function terminalSocketHandler(
 							// The transcript is <session id>.jsonl; without a path, the session is the one reported before.
 							if (state) state.sessionId = sessionFromTranscript(event.transcript) ?? (previous?.agent === state.agent ? (previous.sessionId ?? null) : null);
 							terminal.status.agentState = state;
+							terminal.agentStateAt = Date.now();
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);
 						} else {
