@@ -779,6 +779,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The table (issue #80): what each key sends, on every platform.
 		const press = (code: string, key: string, mods: Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">> = {}) =>
 			new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...mods });
+		// WebKit sends the IME's keys with keyCode 229 and isComposing false
+		// (for example the Enter that commits); the init dictionary cannot set keyCode.
+		const imeKey = (code: string) => {
+			const event = press(code, code, { shiftKey: true });
+			Object.defineProperty(event, "keyCode", { value: 229 });
+			return event;
+		};
 		const mac = { isMac: true, isWindows: false, optionAsAlt: false };
 		const linux = { isMac: false, isWindows: false, optionAsAlt: false };
 		const other = { isMac: false, isWindows: true, optionAsAlt: false };
@@ -806,6 +813,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			["Shift+Enter on Windows", press("Enter", "Enter", { shiftKey: true }), other, null],
 			["Shift+Enter while the IME converts", new KeyboardEvent("keydown", { code: "Enter", key: "Process", shiftKey: true, isComposing: true }), mac, null],
 			["Shift+Tab while the IME converts", new KeyboardEvent("keydown", { code: "Tab", key: "Process", shiftKey: true, isComposing: true }), linux, null],
+			["Shift+Enter with keyCode 229 (the IME's)", imeKey("Enter"), mac, null],
+			["Shift+Tab with keyCode 229 (the IME's)", imeKey("Tab"), linux, null],
+			["Shift+Enter on the keypad", press("NumpadEnter", "Enter", { shiftKey: true }), mac, "\x1b\r"],
 		];
 		for (const [name, event, options, wanted] of table) {
 			const got = terminalKey(event, options);

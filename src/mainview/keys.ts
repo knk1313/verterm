@@ -65,7 +65,7 @@ export function terminalKey(event: KeyboardEvent, options: KeyOptions): string |
 	if (meta) return null; // Cmd: verTerm's shortcuts and the menu (see terminal-input.ts)
 
 	if (shift && !ctrl && !alt) {
-		if (code === "Enter") return options.isWindows ? null : `${ESC}\r`;
+		if (code === "Enter" || code === "NumpadEnter") return options.isWindows ? null : `${ESC}\r`;
 		// ghostty-web sends a bare Tab, and Home, End and F-keys without the Shift.
 		if (code === "Tab") return `${CSI}Z`;
 		const special = SPECIAL[code];
