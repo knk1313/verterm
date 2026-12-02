@@ -25,12 +25,6 @@ input=$(cat)
 dir="$HOME/.verterm"
 mkdir -p "$dir"
 printf '%s' "$input" > "$dir/claude-status.json.tmp" && mv "$dir/claude-status.json.tmp" "$dir/claude-status.json"
-# One copy per session too: verTerm's task queue reads which model a session is on.
-session=$(printf '%s' "$input" | tr -d '\\n' | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9-]*\\)".*/\\1/p' | head -n 1)
-if [ -n "$session" ]; then
-	mkdir -p "$dir/claude-status"
-	printf '%s' "$input" > "$dir/claude-status/$session.json.tmp" && mv "$dir/claude-status/$session.json.tmp" "$dir/claude-status/$session.json"
-fi
 if [ "$#" -gt 0 ]; then
 	printf '%s' "$input" | "$@"
 	exit

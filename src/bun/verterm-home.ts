@@ -1,7 +1,7 @@
 // ~/.verterm: where verTerm keeps its configuration, remembered state and the
 // scripts it hands to other tools.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -23,4 +23,19 @@ export function runsScript(command: unknown, script: string): boolean {
 	if (typeof command !== "string") return false;
 	const spellings = script.startsWith("~/") ? [script, join(homedir(), script.slice(2)), `$HOME/${script.slice(2)}`] : [script];
 	return spellings.some((spelling) => command === spelling || command.startsWith(`${spelling} `));
+}
+
+/**
+ * What earlier versions left in ~/.verterm and nothing reads any more: the
+ * folder where the prompt hook left prompts for verTerm to choose a model
+ * (with its "on" switch), and the status line's per-session copies that
+ * confirmed a /model. Model choice is lca's now (local-coding-agent).
+ */
+const LEFTOVERS = ["prompt-judge", "claude-status"];
+
+/** Remove LEFTOVERS from `home` (~/.verterm). Never throws. */
+export async function removeLeftovers(home = VERTERM_HOME) {
+	for (const name of LEFTOVERS) {
+		await rm(join(home, name), { recursive: true, force: true }).catch((error) => console.error(`[verterm] could not remove ${name}:`, error));
+	}
 }

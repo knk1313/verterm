@@ -26,11 +26,7 @@ const HOOK_SCRIPT = `#!/bin/sh
 # Written by verTerm. Usage: agent-hook.sh <agent> <running|waiting|done|exit>
 #   or, as Codex's notify command: agent-hook.sh codex notify [command...] <json>
 # Tells the verTerm terminal this agent runs in what the agent is doing.
-# Never fails. Prints to stdout only one thing (hooks treat output as data):
-# verTerm's answer to a prompt typed into Claude Code, when "直接の入力もモデルを
-# 選ぶ" is on (~/.verterm/prompt-judge/on): the prompt is left in a file there,
-# verTerm is told through the terminal, and its answer (nothing, or a JSON
-# "block" while it switches the model and sends the prompt again) is printed.
+# Never fails, and prints nothing to stdout (hooks treat output as data).
 # For Claude Code it also passes on the session transcript's path, taken from
 # the hook's JSON on stdin, so verTerm can show what the agent asks or last said.
 # verTerm's own background Claude Code (the task queue's judge) reports nothing.
@@ -78,29 +74,6 @@ if [ -n "$state" ] && [ -n "$tty" ]; then
 	# verTerm, typing a prompt itself, knows its Enter was taken.
 	case $input in
 	*'"hook_event_name":"UserPromptSubmit"'*) { printf '\\033]7777;verterm-turn;%s\\007' "$agent" > "$tty"; } 2>/dev/null ;;
-	esac
-fi
-judge="$HOME/.verterm/prompt-judge"
-# Interactive Claude Code only: \`claude -p\` (CLAUDE_CODE_ENTRYPOINT=sdk-cli) has no input box to send again from.
-if [ "$agent" = claude ] && [ "$TERM_PROGRAM" = verTerm ] && [ "\${CLAUDE_CODE_ENTRYPOINT:-cli}" = cli ] && [ -n "$tty" ] && [ -f "$judge/on" ]; then
-	case $input in
-	*'"hook_event_name":"UserPromptSubmit"'*)
-		id="$$-$(date +%s)"
-		if (umask 077 && printf '%s' "$input" > "$judge/$id.req") 2>/dev/null; then
-			# Stopped by Claude Code half-way (Esc, its own time limit): take the request away, so
-			# verTerm does not stop and send again a prompt the user already cancelled.
-			trap 'rm -f "$judge/$id.req" "$judge/$id.res" 2>/dev/null; exit 0' INT TERM HUP
-			{ printf '\\033]7777;verterm-prompt;%s\\007' "$id" > "$tty"; } 2>/dev/null
-			# Up to 30 s; without an answer the prompt goes through as it is.
-			tries=0
-			while [ "$tries" -lt 300 ] && [ ! -f "$judge/$id.res" ]; do
-				sleep 0.1
-				tries=$((tries + 1))
-			done
-			[ -f "$judge/$id.res" ] && cat "$judge/$id.res" 2>/dev/null
-			rm -f "$judge/$id.req" "$judge/$id.res" 2>/dev/null
-		fi
-		;;
 	esac
 fi
 if [ -n "$notify" ] && [ "$#" -gt 1 ]; then

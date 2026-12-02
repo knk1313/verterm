@@ -1,42 +1,25 @@
 // A queue of tasks for the Claude Code session in one terminal (Issue #34).
 //
-// Tasks are judged when they are added (src/bun/task-judge.ts: model, what to
-// do with the conversation, a review skill) and sent one at a time: each time
+// Tasks are judged when they are added (src/bun/task-judge.ts: what to do
+// with the conversation, a review skill) and sent one at a time: each time
 // the agent's hook reports that its turn ended, the next task is typed into
-// the terminal. Before a task the queue may type /compact or /clear, then
-// `/model <alias>`, and goes on only once Claude Code's status line confirms
-// the model. When the queue runs dry it switches back to the default model,
-// because /model is also saved as the default for new sessions.
+// the terminal. Before a task the queue may type /compact or /clear. The
+// queue does not choose or switch the model: lca (local-coding-agent) does.
 //
 // Typing into the terminal is the only way in (Claude Code has no documented
 // socket or CLI to hand a session a prompt), so every step is checked against
 // what Claude Code reports, and the queue stops (and says why) when a check
 // fails. The typing itself is done next to the PTY (src/bun/claude-typing.ts),
 // whose timers keep running while this window is hidden. POSIX only: the
-// hooks and status line it reads are (docs/platforms.md).
+// hooks it reads are (docs/platforms.md).
 
-import type { AgentState, TaskContext, TaskModel, TaskVerdict, TerminalStatus, VertermConfig } from "../shared/config";
-import { skillCommand, TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
-import { MODEL_NAMES } from "../shared/direct-prompt";
+import type { AgentState, TaskContext, TaskVerdict, TerminalStatus, VertermConfig } from "../shared/config";
+import { skillCommand, TASK_CONTEXTS } from "../shared/config";
 import { api } from "./api";
 import { composing } from "./ime";
-import { toast } from "./overlay";
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
 
-/** Appended to a task judged "fable" that no skill takes (Issue #34): how to split the work among sub-agents. */
-export const FABLE_SUFFIX = `このタスクは複雑なので、調査から実装、検証、報告まで自律的に進めてください。以下の手順に従ってください。
-
-1. まず関連コードを読み、全体像と依存関係を把握したうえで、作業を独立した単位に分けてください。
-2. 独立して進められ、結果の報告だけで引き継げる作業は、子エージェントに委任してください。委任時には、目的、調査済みの内容、参照すべきファイルを伝え、作業に応じてモデルを選んでください。
-   - 広範囲の検索や関連ファイルの洗い出しには haiku
-   - 範囲が明確な実装やテストの追加には sonnet
-   - 設計判断を伴う実装やレビューには opus
-3. 互いに依存しない作業は並行して進めてください。数回のツール呼び出しで済む作業は、自分で行ってください。
-4. 子エージェントから報告を受けたら、根拠となるコードを自分で確認したうえで、結果を採用してください。
-5. 最後に、リポジトリで定められている型チェックとテストを実行してください。変更した内容、確認できたこと、確認できなかったこととその理由を報告してください。`;
-
-export { MODEL_NAMES };
 export const CONTEXT_NAMES: Record<TaskContext, string> = { continue: "続ける", compact: "圧縮", clear: "クリア" };
 
 export interface QueuedTask {
@@ -46,30 +29,25 @@ export interface QueuedTask {
 	verdict: TaskVerdict;
 }
 
-/** The text sent for a task: a skill takes it as its argument; Fable without a skill gets the sub-agent instructions. */
+/** The text sent for a task: a skill takes it as its argument. */
 export function promptFor(task: Pick<QueuedTask, "text" | "verdict">): string {
-	const { skill, model } = task.verdict;
-	if (skill) return `${skill} ${task.text}`;
-	return model === "fable" ? `${task.text}\n\n${FABLE_SUFFIX}` : task.text;
+	const { skill } = task.verdict;
+	return skill ? `${skill} ${task.text}` : task.text;
 }
 
-/** "Sonnet・圧縮", "Fable＋子エージェント・クリア", "Opus・続ける・/code-review". */
+/** "圧縮", "続ける・/code-review". */
 export function verdictLabel(verdict: TaskVerdict): string {
-	const model = verdict.model === "fable" && !verdict.skill ? `${MODEL_NAMES.fable}＋子エージェント` : MODEL_NAMES[verdict.model];
-	return [model, CONTEXT_NAMES[verdict.context], verdict.skill].filter(Boolean).join("・");
+	return [CONTEXT_NAMES[verdict.context], verdict.skill].filter(Boolean).join("・");
 }
-
-export { isModel } from "../shared/direct-prompt";
 
 /** What the queue needs of its terminal. */
 export interface QueueTerminal {
 	el: HTMLElement;
-	send(text: string): void;
 	/**
-	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, `/model` (unless the
-	 * status line says it is on that model already) confirmed, then the text. Rejects with what to tell the user.
+	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, then the text.
+	 * Rejects with what to tell the user.
 	 */
-	dispatch(steps: { context: TaskContext; model: TaskModel; prompt: string }): Promise<{ switched: boolean; started: boolean }>;
+	dispatch(steps: { context: TaskContext; prompt: string }): Promise<{ started: boolean }>;
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
@@ -90,10 +68,6 @@ export class TaskQueue {
 	private ranWhileSending = false;
 	/** The last prompt sent (what the next task's "previous" is, once the queue is empty). */
 	private lastSent = "";
-	/** The model the queue last switched the session to, if it did. */
-	private switchedTo: TaskModel | null = null;
-	/** The queue itself switched the model (a prompt typed by hand does not make it switch back). */
-	private queueSwitched = false;
 	private lastState: AgentState | null = null;
 	readonly panel: TaskQueuePanel;
 
@@ -110,9 +84,8 @@ export class TaskQueue {
 	}
 
 	private defaultVerdict(reason: string, hasPrevious: boolean): TaskVerdict {
-		const model = this.config().queue.defaultModel;
 		// "continue" also for the first task: the conversation already in the session is not the queue's to throw away.
-		return { model, context: "continue", skill: null, reasons: { model: reason, context: hasPrevious ? reason : "最初のタスク（今の会話を残す）", skill: reason } };
+		return { context: "continue", skill: null, reasons: { context: hasPrevious ? reason : "最初のタスク（今の会話を残す）", skill: reason } };
 	}
 
 	add(text: string) {
@@ -150,8 +123,8 @@ export class TaskQueue {
 		void this.judge(task, this.tasks[index - 1]?.text ?? this.lastSent);
 	}
 
-	/** The user corrects the judge: a model, a context or a skill (null for none). */
-	override(id: number, change: Partial<Pick<TaskVerdict, "model" | "context" | "skill">>) {
+	/** The user corrects the judge: a context or a skill (null for none). */
+	override(id: number, change: Partial<Pick<TaskVerdict, "context" | "skill">>) {
 		const task = this.tasks.find((each) => each.id === id);
 		if (!task) return;
 		task.verdict = { ...task.verdict, ...change, reasons: { ...task.verdict.reasons, ...Object.fromEntries(Object.keys(change).map((key) => [key, "手で変更"])) } };
@@ -221,10 +194,7 @@ export class TaskQueue {
 		if (this.sending || this.awaitingStart || this.paused || !this.available() || !this.ready()) return;
 		const next = this.tasks.find((task) => task.state === "ready");
 		// The first task in line is still being judged: wait for it, the order is the user's.
-		if (!next || this.tasks[0] !== next) {
-			if (this.tasks.length === 0) void this.restoreModel();
-			return;
-		}
+		if (!next || this.tasks[0] !== next) return;
 		this.sending = true;
 		this.ranWhileSending = false;
 		let started = false;
@@ -260,38 +230,8 @@ export class TaskQueue {
 		this.changed();
 	}
 
-	private async dispatch(task: QueuedTask): Promise<{ started: boolean }> {
-		const { verdict } = task;
-		// verTerm skips /model when the session is on it already: it knows, the view may not yet (a prompt sent again meanwhile).
-		const { switched, started } = await this.terminal.dispatch({ context: verdict.context, model: verdict.model, prompt: promptFor(task) });
-		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
-		if (switched) {
-			this.switchedTo = verdict.model;
-			this.queueSwitched = true;
-		}
-		return { started };
-	}
-
-	/** After the queue: back to the default model, since /model also changed it for new sessions. */
-	private async restoreModel() {
-		const model = this.config().queue.defaultModel;
-		if (!this.queueSwitched) return;
-		this.queueSwitched = false;
-		if (this.switchedTo === null || this.switchedTo === model) return;
-		this.switchedTo = null;
-		this.terminal.send(`/model ${model}\r`);
-	}
-
-	/** verTerm stopped a prompt typed into Claude Code, switched the model and sent it again (src/bun/claude-typing.ts): say how it went. */
-	onResent(outcome: "switched" | "unconfirmed" | "gone", taken: boolean, model: TaskModel, reason: string) {
-		// The session is on that model now (or, unconfirmed, on an unknown one): the next task checks again unless it is known.
-		if (outcome !== "gone") this.switchedTo = outcome === "switched" ? model : null;
-		if (outcome === "gone") return toast("Claude Code が終わっていたため、プロンプトを送り直しませんでした", "error");
-		// Not taken: the text is in the input box, typed but maybe not sent (Enter pressed 3 times).
-		const sent = taken ? "送りました" : "本文を入力欄に入れましたが、送信されたかは確かめられませんでした";
-		if (outcome === "switched") toast(`${MODEL_NAMES[model]} に切り替えて${sent}（${reason}）`, taken ? "info" : "error");
-		// /model may have been typed before the check failed: say what is known, not what model it ran on.
-		else toast(`${MODEL_NAMES[model]} に切り替わったかを確かめられませんでした。${taken ? "本文はそのまま送りました" : sent}`, "error");
+	private dispatch(task: QueuedTask): Promise<{ started: boolean }> {
+		return this.terminal.dispatch({ context: task.verdict.context, prompt: promptFor(task) });
 	}
 
 	private changed() {
@@ -389,7 +329,7 @@ export class TaskQueuePanel {
 		const { queue } = this;
 		const skills = queue.config().queue.skills.map(skillCommand);
 		const { verdict } = task;
-		const reasons = [`モデル: ${verdict.reasons.model}`, `文脈: ${verdict.reasons.context}`, verdict.skill ? `スキル: ${verdict.reasons.skill}` : ""].filter(Boolean).join("\n");
+		const reasons = [`文脈: ${verdict.reasons.context}`, verdict.skill ? `スキル: ${verdict.reasons.skill}` : ""].filter(Boolean).join("\n");
 		const text = h("div.queue-text", { title: "ダブルクリックで直す" }, task.text);
 		text.addEventListener("dblclick", () => {
 			const box = h("textarea.queue-input", { rows: "3", "aria-label": "タスクを直す" });
@@ -423,7 +363,6 @@ export class TaskQueuePanel {
 			h(
 				"div.queue-verdict",
 				null,
-				this.select("モデル", TASK_MODELS, (model) => MODEL_NAMES[model], verdict.model, (model) => queue.override(task.id, { model })),
 				this.select("文脈", TASK_CONTEXTS, (context) => CONTEXT_NAMES[context], verdict.context, (context) => queue.override(task.id, { context })),
 				this.select("スキル", ["", ...skills], (skill) => skill || "スキルなし", verdict.skill ?? "", (skill) => queue.override(task.id, { skill: skill || null })),
 			),

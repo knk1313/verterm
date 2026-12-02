@@ -68,15 +68,40 @@ export function loadConfig(pristine: boolean): VertermConfig {
 
 export const configProblem = () => userConfigProblem;
 
+/**
+ * Keys earlier versions had and this one no longer uses: dropped without a
+ * word, since nothing is wrong with the user's file. (The model choice moved
+ * to lca, local-coding-agent.) The next save leaves them out.
+ */
+const RETIRED_KEYS: [section: string, key: string][] = [
+	["queue", "defaultModel"],
+	["queue", "directJudge"],
+	["queue", "directMinChars"],
+];
+
+/** `raw` without RETIRED_KEYS (a copy; `raw` is left as it is). */
+export function withoutRetiredKeys(raw: unknown): unknown {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return raw;
+	const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+	for (const [section, key] of RETIRED_KEYS) {
+		const part = out[section];
+		if (part === null || typeof part !== "object" || Array.isArray(part) || !(key in part)) continue;
+		const { [key]: _retired, ...rest } = part as Record<string, unknown>;
+		out[section] = rest;
+	}
+	return out;
+}
+
 /** The usable part of the user's config.json: only keys the defaults know, with values of their type. */
 export function readUserConfig(path: string): unknown {
 	if (!existsSync(path)) return undefined;
-	const raw = readJson(path);
-	if (raw === undefined) {
+	const read = readJson(path);
+	if (read === undefined) {
 		userConfigProblem = `${path} を読めないため、既定の設定で起動しました（設定を保存するときは、元のファイルを別の名前で残します）`;
 		backupBeforeSave = true;
 		return undefined;
 	}
+	const raw = withoutRetiredKeys(read);
 	const usable = configOverrides(defaults, raw);
 	if (!sameJson(mergeConfig(defaultConfig(), usable), mergeConfig(defaultConfig(), raw))) {
 		console.error(`[verterm] ignoring unknown keys or values of the wrong type in ${path}`);

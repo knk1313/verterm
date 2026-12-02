@@ -22,7 +22,6 @@ src/shared/config.ts     設定と、メインプロセス・画面の間でや�
 src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
-src/shared/direct-prompt.ts 直接打ち込んだプロンプトを判定するか、モデルを切り替えるかの決まり
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
 src/shared/task-verdict.ts タスクのキューの判定の応答の読み取り
 src/bun/                 メインプロセス（Bun）
@@ -30,7 +29,7 @@ src/bun/                 メインプロセス（Bun）
   settings.ts            設定とセッションの読み書き
   scrollback.ts          ターミナルの文字の保存（~/.verterm/scrollback、本人だけが読める権限）と削除
   log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
-  verterm-home.ts        ~/.verterm の場所、そこに置くスクリプトの書き込み
+  verterm-home.ts        ~/.verterm の場所、そこに置くスクリプトの書き込み、使わなくなったファイルの片付け
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
   files.ts               ファイルの一覧、全文検索、書き込み、作成・移動・削除
@@ -42,9 +41,8 @@ src/bun/                 メインプロセス（Bun）
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
   agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
-  task-judge.ts          タスクのキューの判定（claude -p）と、セッションのモデルの読み取り
-  claude-typing.ts       Claude Code への打ち込み（送り直しとタスクのキュー。/model の確認、Enter の押し直し）
-  direct-prompt.ts       Claude Code に直接打ち込んだプロンプトの判定（フックとのやり取り）
+  task-judge.ts          タスクのキューの判定（claude -p。文脈とスキルを選ぶ）
+  claude-typing.ts       Claude Code への打ち込み（タスクのキュー。/compact・/clear、Enter の押し直し）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信

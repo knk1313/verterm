@@ -81,18 +81,12 @@ export interface VertermConfig {
 	queue: {
 		/** Offer the task queue on Claude Code terminals (macOS and Linux). */
 		enabled: boolean;
-		/** Let an LLM choose each task's model, the context between tasks and a skill, when the task is added. */
+		/** Let an LLM choose the context between tasks and a skill, when a task is added. */
 		autoJudge: boolean;
 		/** The model that judges (an alias or a name `claude --model` takes). */
 		judgeModel: string;
-		/** The model Claude Code goes back to when the queue is done. */
-		defaultModel: TaskModel;
 		/** Skills the judge may pick, one per entry: the command to send, then what it is for ("/code-review high：PR を出す前の差分の正しさ"). */
 		skills: string[];
-		/** Judge prompts typed straight into Claude Code too, and switch its model before they are sent (src/bun/direct-prompt.ts). */
-		directJudge: boolean;
-		/** Prompts shorter than this (in characters) go through without being judged. */
-		directMinChars: number;
 	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
@@ -276,8 +270,6 @@ export interface AgentState {
 	detail?: string | null;
 	/** True when `detail` is a tool call waiting to be allowed (or a question), not the agent's own words. */
 	asking?: boolean;
-	/** Claude Code's session id, from its transcript's file name, when the hook passed the path. */
-	sessionId?: string | null;
 }
 
 /** Live state of one terminal, pushed over its socket whenever it changes. */
@@ -310,21 +302,15 @@ export type TerminalServerMessage =
 	| { type: "error"; message: string }
 	| { type: "notify"; title: string; body: string }
 	| { type: "status"; status: TerminalStatus }
-	/**
-	 * A prompt typed into Claude Code was stopped, and verTerm switched to `model` and sent it again
-	 * (src/bun/claude-typing.ts): "unconfirmed" when the status line did not confirm the switch,
-	 * "gone" when Claude Code had ended and nothing was typed. `taken`: its hook reported taking the text.
-	 */
-	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; taken: boolean; model: TaskModel; reason: string }
 	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
-	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string };
+	| { type: "dispatched"; id: number; started: boolean; error?: string };
 
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
-	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `/model` only when not on `model` already. */
-	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel; prompt: string };
+	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". */
+	| { type: "dispatch"; id: number; context: TaskContext; prompt: string };
 
 export interface GitFileStatus {
 	path: string;
@@ -401,32 +387,17 @@ export function skillCommand(entry: string): string {
 	return (at < 0 ? entry : entry.slice(0, at)).trim();
 }
 
-/** The models a queued task can run on (Claude Code's /model aliases). */
-export type TaskModel = "sonnet" | "opus" | "fable";
-export const TASK_MODELS: readonly TaskModel[] = ["sonnet", "opus", "fable"];
-
 /** What to do with the conversation before a queued task is sent. */
 export type TaskContext = "continue" | "compact" | "clear";
 export const TASK_CONTEXTS: readonly TaskContext[] = ["continue", "compact", "clear"];
 
 /** The judge's verdict on one queued task (src/bun/task-judge.ts). */
 export interface TaskVerdict {
-	model: TaskModel;
 	context: TaskContext;
 	/** A skill's command from the settings' list, sent before the task; null for none. */
 	skill: string | null;
 	/** One line each on why, kept so a wrong guess can be traced. */
-	reasons: { model: string; context: string; skill: string };
-}
-
-/** The model a Claude Code session in a folder reported last (its status line). */
-export interface ClaudeModelReport {
-	/** As Claude Code names it ("claude-sonnet-5-5"), or null when no report came after `since`. */
-	id: string | null;
-	displayName: string | null;
-	sessionId: string | null;
-	/** When the report was written (ms since epoch). */
-	at: number | null;
+	reasons: { context: string; skill: string };
 }
 
 /** How the folded usage panel shows each service. */
