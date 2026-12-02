@@ -17,6 +17,7 @@ import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
+import { cliDir, ControlHub, installCli } from "./control";
 import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, saveSession, updateConfig, workspaceFromEnv } from "./settings";
 import { dlopen, FFIType } from "bun:ffi";
 
@@ -121,9 +122,13 @@ const server = startServer({
 	projectLayout: (path) => projectLayout(path, smoke),
 	saveProjects: (workspaces) => saveProjectLayouts(workspaces, smoke),
 	scrollback,
+	control: new ControlHub(),
+	cliDir: cliDir(smokeHome ?? undefined),
 });
 
 installApplicationMenu();
+// The `verterm` command, in ~/.verterm/bin (smoke runs: the made-up home folder's).
+void installCli(cliDir(smokeHome ?? undefined)).catch((error) => console.error("[verterm] could not install the verterm command:", error));
 // Smoke runs leave the user's ~/.verterm alone, and must be able to exit whatever they left unsaved.
 if (!smoke) {
 	installQuitGuard();

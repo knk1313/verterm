@@ -36,6 +36,8 @@ export interface Workspace {
 	/** The last attempt to read the git status failed. */
 	gitFailed: boolean;
 	pullRequest: PullRequest | null;
+	/** Lines a program set with `verterm status set <key> <text>`, shown in the sidebar row (src/mainview/control.ts). */
+	status: Map<string, string>;
 }
 
 export interface OpenedFile {
@@ -112,6 +114,7 @@ export class WorkspaceManager {
 			git: null,
 			gitFailed: false,
 			pullRequest: null,
+			status: new Map(),
 			explorer: new Explorer(
 				files,
 				root.path,
@@ -504,11 +507,7 @@ export class WorkspaceManager {
 					void this.openFile(workspace, path, line ? { line, column: column ? column - 1 : 0 } : undefined),
 				onTitle: (view, title) => workspace.layout.setTitle(view, title),
 				onBell: (view) => workspace.layout.markAttention(view, workspace === this.active),
-				onNotify: (view, title, body) => {
-					if (this.notifications.add(workspace, view, title, body)) {
-						workspace.layout.markAttention(view, workspace === this.active);
-					}
-				},
+				onNotify: (view, title, body) => this.notice(workspace, view, title, body),
 				onStatus: (view, status) => this.onTerminalStatus(workspace, view as TerminalTab, status),
 			},
 			startDirectory,
@@ -516,6 +515,20 @@ export class WorkspaceManager {
 			savedResume,
 			startCommand,
 		);
+	}
+
+	/** A notice from a terminal (OSC 9 and the like, or `verterm notify`): unread until looked at. */
+	notice(workspace: Workspace, view: TabView, title: string, body: string) {
+		if (this.notifications.add(workspace, view, title, body)) {
+			workspace.layout.markAttention(view, workspace === this.active);
+		}
+	}
+
+	/** Set (or with null, clear) a status line of the workspace's sidebar row. */
+	setStatus(workspace: Workspace, key: string, text: string | null) {
+		if (text === null) workspace.status.delete(key);
+		else workspace.status.set(key, text);
+		this.notify();
 	}
 
 	/** Root-relative path of `text` (as printed in a terminal whose directory is `cwd`) if that file exists. */

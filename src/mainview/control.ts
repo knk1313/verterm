@@ -1,0 +1,104 @@
+// Carries out what the `verterm` command asks (src/bun/control.ts): the view
+// asks the server for the next request, does it, and answers.
+
+import { KEYS, MAX_STATUSES, type ControlReply, type ControlRequest, type ControlResult } from "../shared/control";
+import { api } from "./api";
+import type { TerminalTab } from "./terminal";
+import type { Workspace, WorkspaceManager } from "./workspaces";
+
+/** Wait before asking again after the server could not be reached. */
+const RETRY_MS = 2000;
+
+/** Answer the `verterm` command's requests for as long as the page is open. */
+export function serveControl(workspaces: WorkspaceManager) {
+	const loop = async () => {
+		for (;;) {
+			let next: Awaited<ReturnType<typeof api.controlNext>>;
+			try {
+				next = await api.controlNext();
+			} catch {
+				await new Promise((done) => setTimeout(done, RETRY_MS));
+				continue;
+			}
+			if (!next) continue;
+			const reply = await carryOut(workspaces, next.request).then(
+				(result): ControlReply => ({ ok: true, result }),
+				(error): ControlReply => ({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+			);
+			await api.controlReply(next.id, reply).catch(() => {});
+		}
+	};
+	void loop();
+}
+
+/** The terminal tab `id` and its workspace. */
+function findPane(workspaces: WorkspaceManager, id: string | null): { workspace: Workspace; view: TerminalTab } {
+	if (id === null) throw new Error("no pane given, and the command is not running in a verTerm terminal (--pane <id>)");
+	for (const workspace of workspaces.list) {
+		const view = workspaces.terminals(workspace).find((terminal) => terminal.scrollbackId === id);
+		if (view) return { workspace, view };
+	}
+	throw new Error(`no pane ${id} (verterm list shows them)`);
+}
+
+export async function carryOut(workspaces: WorkspaceManager, request: ControlRequest): Promise<ControlResult> {
+	switch (request.op) {
+		case "list":
+			return {
+				workspaces: workspaces.list.map((workspace, index) => ({
+					index,
+					name: workspace.root.display,
+					path: workspace.root.path,
+					current: workspace === workspaces.current,
+					panes: workspaces.terminals(workspace).map((view) => ({
+						id: view.scrollbackId,
+						title: view.title,
+						cwd: view.status?.cwdPath ?? null,
+						focused: workspace.layout.activeView === view,
+					})),
+					status: Object.fromEntries(workspace.status),
+				})),
+			};
+		case "split": {
+			const { workspace, view } = findPane(workspaces, request.pane);
+			const added = workspace.layout.splitBeside(view, request.direction === "right" ? "row" : "column");
+			if (!added || added.kind !== "terminal") throw new Error("could not split the pane");
+			const terminal = added as TerminalTab;
+			if (request.command !== null) {
+				const command = request.command;
+				void terminal.whenReady.then(() => terminal.send(`${command}\r`)).catch(() => {});
+			}
+			return { pane: terminal.scrollbackId };
+		}
+		case "send": {
+			const { view } = findPane(workspaces, request.pane);
+			await view.whenReady;
+			view.send(request.text);
+			return {};
+		}
+		case "send-key": {
+			const { view } = findPane(workspaces, request.pane);
+			await view.whenReady;
+			view.send(KEYS[request.key]!);
+			return {};
+		}
+		case "notify": {
+			const { workspace, view } = findPane(workspaces, request.pane);
+			workspaces.notice(workspace, view, request.title, request.body);
+			return {};
+		}
+		case "status-set": {
+			const { workspace } = findPane(workspaces, request.pane);
+			if (!workspace.status.has(request.key) && workspace.status.size >= MAX_STATUSES) {
+				throw new Error(`a workspace keeps at most ${MAX_STATUSES} status lines (verterm status clear <key>)`);
+			}
+			workspaces.setStatus(workspace, request.key, request.text);
+			return {};
+		}
+		case "status-clear": {
+			const { workspace } = findPane(workspaces, request.pane);
+			workspaces.setStatus(workspace, request.key, null);
+			return {};
+		}
+	}
+}

@@ -11,6 +11,7 @@ import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
 import { toggleSettings } from "./settings";
 import { runSmoke } from "./smoke";
+import { serveControl } from "./control";
 import { applyTheme } from "./theme";
 import { setupUsage } from "./usage";
 import { startWatcher } from "./watcher";
@@ -96,6 +97,8 @@ async function main() {
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
 	});
+	// The `verterm` command's requests (src/bun/control.ts).
+	serveControl(workspaces);
 
 	const current = () => workspaces.current;
 	const layout = () => current().layout;

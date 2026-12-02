@@ -18,6 +18,8 @@ import { defaultShell, spawnPty, type PtySession } from "./pty";
 import { tildePath, type RootRegistry } from "./roots";
 
 export interface TerminalSocketData {
+	/** The view's id for the tab (its saved text's id), handed to the shell as VERTERM_PANE_ID; null if it gave none. */
+	pane: string | null;
 	cols: number;
 	rows: number;
 	cwd: string;
@@ -82,8 +84,8 @@ const clamp = (value: number, min: number, max: number, fallback: number) =>
 const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
-export function terminalSocketData(cwd: string, cols: unknown, rows: unknown): TerminalSocketData {
-	return { cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false };
+export function terminalSocketData(cwd: string, cols: unknown, rows: unknown, pane: string | null = null): TerminalSocketData {
+	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false };
 }
 
 function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -128,15 +130,17 @@ function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): R
 	return kept;
 }
 
-function shellEnvironment(): Record<string, string> {
+function shellEnvironment(extra: Record<string, string>): Record<string, string> {
 	const env = withoutClaudeSessionMarkers(process.env);
-	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "verTerm" };
+	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "verTerm", ...extra };
 }
 
 export function terminalSocketHandler(
 	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
+	/** More variables for the shell of the tab `pane` (the `verterm` command's, see src/bun/control.ts). */
+	extraEnv: (pane: string | null, env: Record<string, string | undefined>) => Record<string, string> = () => ({}),
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -298,7 +302,7 @@ export function terminalSocketHandler(
 					cwd: socket.data.cwd,
 					cols: socket.data.cols,
 					rows: socket.data.rows,
-					env: shellEnvironment(),
+					env: shellEnvironment(extraEnv(socket.data.pane, process.env)),
 				});
 				if (socket.data.closed) {
 					session.kill();

@@ -403,7 +403,7 @@ export function createTerminalTab(
 			if (unsavedOutput) void view.saveScrollback();
 		}, SCROLLBACK_SAVE_MS);
 
-		socket = files.ptySocket(term.cols, term.rows, startDirectory);
+		socket = files.ptySocket(term.cols, term.rows, startDirectory, scrollbackId);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
 				const message = JSON.parse(event.data) as TerminalServerMessage;

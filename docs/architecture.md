@@ -7,6 +7,7 @@
 
 - 画面は、メインプロセスが `127.0.0.1` の空きポートで立てるサーバーから配信します。ファイルの中身と PTY の入出力も、同じサーバーの HTTP と WebSocket で運びます。2つの OS で同じ経路を通すためです。
 - サーバーは起動ごとの乱数トークンを要求し、Host ヘッダーと Origin ヘッダーも確かめます。トークンは読み込み直後にページの URL から消し、ページには Referrer を送らない指定と、スクリプトをアプリ自身のものに限る CSP を付けています。
+- `verterm` コマンドの受け口（`/control`）は、画面用のトークンとは別の鍵を使います。鍵はターミナルのシェルに環境変数で渡すだけで、要求は画面が問い合わせて受け取り、実行して答えます（`src/bun/control.ts`、`src/mainview/control.ts`。[features.md](features.md#スクリプトからの操作verterm-コマンド)）。
 - Markdown の中の HTML は、許可したタグと属性だけを残します（`id`、`name`、`style`、イベントハンドラー、`javascript:` などのリンクは残しません）。プレビューはアプリの API と同じオリジンで動くためです。
 - 読み書きできるのは、起動時のフォルダー、フォルダー選択ダイアログで選んだフォルダー、前回のセッションから復元したワークスペースのフォルダー、ターミナルで `cd` した先（git リポジトリの中なら、そのリポジトリの最上位）の中だけです。
 - ターミナルの描画は、cmux が使うネイティブの libghostty ではありません。ネイティブ版は macOS 専用で、WebView の中に置けないためです。エスケープシーケンスの解釈は Ghostty と同じコードで、描画は Canvas です。
@@ -23,6 +24,7 @@ src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
+src/shared/control.ts    verterm コマンドの要求と答えの型、要求の確かめ方
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定とセッションの読み書き
@@ -43,6 +45,7 @@ src/bun/                 メインプロセス（Bun）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
+  control.ts             verterm コマンド（~/.verterm/bin に書き出す）と、その受け口
   osc.ts                 通知とフォルダー変更のエスケープシーケンスの検出
   locale.ts              シェルの文字コード（UTF-8）と、出力を文字の境界で区切る処理
   process-info.ts        実行中のコマンド、フォルダー、ポートの取得
@@ -64,6 +67,7 @@ src/mainview/            画面（WebView）
   settings/              設定の画面（ページの定義、入力部品、ウィンドウ）
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
+  control.ts             verterm コマンドの要求を実行して答える
   usage.ts               使用量のパネル
   findbar.ts             検索欄（プレビュー用のファイル内検索と、ターミナル内の検索で共有）
   overlay.ts             トースト、右クリックメニュー

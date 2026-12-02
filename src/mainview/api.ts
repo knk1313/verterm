@@ -19,6 +19,7 @@ import type {
 	UsageProvider,
 } from "../shared/config";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
+import type { ControlReply, ControlRequest } from "../shared/control";
 import type { CompositionEnding } from "./terminal-input";
 
 // The token arrives in the page's URL. It is taken out of the address at once
@@ -73,8 +74,8 @@ export interface RootApi {
 	fileUrl(path: string): string;
 	fileBytes(path: string): Promise<Uint8Array>;
 	info(): Promise<RootInfo>;
-	/** `cwd`: absolute directory to start the shell in (default: the root). */
-	ptySocket(cols: number, rows: number, cwd?: string | null): WebSocket;
+	/** `cwd`: absolute directory to start the shell in (default: the root). `pane`: the tab's id, handed to the shell (VERTERM_PANE_ID). */
+	ptySocket(cols: number, rows: number, cwd?: string | null, pane?: string | null): WebSocket;
 	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk. */
 	writeText(path: string, text: string, mtimeMs?: number): Promise<{ mtimeMs: number }>;
 	/** Make a new file with these bytes. Fails if something is there already (never overwrites). */
@@ -150,6 +151,9 @@ export const api = {
 	trustFolderLayout: async (rootId: string, hash: string) => (await request<{ trusted: boolean }>("/api/folder-layout/trust", {}, post({ root: rootId, hash }))).trusted,
 	saveFolderLayout: (rootId: string, target: FolderLayoutSource, layout: FolderLayoutSpec) =>
 		request<{ ok: true }>("/api/folder-layout/save", {}, post({ root: rootId, target, layout })),
+	/** The `verterm` command's next request (a long poll: null after a while without one). */
+	controlNext: () => request<{ id: number; request: ControlRequest } | null>("/api/control/next"),
+	controlReply: (id: number, reply: ControlReply) => request<{ taken: boolean }>("/api/control/reply", {}, post({ id, reply })),
 	smokeFolderLayout: (text: string | null, remove = false) => request<{ root?: RootInfo }>("/api/smoke/folder-layout", {}, post({ text, remove })),
 	session: async () => (await request<{ session: RestoredSession | null }>("/api/session")).session,
 	/** Persist the layout. `keepalive` lets the request outlive a closing window. */
@@ -240,9 +244,10 @@ export const api = {
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
 			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
 			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),
-			ptySocket(cols, rows, cwd) {
+			ptySocket(cols, rows, cwd, pane) {
 				const params: Record<string, string | number> = { root, cols, rows };
 				if (cwd) params.cwd = cwd;
+				if (pane) params.pane = pane;
 				const url = new URL(apiUrl("/ws/pty", params), location.href);
 				url.protocol = "ws:";
 				const socket = new WebSocket(url);

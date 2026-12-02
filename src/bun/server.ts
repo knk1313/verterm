@@ -39,6 +39,8 @@ import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+import type { ControlHub } from "./control";
+import { PANE_ID } from "../shared/control";
 
 export interface ServerOptions {
 	config: VertermConfig;
@@ -76,6 +78,9 @@ export interface ServerOptions {
 	saveProjects: (workspaces: SessionState["workspaces"]) => void;
 	/** Terminal text kept between launches (used only while session.restoreScrollback is on). */
 	scrollback: ScrollbackStore;
+	/** The `verterm` command's door (src/bun/control.ts), and the folder that holds the command. */
+	control: ControlHub;
+	cliDir: string;
 }
 
 const json = (value: unknown, status = 200) =>
@@ -459,6 +464,17 @@ export function startServer(options: ServerOptions) {
 				return json(saved ?? { text: null, savedAt: null });
 			}
 
+			case "/api/control/next": {
+				// The view's long poll for the `verterm` command's next request.
+				return json(await options.control.next());
+			}
+
+			case "/api/control/reply": {
+				if (!isPost) return fail(405, "method not allowed");
+				const body = (await request.json()) as { id?: unknown; reply?: unknown } | null;
+				return json({ taken: options.control.reply(body?.id, body?.reply) });
+			}
+
 			case "/api/unsaved": {
 				if (request.method !== "PUT") return fail(405, "method not allowed");
 				const body = (await request.json()) as { titles?: unknown };
@@ -693,6 +709,8 @@ export function startServer(options: ServerOptions) {
 		return null;
 	};
 
+	// The port the `verterm` command calls, known once the server listens (shells start after that).
+	let controlPort = 0;
 	const server = Bun.serve<TerminalSocketData>({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -703,6 +721,8 @@ export function startServer(options: ServerOptions) {
 				return fail(403, "bad host");
 			}
 			const { pathname, searchParams } = url;
+			// The `verterm` command: its own key, never the page's token (src/bun/control.ts).
+			if (pathname === "/control") return options.control.handle(request);
 			const guarded = pathname.startsWith("/api/") || pathname.startsWith("/ws/");
 			if (!guarded) {
 				if (request.method !== "GET") return fail(405, "method not allowed");
@@ -724,7 +744,8 @@ export function startServer(options: ServerOptions) {
 					(wanted && isDirectory(wanted) ? wanted : null) ??
 					roots.resolve(searchParams.get("root"), "") ??
 					roots.path(firstRoot)!;
-				const data = terminalSocketData(cwd, searchParams.get("cols"), searchParams.get("rows"));
+				const pane = searchParams.get("pane");
+				const data = terminalSocketData(cwd, searchParams.get("cols"), searchParams.get("rows"), pane && PANE_ID.test(pane) ? pane : null);
 				return srv.upgrade(request, { data }) ? undefined : fail(400, "websocket upgrade failed");
 			}
 
@@ -735,9 +756,20 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke),
+		websocket: terminalSocketHandler(config, roots, options.smoke, (pane, env) => {
+			const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+			const delimiter = process.platform === "win32" ? ";" : ":";
+			return {
+				VERTERM_CONTROL: `http://127.0.0.1:${controlPort}/control`,
+				VERTERM_CONTROL_KEY: options.control.key,
+				VERTERM_BUN: process.execPath,
+				...(pane ? { VERTERM_PANE_ID: pane } : {}),
+				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
+			};
+		}),
 	});
 
+	controlPort = server.port ?? 0;
 	return {
 		port: server.port,
 		url: `http://127.0.0.1:${server.port}/?t=${options.token}`,

@@ -3544,6 +3544,59 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; OSC 777 (title + body) and OSC 99 notify, OSC 9;4 progress does not; `exit` closed the tab";
 	});
 
+	await check("control", async () => {
+		// The `verterm` command (src/bun/control.ts), run in a terminal as a script would.
+		// Its output is checked by sums, so a match means the command ran (the typed line has none).
+		const { workspace } = workspaces.create(boot.root);
+		const terminalsOf = () => workspaces.terminals(workspace);
+		try {
+			const [shell] = terminalsOf();
+			await withTimeout(shell!.whenReady, 30_000, "terminal ready");
+			// A page cannot call it: it has no key (the page's token is not the key), and a page's request carries an Origin.
+			const fromPage = await fetch("/control", { method: "POST", headers: { "content-type": "application/json" }, body: '{"op":"list"}' });
+			expect(fromPage.status === 403 || fromPage.status === 401, `a request from the page got ${fromPage.status}`);
+
+			shell!.send(
+				isWindows
+					? `verterm status set smoke ("CTRL_" + (1+1)); verterm list --json; Write-Output ("PANE_" + $env:VERTERM_PANE_ID); Write-Output ("LISTED_" + (2+2))\r`
+					: `verterm status set smoke CTRL_$((1+1)); verterm list --json; echo PANE_$VERTERM_PANE_ID; echo LISTED_$((2+2))\r`,
+			);
+			await until("the commands ran", () => (shell!.output().includes("LISTED_4") ? true : null));
+			const out = shell!.output();
+			expect(out.includes(`PANE_${shell!.scrollbackId}`), "VERTERM_PANE_ID is not the tab's id");
+			expect(out.includes(`"id": "${shell!.scrollbackId}"`), "verterm list does not show the pane");
+			await until("the status line", () => (workspace.status.get("smoke") === "CTRL_2" ? true : null));
+			await sleep(200);
+			const shown = [...document.querySelectorAll(".workspace-meta.script-status")].map((el) => el.textContent);
+			expect(shown.includes("CTRL_2"), `the sidebar shows ${JSON.stringify(shown)}`);
+			await shot("control-status");
+
+			// Split beside the shell, with a command; then type into the new pane from the first.
+			shell!.send(isWindows ? "verterm split right\r" : "verterm split right --cmd 'echo SPLIT_$((2+3))'\r");
+			const added = await until("the new pane", () => terminalsOf().find((view) => view !== shell));
+			await withTimeout(added.whenReady, 30_000, "new pane ready");
+			expect(workspace.layout.paneCount === 2, `split gave ${workspace.layout.paneCount} pane(s)`);
+			if (!isWindows) await until("the split's command ran", () => (added.output().includes("SPLIT_5") ? true : null));
+			// No double quotes: PowerShell hands the text to verterm.cmd, and cmd.exe would garble them.
+			const typed = isWindows ? "Write-Output SENT_$(4+4)" : "echo SENT_$((4+4))";
+			shell!.send(`verterm send --pane ${added.scrollbackId} '${typed}'; verterm send-key --pane ${added.scrollbackId} enter\r`);
+			await until("typed into the other pane", () => (added.output().includes("SENT_8") ? true : null));
+
+			// A notice, and a cleared status; a wrong pane is refused with a reason.
+			workspaces.notifications.forget(() => true);
+			shell!.send(`verterm notify --title T --body smoke-control; verterm status clear smoke; verterm send --pane ${"0".repeat(32)} x; ${isWindows ? 'Write-Output ("CODE_" + $LASTEXITCODE)' : "echo CODE_$?"}\r`);
+			await until("the refusal", () => (shell!.output().includes("CODE_1") ? true : null));
+			expect(shell!.output().includes("no pane"), "a wrong pane was not refused with a reason");
+			const notice = workspaces.notifications.notices.find((each) => each.owner === workspace && each.body === "smoke-control");
+			expect(notice?.title === "T", `the notice is ${JSON.stringify(notice && { title: notice.title, body: notice.body })}`);
+			expect(!workspace.status.has("smoke"), "status clear left the line");
+		} finally {
+			workspaces.close(workspace);
+			workspaces.switchTo(first);
+		}
+		return "verterm status, list, split (with its command on POSIX), send and send-key to another pane, notify, and a refused wrong pane all work from a shell; VERTERM_PANE_ID names the tab; the page itself is turned away";
+	});
+
 	await check("browser", async () => {
 		workspaces.switchTo(first);
 		const urlIn = (tab: { state?: () => unknown }) => (tab.state?.() as { url?: string } | null)?.url;
