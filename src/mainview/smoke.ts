@@ -2287,7 +2287,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(boot.configError === null, `smoke run reports a config problem: ${boot.configError}`);
 		// Smoke runs show sample data: they never report (or touch) the user's Claude Code settings.
 		const hooks = await api.agentHooks();
-		expect(hooks.claude === false && hooks.codex === false, `agent hooks report the user's own Claude Code / Codex settings in a smoke run: ${JSON.stringify(hooks)}`);
+		expect(hooks.claude === false && hooks.codex === false && hooks.opencode === false, `agent hooks report the user's own Claude Code / Codex / OpenCode settings in a smoke run: ${JSON.stringify(hooks)}`);
 		document.getElementById("btn-settings")!.click();
 		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
 		const field = (label: string) => panel.querySelector<HTMLInputElement>(`input[type="text"][aria-label="${label}"], input[type="number"][aria-label="${label}"]`)!;
@@ -3267,6 +3267,72 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
 		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+	});
+
+	await check("opencode-state", async () => {
+		expect(second, "no second workspace");
+		// The plugin runs the hook script, which is POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (the agent hook is a shell script)";
+		const { workspace, terminal: shell } = second;
+		const result = await api.smokeOpencodePlugin();
+		expect(result.registered, "the plugin written is not recognised as registered");
+		workspaces.notifications.forget(() => true);
+		workspaces.switchTo(first);
+		const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
+		const tail = () => JSON.stringify(shell.output().slice(-300));
+		// What OpenCode does with the plugin, in the terminal OpenCode would run in (the plugin's
+		// server is a child of OpenCode's screen with --standalone): a turn with a permission
+		// asked, and a subagent that finishes first.
+		shell.send(`${quote(result.bun)} ${quote(result.runner)} ${quote(result.file)}\r`);
+		const state = (wanted: string) =>
+			until(`OpenCode reports ${wanted}`, () => (shell.status?.agentState?.agent === "opencode" && shell.status.agentState.state === wanted ? true : null), 15_000).catch((error: Error) => {
+				throw new Error(`${error.message} (state ${JSON.stringify(shell.status?.agentState)}, terminal: ${tail()})`);
+			});
+		await state("running");
+		await state("waiting");
+		const row = await until("the sidebar shows OpenCode's state", () => {
+			const texts = [...document.querySelectorAll(".workspace:not(.active) .workspace-meta.status")].map((each) => each.textContent ?? "");
+			return texts.find((text) => text.includes("OpenCode · 入力待ち")) ?? null;
+		});
+		const notice = await until("a notice that OpenCode waits", () => workspaces.notifications.latestUnread(workspace));
+		expect(notice.body === "OpenCode が入力を待っています", `notice: ${notice.body}`);
+		await state("running");
+		await state("done");
+		// The subagent's session ended at step 5, the turn at step 6: "done" only after the turn.
+		expect(shell.output().includes("STEP 6"), `"done" came before the turn ended: ${tail()}`);
+		await until("the runner finished", () => (shell.output().includes("CLEANED") ? true : null), 20_000);
+		expect(shell.output().includes("SUBSCRIBED true"), `the plugin did not ask for every event it handles: ${tail()}`);
+		await until("cleared back at the prompt", () => (shell.status?.agentState === null ? true : null), 15_000);
+		// Without a terminal, as in OpenCode's shared background server: the plugin's reports must not
+		// reach the pane an ancestor of it runs in. python3 stands in for setsid (not on macOS).
+		const detached = await api.smokeOpencodePlugin();
+		const setsid = "import os,subprocess,sys; pid=os.fork(); (os.setsid(), os._exit(subprocess.run(sys.argv[1:]).returncode)) if pid==0 else os.waitpid(pid,0)";
+		// Watched while it runs: any OpenCode state on the pane is a report that got through.
+		const seen: string[] = [];
+		const watch = setInterval(() => {
+			const reported = shell.status?.agentState;
+			if (reported?.agent === "opencode") seen.push(reported.state);
+		}, 50);
+		shell.send(
+			`echo detached-''start; if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
+		);
+		const python = await until("the detached run ended or python3 is missing", () => (tail().includes("detached-ran") ? "yes" : tail().includes("no-python3") ? "no" : null), 20_000).finally(() =>
+			clearInterval(watch),
+		);
+		let detachedChecked = "a run without a terminal not checked (no python3)";
+		if (python === "yes") {
+			// This run's output only (the first run printed the same words): from the marker echoed before it.
+			const out = shell.output();
+			const run = out.slice(out.lastIndexOf("detached-start"));
+			expect(
+				run.startsWith("detached-start") && run.includes("SUBSCRIBED true") && run.includes("CLEANED") && run.lastIndexOf("detached-ran") > run.lastIndexOf("CLEANED"),
+				`the run without a terminal did not finish: ${tail()}`,
+			);
+			expect(seen.length === 0, `a plugin without a terminal reported to the pane: ${JSON.stringify([...new Set(seen)])}`);
+			detachedChecked = "nothing reported without a terminal";
+		}
+		workspaces.notifications.forget(() => true);
+		return `plugin registered, asks for all 8 events it handles; running -> waiting ("${row}", notice) -> running -> done after the subagent and the turn ended; ${detachedChecked}`;
 	});
 
 	await check("notifications", async () => {

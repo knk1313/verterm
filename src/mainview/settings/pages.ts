@@ -137,6 +137,7 @@ export const PAGES: Page[] = [
 			},
 			{ label: "Claude Code の状態", hint: "~/.claude/settings.json にフックを追加します。", kind: "hooks", agent: "claude" },
 			{ label: "Codex CLI の状態", hint: "登録したら、Codex の /hooks で verTerm のフックを許可してください。", kind: "hooks", agent: "codex" },
+			{ label: "OpenCode の状態", hint: "~/.config/opencode/plugins に verterm.js を置きます。lca と、--standalone で開いた OpenCode で出ます。", kind: "hooks", agent: "opencode" },
 			{ label: "デスクトップ通知", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},
