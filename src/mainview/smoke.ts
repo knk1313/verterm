@@ -1846,12 +1846,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		terminal.send(isWindows ? `echo "tbafter$(6*7)"\r` : `echo tbafter$((6*7))\r`);
 		await until("output after the gap", () => terminal.output().includes("tbafter42"), 30_000);
 		// The notice is in the terminal's buffer (read by the terminal's find, scrollback included).
-		const noticed = await terminal.finder.search("表示が追いつかず、出力のうち");
+		// Find matches within one row, so the words looked for are short enough not to wrap in a narrow pane.
+		const noticed = await terminal.finder.search("表示が追いつかず");
 		terminal.finder.close();
+		const onScreen = terminal.screenText().split("\n").filter((line) => line.includes("[verTerm]")).join(" | ");
 		const reports = terminal.droppedReports().slice(before);
 		expect(reports.length === 1, `the gap was reported ${reports.length} times (expected once)`);
 		expect(reports[0]! > 0, "the report says nothing was dropped");
-		expect(noticed === 1, `the notice is in the terminal ${noticed} times (expected once)`);
+		expect(noticed === 1, `the notice is in the terminal ${noticed} times (expected once); on screen: ${onScreen || "none"}`);
 		// Messages are never dropped: the status sent while output was dropped arrived.
 		const slash = (path: string | null | undefined) => path?.replace(/\\/g, "/").replace(/\/$/, "");
 		const statuses = terminal.statusReports().filter((status) => !seenStatuses.has(status));
