@@ -332,8 +332,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const steps = Math.min(20, Math.floor(width / charWidth) - 10);
 		expect(steps >= 5, `terminal too narrow for the check (${width}px)`);
 		const wanted = () => Math.max(2, Math.floor(host.clientWidth / charWidth));
+		// Let a PTY size still pending from an earlier check go out first, so it
+		// is not counted as this drag's.
+		await sleep(250);
 		const before = terminal.resizeStats();
 		const started = performance.now();
+		let failed = false;
 		try {
 			for (let i = 1; i <= steps; i++) {
 				host.style.width = `${width - i * charWidth}px`;
@@ -348,14 +352,22 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(grid >= 1 && grid < steps, `the grid was resized ${grid} times for ${steps} widths (expected fewer, and at least once)`);
 			expect(pty === 1, `the PTY was told ${pty} sizes for one drag (expected 1, the last)`);
 			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told once (${after.cols}x${after.rows})`;
+		} catch (error) {
+			failed = true;
+			throw error;
 		} finally {
 			// Back to the pane's width, and let the PTY hear it before the next
-			// check (a failure here is reported, not swallowed).
+			// check. A failure here is reported, unless the check already failed
+			// (then that first failure is the one to see).
 			host.style.width = "";
 			const restoring = terminal.resizeStats();
 			const changes = restoring.cols !== wanted();
-			await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000);
-			if (changes) await until("the PTY told the restored size", () => terminal.resizeStats().pty > restoring.pty, 5_000);
+			try {
+				await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000);
+				if (changes) await until("the PTY told the restored size", () => terminal.resizeStats().pty > restoring.pty, 5_000);
+			} catch (error) {
+				if (!failed) throw error;
+			}
 		}
 	});
 
