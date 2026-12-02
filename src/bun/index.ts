@@ -7,6 +7,7 @@ import { BrowserWindow, PATHS, Utils } from "electrobun/main";
 import type { SmokeReport } from "../shared/config";
 import { version } from "../../package.json";
 import { installApplicationMenu } from "./menu";
+import { setDockIcon } from "./dock-icon";
 import { installQuitGuard, setUnsaved } from "./quit-guard";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
@@ -144,6 +145,9 @@ const mainWindow = new BrowserWindow({
 	// minimize / maximize / close buttons entirely.
 	titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
 });
+// The Dock shows Bun, not the bundle: give it the app's icon (src/bun/dock-icon.ts). Only an
+// installed app has one (a dev run's Bun has no Resources next to it).
+setDockIcon();
 floatWindowForSmoke();
 
 /**

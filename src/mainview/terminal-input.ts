@@ -309,7 +309,13 @@ export function attachTerminalInput(
 	const selection = (term as unknown as { selectionManager?: { copyToClipboard?: (text: string) => unknown } })
 		.selectionManager;
 	const copyToClipboard = selection?.copyToClipboard;
-	if (selection && copyToClipboard) selection.copyToClipboard = (text) => copyText(fixWideSpacing(text));
+	// A plain click counts as a selection there too (one cell, start = end), and copied the
+	// character under it: clicking into the terminal replaced what was on the clipboard, such
+	// as a screenshot about to be pasted. Only a real selection (more than one cell) is copied.
+	if (selection && copyToClipboard)
+		selection.copyToClipboard = (text) => {
+			if (term.hasSelection()) return copyText(fixWideSpacing(text));
+		};
 	// A blinking cursor in a terminal you are not typing into is just noise.
 	const onFocusChange = () => term.renderer?.setCursorBlink(paneFocused && inputFocused && cursorBlink);
 	const onFocus = () => {

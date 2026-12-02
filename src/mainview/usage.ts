@@ -68,7 +68,7 @@ function compactBarGroup(provider: UsageProvider, now: number): HTMLElement {
 	const lines = Math.max(1, provider.meters.length);
 	return h(
 		"div.usage-compact-row",
-		{ "data-provider": provider.id, title: provider.note ?? undefined },
+		{ "data-provider": provider.id, title: provider.note ?? provider.source ?? undefined },
 		h("span.usage-compact-name", { style: `grid-row: span ${lines}` }, providerLink(provider, SHORT_NAMES[provider.id])),
 		...(provider.meters.length > 0
 			? provider.meters.map((meter) =>
@@ -124,7 +124,7 @@ function compactPieGroup(provider: UsageProvider, now: number): HTMLElement {
 	const cells = Math.max(1, provider.meters.length);
 	return h(
 		"div.usage-compact-column",
-		{ "data-provider": provider.id, title: provider.note ?? undefined, style: `grid-column: span ${cells}` },
+		{ "data-provider": provider.id, title: provider.note ?? provider.source ?? undefined, style: `grid-column: span ${cells}` },
 		providerLink(provider, SHORT_NAMES[provider.id]),
 		...(provider.meters.length > 0
 			? provider.meters.map((meter) =>
@@ -143,7 +143,7 @@ function compactPieGroup(provider: UsageProvider, now: number): HTMLElement {
 function providerBlock(provider: UsageProvider, now: number, enableLimits: () => void): HTMLElement {
 	return h(
 		"div.usage-provider",
-		{ "data-provider": provider.id, title: provider.note ?? undefined },
+		{ "data-provider": provider.id, title: provider.note ?? provider.source ?? undefined },
 		h(
 			"div.usage-name",
 			null,
@@ -151,6 +151,7 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 			provider.plan ? h("span.usage-plan", null, provider.plan) : null,
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
+		provider.meters.length > 0 && provider.source ? h("div.usage-note.usage-source", null, provider.source) : null,
 		provider.canEnableLimits
 			? h(
 					"button.usage-enable",

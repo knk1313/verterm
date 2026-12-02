@@ -448,6 +448,8 @@ export interface UsageProvider {
 	meters: UsageMeter[];
 	/** Why there are no meters, or a caveat about them. */
 	note: string | null;
+	/** Where the meters come from, shown under them (Codex: which app's record, and when). */
+	source?: string;
 	/** Claude only: the status line hook that reports the plan's limits can be set up from the app. */
 	canEnableLimits?: boolean;
 }
