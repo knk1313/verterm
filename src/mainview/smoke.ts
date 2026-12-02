@@ -1309,6 +1309,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const typedMs = Math.round(performance.now() - typedAt);
 		const rescanned = terminal.finder.scanned();
 		const last = await terminal.finder.search("tfull42");
+		// Output while the box stays open: the kept text is dropped and the new line found.
+		terminal.send(isWindows ? `echo "tnew$(6*7)"\r` : `echo tnew$((6*7))\r`);
+		await until("a new line after the kept text", () => terminal.output().includes("tnew42"), 15_000);
+		const fresh = await terminal.finder.search("tnew42");
+		const reread = terminal.finder.scanned();
 		terminal.finder.close();
 		expect(none === 0 && more === 0, `found ${none} / ${more} matches for text that was never printed`);
 		expect(scanned >= boot.config.terminal.scrollback, `only ${scanned} lines were searched after printing ${lines}`);
@@ -1317,7 +1322,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(reader === "wasm", `the rows were read through ${reader}, not ghostty-web's WASM terminal (its internals changed?)`);
 		expect(rescanned === 0, `searching again with no output read ${rescanned} lines again`);
 		expect(last === 1, `the last line printed was found ${last} times on the kept text (expected 1)`);
-		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms (read through ${reader}), searched again with no output in ${typedMs} ms reading no line`;
+		expect(fresh === 1 && reread > 0, `after new output, "tnew42" was found ${fresh} times reading ${reread} lines (expected once, reading the rows again)`);
+		return `3 matches in the scrollback, next / previous wrap around, each scrolled into view and selected; "角検索" matched over six cells; ${alternate}; typing in the box does not reach the shell; each pane searches its own terminal; a full scrollback (${scanned} lines kept of ${lines} printed, setting ${boot.config.terminal.scrollback}) searched in ${fullMs} ms (read through ${reader}), searched again with no output in ${typedMs} ms reading no line; new output read again and found`;
 	});
 
 	await check("encoding", async () => {
