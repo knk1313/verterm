@@ -16,7 +16,7 @@
 | Claude の使用率（ステータスライン） | 登録できる | 未対応（トークン数だけ出る） |
 | タスクのキュー（Claude Code） | 使える | 未対応（フックとステータスラインが必要なため、ボタンを出さない） |
 | 直接打ち込んだプロンプトのモデルの判定（Claude Code） | 使える | 未対応（フックのスクリプトが POSIX のシェル。設定をオンにしても何もしない） |
-| アプリのアイコン | `assets/icon.iconset`（`scripts/make-icon.swift` で作り直せる。作り直しは macOS だけ） | `assets/icon-256.png`（ビルドで ICO に変換。256px より大きい PNG は変換できない） |
+| アプリのアイコン | `assets/icon.iconset`（`scripts/make-icon.swift` で作り直せる。作り直しは macOS だけ）。Dock に出るのはアプリの中の Bun のプロセスで、macOS はこれにアプリのアイコンを結び付けないため、起動時に `AppIcon.icns` を Dock のアイコンに設定する（`src/bun/dock-icon.ts`） | `assets/icon-256.png`（ビルドで ICO に変換。256px より大きい PNG は変換できない） |
 | ターミナルで実行したコマンドのマイク | `Info.plist` に使用目的（`NSMicrophoneUsageDescription`）を書き、macOS が許可を尋ねる（`scripts/mac-info-plist.mjs`。書かないと、マイクに触れたコマンドが強制終了される） | 何もしない（Windows の許可の仕組みはアプリの設定に依らない） |
 | 実行中アプリへの Ctrl+V | 制御文字としてアプリに渡す | OS標準の文字貼り付け |
 | TeX の自動ビルド | 使える（`/Library/TeX/texbin` を PATH に足す） | 確かめていない（MiKTeX や TeX Live のコマンドが PATH にあれば動く見込み） |

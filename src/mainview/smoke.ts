@@ -155,9 +155,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// macOS asks before a command run in the terminal uses the microphone only when the
 		// app says why in its Info.plist (scripts/mac-info-plist.mjs); without it the command is killed.
 		if (boot.platform !== "darwin") return `view loaded, workspace=${boot.root.path}`;
-		const { microphone, plist } = await api.smokeInfoPlist();
+		const { microphone, plist, dockIcon, icon } = await api.smokeInfoPlist();
 		expect(microphone, `the app's Info.plist (${plist}) has no NSMicrophoneUsageDescription`);
-		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used`;
+		// The Dock shows Bun, not the bundle: verTerm asks for the bundle's icon at launch (src/bun/dock-icon.ts).
+		// Whether AppKit then shows it is checked by eye only.
+		expect(dockIcon, `the Dock icon was not asked for from ${icon}`);
+		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used; Dock icon asked for`;
 	});
 
 	await check("startup", async () => {
@@ -553,6 +556,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			copied.includes("ime=日本語") && copy.defaultPrevented,
 			`copy gave ${copied.length} chars (handled=${copy.defaultPrevented}): ${JSON.stringify(copied.slice(-120))}`,
 		);
+		// A plain click on text is no selection: it must not copy the character under it over what
+		// is on the clipboard (a screenshot taken to be pasted here). A drag still copies.
+		const clipboardWrites = async (act: () => void) => {
+			const writeText = navigator.clipboard.writeText;
+			const exec = document.execCommand;
+			let writes = 0;
+			navigator.clipboard.writeText = async () => void writes++;
+			document.execCommand = (command: string, ...rest: [boolean?, string?]) => (command === "copy" && writes++, exec.call(document, command, ...rest));
+			try {
+				act();
+				await sleep(100);
+			} finally {
+				navigator.clipboard.writeText = writeText;
+				document.execCommand = exec;
+			}
+			return writes;
+		};
+		const clicked = await clipboardWrites(() => {
+			canvas.dispatchEvent(mouse("mousedown", area.left + 2, area.top + 2));
+			document.dispatchEvent(mouse("mouseup", area.left + 2, area.top + 2));
+		});
+		const dragged = await clipboardWrites(() => {
+			canvas.dispatchEvent(mouse("mousedown", area.left + 2, area.top + 2));
+			canvas.dispatchEvent(mouse("mousemove", area.right - 4, area.top + 2));
+			document.dispatchEvent(mouse("mouseup", area.right - 4, area.top + 2));
+		});
+		expect(clicked === 0 && dragged > 0, `a click copied ${clicked} times and a drag ${dragged} times (a click must not, a drag must)`);
 		// A synthetic keydown cannot invoke the OS/WebView paste command. In
 		// particular, Shift+V on Linux could be inserted into the next shell command.
 		const clipboard = new DataTransfer();
@@ -1911,6 +1941,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const bars = panel.querySelectorAll<HTMLElement>(".usage-fill");
 		expect(bars.length >= 3 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
 		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
+		// Codex's meters are the last record of whichever Codex wrote it: where and when is shown under them.
+		const source = panel.querySelector('[data-provider="openai"] .usage-source')?.textContent ?? "";
+		expect(/^Codex アプリの \d+\/\d+ \d+:\d\d の記録$/.test(source), `the Codex record's source reads ${JSON.stringify(source)}`);
+		await shot("usage-open");
+		// Read from a real-shaped log: the desktop app's session (originator), the record's time, its 30-day window.
+		const { provider: fromLog, at } = await api.smokeCodexUsage();
+		const recorded = new Date(at);
+		const want = `Codex アプリの ${recorded.getMonth() + 1}/${recorded.getDate()} ${recorded.getHours()}:${String(recorded.getMinutes()).padStart(2, "0")} の記録`;
+		expect(
+			fromLog.source === want && fromLog.plan === "free" && fromLog.meters.length === 1 && fromLog.meters[0]!.label === "30日" && fromLog.meters[0]!.usedPercent === 1,
+			`Codex's usage read from a log: ${JSON.stringify(fromLog)} (source wanted ${JSON.stringify(want)})`,
+		);
 		const sidebarEl = document.getElementById("sidebar")!;
 		expect(panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "usage panel is cut off");
 

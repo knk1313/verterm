@@ -12,7 +12,7 @@
 
 import type { UsageReport } from "../../shared/config";
 import { claude, registerClaudeStatusLine } from "./claude";
-import { codex } from "./codex";
+import { codex, codexNote } from "./codex";
 import { copilot } from "./copilot";
 import { DAY, HOUR } from "./logs";
 
@@ -27,7 +27,8 @@ function demo(now: number): UsageReport {
 				{ label: "5時間", usedPercent: 46, detail: "46%", resetsAt: now + 1.6 * HOUR },
 				{ label: "7日", usedPercent: 18, detail: "18%", resetsAt: now + 3.1 * DAY },
 			] },
-			{ id: "openai", name: "OpenAI Codex", plan: "plus", note: null, meters: [
+			// Recorded by another Codex (the desktop app), as on a machine where Codex never ran in verTerm.
+			{ id: "openai", name: "OpenAI Codex", plan: "plus", note: null, source: codexNote({ at: now - 2 * HOUR, originator: "codex_work_desktop" }), meters: [
 				{ label: "5時間", usedPercent: 34, detail: "34%", resetsAt: now + 2.4 * HOUR },
 				{ label: "7日", usedPercent: 12, detail: "12%", resetsAt: now + 4.2 * DAY },
 			] },
