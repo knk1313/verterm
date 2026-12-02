@@ -1753,6 +1753,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const fast = readRows(testTerm);
 			expect(fast.fast, "a fresh terminal was not read through ghostty-web's WASM terminal");
 			expect(fast.texts[0] === "row 0 全角 ασ", `the first row read as ${JSON.stringify(fast.texts[0])}`);
+			// Internals that cannot be used (a function missing): the public API this
+			// time only. The terminal is seen through a stand-in whose WASM terminal
+			// hides one function while `hide` is on; its buffer is the real one.
+			let hide = true;
+			const realWasm = (testTerm as unknown as { wasmTerm: object }).wasmTerm;
+			const wasmView = new Proxy(realWasm, {
+				get(target, key) {
+					const value: unknown = Reflect.get(target, key);
+					if (key === "exports" && hide) return { ...(value as object), ghostty_terminal_get_scrollback_line: undefined };
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const standIn = { buffer: testTerm.buffer, cols: testTerm.cols, rows: testTerm.rows, wasmTerm: wasmView } as unknown as Terminal;
+			const missing = readRows(standIn);
+			expect(!missing.fast && missing.texts.join("\n") === fast.texts.join("\n"), "without the internals, the public API did not give the same text");
+			hide = false;
+			expect(readRows(standIn).fast, "a read without the internals switched the terminal to the public API for good");
 			// Stand in for a ghostty-web whose public API reads the first row differently.
 			const buffer = testTerm.buffer.active;
 			const getLine = buffer.getLine.bind(buffer);
@@ -1773,7 +1790,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			testTerm.dispose();
 			host.remove();
 		}
-		return "a terminal whose public API reads a row differently is read through the public API from then on; other terminals keep the fast reading";
+		return "without the internals, one read goes through the public API with the same text; a terminal whose public API reads a row differently is read through it from then on; other terminals keep the fast reading";
 	});
 
 	await check("terminal-links", async () => {

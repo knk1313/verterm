@@ -13,11 +13,12 @@
 // 10,000 lines of 200 columns). So the rows' text is kept while nothing has
 // been written to the terminal: typing more of the query reads nothing again.
 // And the text is read straight from ghostty-web's WASM terminal, one row at a
-// time into one buffer (about twice as fast). That uses the package's
-// internals; the result is compared with the public API on a few rows each
-// time, and on any difference (or if the internals are gone) the public API
-// is used from then on. Rows that contain the query are read again through the
-// public API for the cells of each match. (#83)
+// time into one buffer (several times as fast). That uses the package's
+// internals; the result is compared with the public API on some rows each
+// time, and on a difference that terminal is read through the public API from
+// then on. If the internals cannot be used (missing, or a read fails), only
+// that read goes through the public API. Rows that contain the query are read
+// again through the public API for the cells of each match. (#83)
 //
 // The current match is shown as the terminal's selection (so ⌘C copies it).
 // ghostty-web 0.4.0's public select(column, row, length) counts rows from the
@@ -199,8 +200,9 @@ function sampleRows(length: number, rows: number): number[] {
 /**
  * Every row's text (folded, trailing spaces dropped), and how it was read:
  * through the WASM terminal when that gives the same text as the public API on
- * the rows sampleRows() picks; otherwise through the public API, and for this
- * terminal from then on.
+ * the rows sampleRows() picks. On a difference, through the public API, and for
+ * this terminal from then on; if the internals cannot be used, through the
+ * public API this time only.
  *
  * The two agree by construction for ghostty-web 0.4.0: its getChars() is the
  * cell's codepoint alone (a cluster's other codepoints are not added), as
