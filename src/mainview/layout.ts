@@ -31,6 +31,11 @@ export interface TabView {
 	closeWarning?(): string | null;
 	el: HTMLElement;
 	onShow?(): void;
+	/**
+	 * The tab was on screen and still is, but the panes were rearranged around
+	 * it (a split, a pane closed). Without it, onShow is called instead.
+	 */
+	onRelayout?(): void;
 	/** The tab stopped being visible (another tab or workspace is in front). */
 	onHide?(): void;
 	/** Open the tab's find UI. */
@@ -880,6 +885,16 @@ export class PaneLayout {
 
 	/** Rebuild the DOM tree from the layout tree (pane elements are reused). */
 	private render() {
+		// Which tabs are on screen now, before the tree is rebuilt: only those
+		// may skip onShow afterwards. A tab new to the screen (a new pane's, or
+		// one moved in from behind another) still gets onShow.
+		const wasShown = new Set<TabView>();
+		if (this.onScreen) {
+			for (const pane of this.panes()) {
+				const view = pane.active?.view;
+				if (view?.el.isConnected && view.el.offsetWidth > 0) wasShown.add(view);
+			}
+		}
 		const build = (node: LayoutNode): HTMLElement => {
 			if (node.type === "pane") {
 				node.el.style.flex = "";
@@ -907,7 +922,16 @@ export class PaneLayout {
 		top.style.flex = "1 1 0";
 		this.el.replaceChildren(top);
 		this.markFocus();
-		if (this.onScreen) for (const pane of this.panes()) pane.active?.view.onShow?.();
+		// A front tab that was already on screen (a split adds a pane, a closed
+		// pane takes its tabs with it) only refits rather than repainting every
+		// cell, which with several panes made each split and close stall (#72).
+		if (this.onScreen) {
+			for (const pane of this.panes()) {
+				const view = pane.active?.view;
+				if (view && wasShown.has(view) && view.onRelayout) view.onRelayout();
+				else view?.onShow?.();
+			}
+		}
 	}
 
 	private resizer(split: Split, apply: () => void): HTMLElement {
