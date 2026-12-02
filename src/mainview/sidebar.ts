@@ -73,6 +73,8 @@ function workspaceRow(
 	const rest = present(
 		notice ? status : null,
 		notice || status ? branch : null,
+		// What programs set with `verterm status set` (src/mainview/control.ts), in the order set.
+		...[...workspace.status].map(([key, text]) => h("span.workspace-meta.script-status", { title: `${key}: ${text}` }, h("span.workspace-text", null, text))),
 		h("span.workspace-meta.cwd", null, activity.cwd ?? workspace.root.display),
 		...activity.ports.map((port) =>
 			h("button.chip", { title: `http://localhost:${port} を内蔵ブラウザーで開く`, onClick: stop(() => hooks.openBrowser(`http://localhost:${port}`)) }, `:${port}`),

@@ -179,8 +179,10 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 			if (!stat.isFile()) return { text: null, error: ".verterm/layout.json がファイルではありません" };
 			if (stat.size > MAX_FILE_BYTES) return { text: null, error: ".verterm/layout.json が大きすぎます（64KB まで）" };
 			return { text: readFileSync(path, "utf8"), error: null };
-		} catch {
-			return { text: null, error: null };
+		} catch (error) {
+			// Only a missing file is "no file": one that is there but cannot be read must not be replaced by a save.
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return { text: null, error: null };
+			return { text: null, error: `.verterm/layout.json を読めません（${(error as NodeJS.ErrnoException).code ?? String(error)}）` };
 		}
 	};
 

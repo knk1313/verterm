@@ -163,6 +163,8 @@ body.mac .titlebar { height: 38px; }
 /* Beside the folder, the branch keeps its name readable (up to half the line); the folder gives way first. */
 .workspace-line > .branch:not(:only-child) { flex: 0 0 auto; max-width: 50%; }
 .workspace-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A line a program set with `verterm status set`: never pushes the folder off the row. */
+.workspace-meta.script-status { flex-shrink: 1; min-width: 0; max-width: 60%; }
 .workspace-icon { display: grid; place-items: center; flex: none; }
 .workspace-icon svg { width: 11px; height: 11px; }
 .workspace-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }

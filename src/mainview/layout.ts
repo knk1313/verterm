@@ -524,6 +524,18 @@ export class PaneLayout {
 		this.splitWith(direction, () => this.newTerminal());
 	}
 
+	/**
+	 * Split the pane holding `view` (the `verterm split` command): the new pane starts with a
+	 * fresh terminal, returned. null if `view` is not in this layout.
+	 */
+	splitBeside(view: TabView, direction: "row" | "column"): TabView | null {
+		const pane = this.paneOf(view);
+		if (!pane) return null;
+		this.focused = pane;
+		this.split(direction);
+		return this.activeView;
+	}
+
 	private splitWith(direction: "row" | "column", fill: () => void) {
 		const target = this.focused;
 		const rect = target.el.getBoundingClientRect();
