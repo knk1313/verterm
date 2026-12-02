@@ -77,6 +77,7 @@ src/mainview/            画面（WebView）
   terminal-input.ts      ターミナルのキー入力と日本語入力
   terminal-glyphs.ts     全角の文字を2セルの中央に描く（変換中の文字と共通）
   terminal-render.ts     ターミナルを変化があったときだけ描く
+  settle.ts              大きさが変わり続ける間の処理を間引き、落ち着いた最後の値で動かす
   terminal-mouse.ts      ホイールと左ボタンのドラッグを、マウス報告としてプログラムに送る
   terminal-links.ts      ターミナルに出たパスのリンク
   terminal-search.ts     ターミナルの画面とスクロールバックの検索

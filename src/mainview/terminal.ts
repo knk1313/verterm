@@ -21,12 +21,17 @@ import { driveRendering, type RenderDriver } from "./terminal-render";
 import { TaskQueue } from "./task-queue";
 import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
+import { debounce, throttle } from "./settle";
 import { onTextScale, textScale } from "./zoom";
 
 let wasmReady: Promise<void> | null = null;
 
 /** How often a terminal with new output keeps its text (session.restoreScrollback). */
 const SCROLLBACK_SAVE_MS = 5000;
+/** While a size keeps changing, the grid is refitted at most this often. */
+const REFIT_MS = 50;
+/** The PTY is told the new size once it has not changed for this long. */
+const PTY_RESIZE_MS = 100;
 /**
  * ghostty-web's `scrollback` is not a line count but a size in bytes (Ghostty's
  * scrollback-limit): the default 10000 kept only about 1100 lines at 80
@@ -76,6 +81,8 @@ export interface TerminalTab extends TabView {
 	hooked(): { render: boolean; readsOnce: boolean; recolor: boolean; copy: boolean; cursorBlink: boolean; wideGlyphs: boolean };
 	/** Frames drawn and screen reads made by the renderer so far (for tests; see terminal-render.ts). */
 	renderStats(): { frames: number; reads: number } | null;
+	/** The grid size, and how many times the grid and the PTY were resized (for tests). */
+	resizeStats(): { cols: number; rows: number; grid: number; pty: number };
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
@@ -228,10 +235,24 @@ export function createTerminalTab(
 		return true;
 	};
 
-	// Refit in the observer itself (it already runs once per frame, after
-	// layout). Deferring to requestAnimationFrame lost the refit whenever
-	// frames were not being produced, e.g. while the window was covered.
-	const observer = new ResizeObserver(() => refit());
+	// The observer fires every frame while a window edge or a pane divider is
+	// dragged, and each resize reflows the whole scrollback (tens of ms with a
+	// long one). So it refits at once on the first change, then at most once
+	// per REFIT_MS; the last size is always applied (see settle.ts for why
+	// this uses timers and not requestAnimationFrame). Direct refit() calls
+	// (shown again, zoom, settings) still run straight away.
+	const observedRefit = throttle(refit, REFIT_MS);
+	const observer = new ResizeObserver(() => observedRefit());
+	// The PTY hears the size once it has settled: a full-screen program
+	// (Claude Code, vim) redraws on every SIGWINCH, and the in-between sizes of
+	// a drag only made it flicker.
+	let gridResizes = 0;
+	let ptyResizes = 0;
+	const sendSize = debounce(() => {
+		if (!term) return;
+		ptyResizes++;
+		send({ type: "resize", cols: term.cols, rows: term.rows });
+	}, PTY_RESIZE_MS);
 
 	// Everything comes from the theme: default colours, cursor, the 16 ANSI colours.
 	const colors = () => ({
@@ -357,6 +378,7 @@ export function createTerminalTab(
 					case "ready":
 						resolveReady(message.backend);
 						// The grid may have been resized while the socket was connecting.
+						sendSize.cancel();
 						if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
 						break;
 					case "exit":
@@ -400,9 +422,10 @@ export function createTerminalTab(
 		});
 
 		term.onData((data) => (answering ? send({ type: "input", data }) : typeIn(data)));
-		term.onResize(({ cols, rows }) => {
+		term.onResize(() => {
 			written++; // the lines may be reflowed: find results are stale
-			send({ type: "resize", cols, rows });
+			gridResizes++;
+			sendSize();
 		});
 		term.onTitleChange((title) => {
 			if (title) hooks.onTitle(view, title);
@@ -468,6 +491,7 @@ export function createTerminalTab(
 				? { fontFamily: term.options.fontFamily, fontSize: term.options.fontSize, charWidth: term.renderer.charWidth, charHeight: term.renderer.charHeight }
 				: null,
 		renderStats: () => renderer?.stats() ?? null,
+		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes }),
 		hooked: () => ({
 			render: renderer !== null,
 			readsOnce: renderer?.readsOnce ?? false,
@@ -546,6 +570,8 @@ export function createTerminalTab(
 			if (saveTimer) clearInterval(saveTimer);
 			void api.deleteScrollback(scrollbackId).catch(() => {});
 			observer.disconnect();
+			observedRefit.cancel();
+			sendSize.cancel();
 			stopZoom();
 			stopMouseWheel();
 			socket?.close();
