@@ -3620,12 +3620,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 					: "env -u VERTERM_BUN verterm list; echo OUTSIDE_$?\r",
 			);
 			await until("the run outside verTerm", () => (shell!.output().includes("OUTSIDE_1") ? true : null));
-			// ConPTY redraws a line that wraps with cursor moves (and may move over spaces):
-			// compare the text without escape sequences or spaces.
+			// ConPTY redraws a line that wraps with cursor moves (and may move over spaces),
+			// and can print the character at the wrap twice: compare the text without escape
+			// sequences, spaces or a doubled character.
 			const said = shell!
 				.output()
 				.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g, "")
-				.replace(/\s+/g, "");
+				.replace(/\s+/g, "")
+				.replace(/(.)\1+/g, "$1");
 			expect(said.includes("notinaverTermterminal"), `the launcher did not say it is outside verTerm (ends ${JSON.stringify(said.slice(-160))})`);
 		} finally {
 			workspaces.close(workspace);
