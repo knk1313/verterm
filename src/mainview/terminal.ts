@@ -31,7 +31,7 @@ const SCROLLBACK_SAVE_MS = 5000;
 /** While a size keeps changing, the grid is refitted at most this often. */
 const REFIT_MS = 50;
 /** The PTY is told the new size once it has not changed for this long. */
-const PTY_RESIZE_MS = 100;
+export const PTY_RESIZE_MS = 100;
 /**
  * ghostty-web's `scrollback` is not a line count but a size in bytes (Ghostty's
  * scrollback-limit): the default 10000 kept only about 1100 lines at 80

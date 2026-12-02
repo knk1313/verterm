@@ -22,7 +22,7 @@ import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
 import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
-import { type TerminalTab, writeKeepingView } from "./terminal";
+import { PTY_RESIZE_MS, type TerminalTab, writeKeepingView } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
@@ -339,9 +339,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const started = performance.now();
 		let failed = false;
 		try {
+			// A slow machine (macOS on CI) cannot keep a step per frame: where two
+			// widths are more than PTY_RESIZE_MS apart, the drag has paused and the
+			// PTY may rightly hear the size of the pause.
+			let pauses = 0;
+			let last = performance.now();
 			for (let i = 1; i <= steps; i++) {
 				host.style.width = `${width - i * charWidth}px`;
 				await sleep(16);
+				const now = performance.now();
+				if (now - last > PTY_RESIZE_MS) pauses++;
+				last = now;
 			}
 			const dragged = performance.now() - started;
 			await until("grid follows the last width", () => terminal.resizeStats().cols === wanted(), 5_000);
@@ -350,8 +358,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const grid = after.grid - before.grid;
 			const pty = after.pty - before.pty;
 			expect(grid >= 1 && grid < steps, `the grid was resized ${grid} times for ${steps} widths (expected fewer, and at least once)`);
-			expect(pty === 1, `the PTY was told ${pty} sizes for one drag (expected 1, the last)`);
-			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told once (${after.cols}x${after.rows})`;
+			expect(pty >= 1 && pty <= 1 + pauses, `the PTY was told ${pty} sizes for one drag with ${pauses} pauses over ${PTY_RESIZE_MS} ms (expected at most ${1 + pauses}: the last, and one per pause)`);
+			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told ${pty === 1 ? "once" : `${pty} times`} (${pauses} pauses over ${PTY_RESIZE_MS} ms; ${after.cols}x${after.rows})`;
 		} catch (error) {
 			failed = true;
 			throw error;
