@@ -120,7 +120,7 @@ const CLAUDE_SESSION_MARKERS = [
 ];
 
 /** The environment without the parent Claude Code session's markers. */
-export function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): Record<string, string> {
+function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): Record<string, string> {
 	const kept: Record<string, string> = {};
 	for (const [key, value] of Object.entries(env)) {
 		if (value !== undefined && !CLAUDE_SESSION_MARKERS.some((marker) => marker.test(key))) kept[key] = value;
