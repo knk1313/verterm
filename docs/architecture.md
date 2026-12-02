@@ -23,7 +23,6 @@ src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
-src/shared/task-verdict.ts タスクのキューの判定の応答の読み取り
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定とセッションの読み書き
@@ -41,8 +40,6 @@ src/bun/                 メインプロセス（Bun）
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
   agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
-  task-judge.ts          タスクのキューの判定（claude -p。文脈とスキルを選ぶ）
-  claude-typing.ts       Claude Code への打ち込み（タスクのキュー。/compact・/clear、Enter の押し直し）
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
   terminals.ts           ターミナル用 WebSocket と、各ターミナルの状態の配信
@@ -71,7 +68,6 @@ src/mainview/            画面（WebView）
   findbar.ts             検索欄（プレビュー用のファイル内検索と、ターミナル内の検索で共有）
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
-  task-queue.ts          Claude Code のタスクのキューと、そのパネル
   terminal-input.ts      ターミナルのキー入力と日本語入力
   terminal-glyphs.ts     全角の文字を2セルの中央に描く（変換中の文字と共通）
   terminal-render.ts     ターミナルを変化があったときだけ描く

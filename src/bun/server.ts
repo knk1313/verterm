@@ -10,7 +10,6 @@
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
 import { bundleIcon, dockIconRequested } from "./dock-icon";
-import { judgeTask } from "./task-judge";
 import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile as writeFileExclusive } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -38,8 +37,7 @@ import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
-import { typingScenarios } from "./claude-typing";
-import { realTyping, SMOKE_TYPING, terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 
 export interface ServerOptions {
 	config: VertermConfig;
@@ -306,20 +304,6 @@ export function startServer(options: ServerOptions) {
 				}
 			}
 
-			case "/api/queue/judge": {
-				// Runs the user's own `claude -p` (their login and plan) on their task text, on their request.
-				if (!isPost) return fail(405, "method not allowed");
-				if (options.demo) return fail(400, "見本の表示中は判定しません");
-				const body = (await request.json().catch(() => ({}))) as { task?: unknown; previous?: unknown };
-				if (typeof body.task !== "string" || !body.task.trim()) return fail(400, "task is required");
-				try {
-					const verdict = await judgeTask({ task: body.task, previous: typeof body.previous === "string" ? body.previous : "", skills: config.queue.skills, model: config.queue.judgeModel });
-					return json(verdict);
-				} catch (error) {
-					return fail(400, error instanceof Error ? error.message : String(error));
-				}
-			}
-
 			case "/api/usage/claude-limits": {
 				// Edits the user's Claude Code settings: only on their click, never in a smoke run.
 				if (!isPost) return fail(405, "method not allowed");
@@ -575,16 +559,11 @@ export function startServer(options: ServerOptions) {
 				}
 			}
 
-			case "/api/smoke/typing": {
-				// How verTerm types into Claude Code (src/bun/claude-typing.ts), on made-up terminals.
-				if (!isPost || !options.smoke) return fail(404, "not found");
-				return json(await typingScenarios());
-			}
-
 			case "/api/smoke/agent-hook": {
 				// verTerm's real hook script in the smoke run's made-up home, next to what an earlier
-				// version left there (src/bun/verterm-home.ts): the prompt hook's folder, turned on, and
-				// the status line's per-session copies. `left` is what launch's tidy-up leaves of them.
+				// version left there (src/bun/verterm-home.ts): the prompt hook's folder, turned on, the
+				// status line's per-session copies and the task queue judge's folder. `left` is what
+				// launch's tidy-up leaves of them.
 				if (!isPost || !options.smoke || !options.smokeHome) return fail(404, "not found");
 				const home = options.smokeHome;
 				const dir = join(home, ".verterm");
@@ -597,6 +576,7 @@ export function startServer(options: ServerOptions) {
 					await mkdir(join(dir, "claude-status"), { recursive: true });
 					await Bun.write(join(dir, "claude-status", "smoke-session.json"), "{}");
 					await Bun.write(join(dir, "claude-status.json"), "{}");
+					await mkdir(join(dir, "judge"), { recursive: true });
 					await removeLeftovers(dir);
 				} else {
 					// Left in place, as by an earlier version: the hook must not wait on it.
@@ -679,7 +659,7 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke, options.smoke ? SMOKE_TYPING : realTyping),
+		websocket: terminalSocketHandler(config, roots, options.smoke),
 	});
 
 	return {

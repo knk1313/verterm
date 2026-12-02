@@ -12,7 +12,7 @@ export interface ValueField {
 	label: string;
 	hint?: string;
 	at: FieldPath;
-	kind: "color" | "text" | "number" | "toggle" | "list" | "lines" | "delay" | "theme" | "choice";
+	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "choice";
 	/** For "choice": the values offered, in order, each with its label. */
 	options?: readonly { value: string; label: string }[];
 	/** Text for an empty optional value. */
@@ -41,10 +41,10 @@ export type Field = ValueField | HooksField;
  *             choice, a number, a short name). The control drops under the
  *             label when the window is too narrow for both.
  *   "stack":  the label above, the control below at the row's full width
- *             (several lines, a list, a long text), so neither squeezes the other.
+ *             (a list, a long text), so neither squeezes the other.
  */
 export const rowLayout = (field: Field): "inline" | "stack" =>
-	field.kind === "lines" || field.kind === "list" || (field.kind !== "hooks" && field.long === true) ? "stack" : "inline";
+	field.kind === "list" || (field.kind !== "hooks" && field.long === true) ? "stack" : "inline";
 
 export interface Page {
 	id: string;
@@ -138,10 +138,6 @@ export const PAGES: Page[] = [
 			{ label: "Claude Code の状態", hint: "~/.claude/settings.json にフックを追加します。", kind: "hooks", agent: "claude" },
 			{ label: "Codex CLI の状態", hint: "登録したら、Codex の /hooks で verTerm のフックを許可してください。", kind: "hooks", agent: "codex" },
 			{ label: "デスクトップ通知", at: ["notifications", "desktop"], kind: "toggle" },
-			{ label: "タスクのキュー", hint: "Windows では使えません。", at: ["queue", "enabled"], kind: "toggle" },
-			{ label: "文脈とスキルの自動判定", hint: "判定にも、プランの使用量を消費します。モデルは選びません（lca が選びます）。", at: ["queue", "autoJudge"], kind: "toggle" },
-			{ label: "判定のモデル", at: ["queue", "judgeModel"], kind: "text", placeholder: "haiku" },
-			{ label: "判定で選べるスキル", hint: "1行に1つずつ、/コマンド：使う場面 の形で入力します。", at: ["queue", "skills"], kind: "lines" },
 		],
 	},
 ];

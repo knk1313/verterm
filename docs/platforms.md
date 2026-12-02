@@ -14,7 +14,6 @@
 | `cd` への追従 | `lsof` で取得（シェルの設定は不要。前面でコマンドが動いている間は、コマンドが変わったときに1回だけ調べる） | シェルが OSC 7 か OSC 9;9 を出す場合だけ |
 | エージェントの状態（Claude Code・Codex CLI のフックの登録） | 設定から登録できる | 未対応 |
 | Claude の使用率（ステータスライン） | 登録できる | 未対応（トークン数だけ出る） |
-| タスクのキュー（Claude Code） | 使える | 未対応（フックが必要なため、ボタンを出さない） |
 | アプリのアイコン | `assets/icon.iconset`（`scripts/make-icon.swift` で作り直せる。作り直しは macOS だけ）。Dock に出るのはアプリの中の Bun のプロセスで、macOS はこれにアプリのアイコンを結び付けないため、起動時に `AppIcon.icns` を Dock のアイコンに設定する（`src/bun/dock-icon.ts`） | `assets/icon-256.png`（ビルドで ICO に変換。256px より大きい PNG は変換できない） |
 | ターミナルで実行したコマンドのマイク | `Info.plist` に使用目的（`NSMicrophoneUsageDescription`）を書き、macOS が許可を尋ねる（`scripts/mac-info-plist.mjs`。書かないと、マイクに触れたコマンドが強制終了される） | 何もしない（Windows の許可の仕組みはアプリの設定に依らない） |
 | 実行中アプリへの Ctrl+V | 制御文字としてアプリに渡す | OS標準の文字貼り付け |

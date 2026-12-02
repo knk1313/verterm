@@ -78,16 +78,6 @@ export interface VertermConfig {
 		/** The folded form: one line of short bars per service, or one pie per service in a row. */
 		compact: UsageCompactStyle;
 	};
-	queue: {
-		/** Offer the task queue on Claude Code terminals (macOS and Linux). */
-		enabled: boolean;
-		/** Let an LLM choose the context between tasks and a skill, when a task is added. */
-		autoJudge: boolean;
-		/** The model that judges (an alias or a name `claude --model` takes). */
-		judgeModel: string;
-		/** Skills the judge may pick, one per entry: the command to send, then what it is for ("/code-review high：PR を出す前の差分の正しさ"). */
-		skills: string[];
-	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -302,8 +292,6 @@ export type TerminalServerMessage =
 	| { type: "error"; message: string }
 	| { type: "notify"; title: string; body: string }
 	| { type: "status"; status: TerminalStatus }
-	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
-	| { type: "dispatched"; id: number; started: boolean; error?: string }
 	/** Output the view did not read in time was dropped (src/bun/terminals.ts deliver): this many bytes are missing here. */
 	| { type: "dropped"; bytes: number };
 
@@ -311,8 +299,6 @@ export type TerminalServerMessage =
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
-	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". */
-	| { type: "dispatch"; id: number; context: TaskContext; prompt: string }
 	/** Smoke runs only: the server treats the socket as full (hold) and keeps at most `limit` bytes of output, or goes back to normal. */
 	| { type: "smoke-backlog"; hold: boolean; limit?: number };
 
@@ -379,29 +365,6 @@ export interface TreeEntry {
 	/** Path relative to the workspace root, always with forward slashes. */
 	path: string;
 	dir: boolean;
-}
-
-/**
- * The command of a skill entry in the queue's settings: "/code-review high：差分の正しさ"
- * → "/code-review high". Split at a full-width colon, or a colon and a space:
- * a plugin's command has a colon of its own ("/repo-kit:security-audit").
- */
-export function skillCommand(entry: string): string {
-	const at = entry.search(/：|:\s/);
-	return (at < 0 ? entry : entry.slice(0, at)).trim();
-}
-
-/** What to do with the conversation before a queued task is sent. */
-export type TaskContext = "continue" | "compact" | "clear";
-export const TASK_CONTEXTS: readonly TaskContext[] = ["continue", "compact", "clear"];
-
-/** The judge's verdict on one queued task (src/bun/task-judge.ts). */
-export interface TaskVerdict {
-	context: TaskContext;
-	/** A skill's command from the settings' list, sent before the task; null for none. */
-	skill: string | null;
-	/** One line each on why, kept so a wrong guess can be traced. */
-	reasons: { context: string; skill: string };
 }
 
 /** How the folded usage panel shows each service. */

@@ -6,15 +6,13 @@
 // starting with "smoke-" and removed at the end.
 
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport, type TaskContext } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, type ClientBootstrap, type SmokeReport } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError } from "./api";
 import { type Columns, columnMin, columnWidth } from "./columns";
-import { promptFor, verdictLabel } from "./task-queue";
-import { parseVerdict } from "../shared/task-verdict";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
 import { type Dropped, importDropped, numbered } from "./file-import";
@@ -2385,35 +2383,21 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const edges = [...panel.querySelectorAll<HTMLElement>(".settings-control")].map((control) => Math.round(control.lastElementChild!.getBoundingClientRect().right));
 			expect(edges.length >= 4 && new Set(edges).size === 1, `controls on the ${page} page end at different positions: ${edges.join(", ")}`);
 		}
-		// A field that holds a lot (the skills, one per line) gets the row's full width under its label;
+		// A field that holds a lot (a long text) gets the row's full width under its label;
 		// a switch stays at the right of its label.
 		const rowOf = (label: string) => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((each) => each.querySelector(".settings-label > span")?.textContent === label)!;
-		const skillsRow = rowOf("判定で選べるスキル");
-		const skillsBox = skillsRow.querySelector<HTMLTextAreaElement>("textarea")!;
-		const skillsLabel = skillsRow.querySelector<HTMLElement>(".settings-label")!;
-		const labelGap = skillsBox.getBoundingClientRect().top - skillsLabel.getBoundingClientRect().bottom;
-		expect(labelGap >= 0 && labelGap <= 12, `the skills box is ${Math.round(labelGap)}px below its label`);
+		panel.querySelector<HTMLElement>('[data-page="general"]')!.click();
+		const folderRow = rowOf("起動時に開くフォルダー");
+		const folderBox = folderRow.querySelector<HTMLInputElement>("input")!;
+		const folderLabel = folderRow.querySelector<HTMLElement>(".settings-label")!;
+		const labelGap = folderBox.getBoundingClientRect().top - folderLabel.getBoundingClientRect().bottom;
+		expect(labelGap >= 0 && labelGap <= 12, `the folder box is ${Math.round(labelGap)}px below its label`);
 		expect(
-			skillsRow.classList.contains("stack") && skillsBox.offsetWidth > skillsRow.offsetWidth * 0.8,
-			`the skills box is not under its label at full width (${skillsBox.offsetWidth}px of ${skillsRow.offsetWidth}px)`,
+			folderRow.classList.contains("stack") && folderBox.offsetWidth > folderRow.offsetWidth * 0.8,
+			`the folder box is not under its label at full width (${folderBox.offsetWidth}px of ${folderRow.offsetWidth}px)`,
 		);
-		// The box grows as lines are typed, and stops growing at 12 (a scroll bar past that).
-		const skillsBefore = skillsBox.value;
-		const typeLines = (count: number) => {
-			skillsBox.value = Array.from({ length: count }, (_, index) => `/s${index}：x`).join("\n");
-			skillsBox.dispatchEvent(new Event("input", { bubbles: true }));
-			return skillsBox.rows;
-		};
-		const grown = [typeLines(1), typeLines(5), typeLines(20)];
-		skillsBox.value = skillsBefore;
-		skillsBox.dispatchEvent(new Event("input", { bubbles: true }));
-		expect(grown.join() === "3,6,12", `the skills box has ${grown.join("/")} rows for 1/5/20 lines`);
-		// The page's own scroll only: scrollIntoView would scroll the app's other boxes too.
-		const settingsBody = panel.querySelector<HTMLElement>(".settings-body")!;
-		settingsBody.scrollTop = settingsBody.scrollHeight;
-		await shot("settings-agents-skills");
-		settingsBody.scrollTop = 0;
-		const switchRow = rowOf("文脈とスキルの自動判定");
+		panel.querySelector<HTMLElement>('[data-page="agents"]')!.click();
+		const switchRow = rowOf("デスクトップ通知");
 		expect(switchRow.classList.contains("inline") && Math.abs(switchRow.querySelector<HTMLElement>(".settings-switch")!.getBoundingClientRect().top - switchRow.querySelector<HTMLElement>(".settings-label")!.getBoundingClientRect().top) < 12, "a switch is not beside its label");
 		// A choice: a row of buttons; clicking one sets the value, the arrow keys move along the row.
 		const choice = (value: string) => panel.querySelector<HTMLButtonElement>(`.settings-choice [data-value="${value}"]`)!;
@@ -2543,81 +2527,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar, bars in line whatever the digits) or ${cells.length} equal pies, state saved`;
 	});
 
-	await check("task-queue", async () => {
-		// The judge's reply: context and a listed skill are kept; anything else falls back. A model in it is ignored.
-		const skills = ["/code-review high：差分の正しさ", "/repo-kit:security-audit：リポジトリ全体"];
-		const judged = parseVerdict('```json\n{"model":"sonnet","context":"compact","skill":"/repo-kit:security-audit","reasons":{"context":"同じ領域"}}\n```', skills, true);
-		expect(judged.context === "compact" && judged.skill === "/repo-kit:security-audit" && !("model" in judged) && !("model" in judged.reasons), `judge reply read as ${JSON.stringify(judged)}`);
-		const unknown = parseVerdict('{"context":"later","skill":"/rm -rf"}', skills, false);
-		expect(unknown.context === "continue" && unknown.skill === null, `unknown values were kept: ${JSON.stringify(unknown)}`);
-		// The first task never clears the conversation already in the session.
-		const firstTask = parseVerdict('{"context":"clear","skill":""}', skills, false);
-		expect(firstTask.context === "continue", `the first task was judged to ${firstTask.context}`);
-		// What is typed for a task: a skill takes the text as its argument; otherwise the text alone.
-		const verdict = (skill: string | null = null) => ({ context: "continue" as const, skill, reasons: { context: "", skill: "" } });
-		expect(promptFor({ text: "直して", verdict: verdict() }) === "直して" && promptFor({ text: "見て", verdict: verdict("/code-review high") }) === "/code-review high 見て", "the prompt for a task is wrong");
-		expect(verdictLabel(verdict()) === "続ける" && verdictLabel(verdict("/code-review high")) === "続ける・/code-review high", "verdict labels are wrong");
-		if (isWindows) return "verdicts read; panel skipped on Windows (no agent hooks there)";
-
-		// The panel: tasks are added, judged (here with the judge off: the default), reordered, corrected and removed.
-		const queue = terminal.queue!;
-		const autoJudge = boot.config.queue.autoJudge;
-		boot.config.queue.autoJudge = false;
-		workspaces.switchTo(first);
-		first.layout.focusTerminal();
-		terminal.toggleQueue!();
-		const panel = queue.panel.el;
-		expect(!panel.hidden && document.activeElement?.classList.contains("queue-input"), "the queue panel did not open with its box focused");
-		const box = panel.querySelector<HTMLTextAreaElement>(".queue-input")!;
-		for (const text of ["一つ目のタスク", "二つ目のタスク\n2行目"]) {
-			box.value = text;
-			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: !isWindows, ctrlKey: isWindows, bubbles: true }));
-		}
-		await until("both tasks judged", () => queue.tasks.length === 2 && queue.tasks.every((task) => task.state === "ready"));
-		const badges = () => [...panel.querySelectorAll(".queue-badge")].map((el) => el.textContent);
-		expect(JSON.stringify(badges()) === JSON.stringify(["続ける", "続ける"]), `default verdicts: ${badges().join(" / ")}`);
-		// No model to choose: the panel offers the context and the skill only.
-		const selects = [...panel.querySelectorAll<HTMLSelectElement>(".queue-select")].map((el) => el.getAttribute("aria-label"));
-		expect(!selects.includes("モデル") && selects.includes("文脈") && selects.includes("スキル"), `the panel's choices: ${JSON.stringify(selects)}`);
-		await shot("task-queue");
-		panel.querySelectorAll<HTMLButtonElement>(".queue-up")[1]!.click();
-		expect(queue.tasks[0]!.text.startsWith("二つ目"), "moving a task up did not reorder the queue");
-		const context = panel.querySelector<HTMLSelectElement>('.queue-select[aria-label="文脈"]')!;
-		context.value = "compact";
-		context.dispatchEvent(new Event("change"));
-		expect(queue.tasks[0]!.verdict.context === "compact" && badges()[0]!.startsWith("圧縮"), "a context chosen by hand was not kept");
-		// No Claude Code is running here: nothing is typed, and the panel says what it waits for.
-		await sleep(500);
-		expect(!terminal.output().includes("一つ目のタスク") && !terminal.output().includes("/model"), "the queue typed into a terminal without Claude Code");
-		expect(panel.querySelector(".queue-note")?.textContent?.includes("状態の報告"), "the panel does not say what it waits for");
-		for (const button of [...panel.querySelectorAll<HTMLButtonElement>(".queue-remove")]) button.click();
-		expect(queue.tasks.length === 0, "tasks were not removed");
-		terminal.toggleQueue!();
-		boot.config.queue.autoJudge = autoJudge;
-		return "verdicts read and labelled (no model); tasks added, reordered, corrected and removed; nothing sent without Claude Code";
-	});
-
-	await check("queue-typing", async () => {
-		// Typing into Claude Code, done next to the PTY (src/bun/claude-typing.ts) on made-up terminals.
-		const typing = await api.smokeTyping();
-		const same = (got: unknown, want: unknown, what: string) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}`);
-		// Bracketed paste followed in the output, also when a sequence is split across two reads.
-		// Also in a list of modes, and reset by RIS and DECSTR.
-		same(typing.pasteModes, [false, true, true, true, false, true, false, true, false], "bracketed paste followed across chunks");
-		// Two tasks at the same time are typed one after the other, never interleaved.
-		same(typing.order, ["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"], "typing in order");
-		// No turn reported after Enter (Claude Code was still busy with the paste): Enter again, at most three times.
-		same(typing.enterNotTaken, { taken: false, written: ["本文", "\r", "\r", "\r"] }, "Enter not taken");
-		// A task: /compact, then the text, and never /model. "started" when the hook said so.
-		same(typing.task, { result: { started: true }, written: ["/compact\r", "タスク", "\r"] }, "a task");
-		// A program that asked for bracketed paste gets the text as one.
-		same(typing.taskBracketed, { result: { started: true }, written: ["\x1b[200~一行目\n二行目\x1b[201~", "\r"] }, "a task with bracketed paste");
-		same(typing.taskNoHooks, { result: { started: false }, written: ["タスク", "\r", "\r", "\r"] }, "a task without the hook's report");
-		same(typing.taskCleared, { result: { started: false }, written: ["/clear\r", "タスク", "\r", "\r", "\r"] }, "a task after /clear");
-		// Without Claude Code nothing is typed.
-		expect(typing.taskGone!.error?.includes("Claude Code が終わっていた") && typing.taskGone!.written.length === 0, `a task without Claude Code: ${JSON.stringify(typing.taskGone)}`);
-		if (isWindows) return "typing checked; the hook is not used on Windows";
-
+	await check("launch-tidy", async () => {
+		// The hook script and ~/.verterm are POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "skipped on Windows (no agent hooks there)";
 		// verTerm's real hook script in a made-up home, with the folder an earlier version used to
 		// choose the model left there and turned on: a prompt goes through at once, and nothing is printed.
 		const { home, script } = await api.smokeAgentHook();
@@ -2630,33 +2542,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(hookMs < 5_000, `the hook took ${hookMs} ms: it waited on something`);
 		const printed = terminal.output().split("hook-out[0]")[0]!.split("\n").at(-1) ?? "";
 		expect(!printed.includes("decision"), `the hook stopped a prompt: ${JSON.stringify(printed)}`);
-		// What launch does with what an earlier version left: the prompt folder and the per-session
-		// copies go, the status line's report the usage panel reads stays.
+		// What launch does with what earlier versions left: the prompt folder, the per-session copies
+		// and the task queue judge's folder go, the status line's report the usage panel reads stays.
 		const { left } = await api.smokeAgentHook(true);
-		expect(!left.includes("prompt-judge") && !left.includes("claude-status") && left.includes("claude-status.json") && left.includes("agent-hook.sh"), `launch left ${JSON.stringify(left)}`);
-		// A task verTerm cannot take is answered too, so the queue never hangs.
-		const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, prompt: "# タスク" }).then(() => null, (error: Error) => error.message);
-		expect(refused?.includes("タスクを受け付けられませんでした"), `a task with an unknown context was answered ${JSON.stringify(refused)}`);
-		// The whole way from the hook to the typing: the task here runs verTerm's real hook script as
-		// Claude Code's UserPromptSubmit, which reports the turn (OSC 7777;verterm-turn), so typing it
-		// comes back "started". Another event (PostToolUse) reports no turn.
-		const turnInput = (event: string) => quote(JSON.stringify({ hook_event_name: event, session_id: "smoke-session", cwd: boot.root.path, prompt: "はい" }));
-		const runHook = (event: string, mark: string) => `printf '%s' ${turnInput(event)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "${mark}[$?]"`;
-		// Turns are counted from a mark the shell prints, not from the task's echoed command line: that
-		// line is longer than the pane, and the line editor's redraw at a wrap can split any text in it
-		// (on the macOS runner the needle was not found, and the count came out 0 though the turn was reported).
-		// The output kept is capped, so not by length either. "$((6*7))" keeps the typed line from matching.
-		terminal.send("echo turn-count-from-$((6*7))\r");
-		await until("the mark the turns are counted from", () => terminal.output().includes("turn-count-from-42"), 5_000);
-		const taken = await terminal.queue!.terminal.dispatch({ context: "continue", prompt: runHook("UserPromptSubmit", "turn-hook") });
-		expect(taken.started, "a prompt whose hook reported the turn was not taken as started");
-		terminal.send(`${runHook("PostToolUse", "tool-hook")}\r`);
-		await until("the PostToolUse hook finished", () => terminal.output().includes("tool-hook[0]"), 10_000);
-		const from = terminal.output().lastIndexOf("turn-count-from-42");
-		expect(from >= 0, "the mark the turns are counted from left the kept output");
-		const turns = terminal.output().slice(from).split("\x1b]7777;verterm-turn;claude\x07").length - 1;
-		expect(turns === 1, `the hooks reported ${turns} turns for a UserPromptSubmit and a PostToolUse, not 1`);
-		return `typing (paste, Enter again, /compact and /clear, no /model), the real hook script lets a prompt through at once with an old prompt folder left on (${hookMs} ms), launch removes what earlier versions left, and the hook's turn report reaches the typing`;
+		expect(
+			!left.includes("prompt-judge") && !left.includes("claude-status") && !left.includes("judge") && left.includes("claude-status.json") && left.includes("agent-hook.sh"),
+			`launch left ${JSON.stringify(left)}`,
+		);
+		return `the real hook script lets a prompt through at once with an old prompt folder left on (${hookMs} ms); launch removes what earlier versions left`;
 	});
 
 	await check("quick-open", async () => {

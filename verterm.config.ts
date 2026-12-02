@@ -57,16 +57,6 @@ export default defineConfig({
 		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
 		compact: "bar",
 	},
-	queue: {
-		// Claude Code のターミナルに、タスクのキューを出す（macOS と Linux）
-		enabled: true,
-		// タスクを積んだときに、LLM が文脈の扱いとスキルを選ぶ
-		autoJudge: true,
-		// 判定に使うモデル（claude --model に渡す名前）
-		judgeModel: "haiku",
-		// 判定が選べるスキル。1行に「送るコマンド：使う場面」
-		skills: ["/code-review：PR を出す前の差分の正しさのレビュー", "/security-review：PR を出す前の差分のセキュリティのレビュー"],
-	},
 	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	keys: {
 		newWorkspace: ["cmd+n"],

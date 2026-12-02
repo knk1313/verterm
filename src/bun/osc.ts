@@ -6,7 +6,6 @@
 //   OSC 99 ; <meta> ; <body>            notification (kitty style, body only)
 //   OSC 7 ; file://host/<path>          working directory
 //   OSC 9 ; 9 ; <path>                  working directory (Windows Terminal style)
-//   OSC 7777 ; verterm-turn ; <agent>   Claude Code took a prompt (its UserPromptSubmit hook)
 //   OSC 7777 ; verterm-agent ; <agent> ; <state> [; <transcript>]
 //                                       an agent's hook reporting its state
 //                                       (running / waiting / done / exit; verTerm's own),
@@ -14,7 +13,6 @@
 
 export type OscEvent =
 	| { type: "notify"; title: string; body: string }
-	| { type: "turn"; agent: string }
 	| { type: "cwd"; path: string }
 	| { type: "agent"; agent: string; state: "running" | "waiting" | "done" | "exit"; transcript?: string };
 
@@ -51,7 +49,6 @@ function interpret(payload: string): OscEvent | null {
 	}
 	if (code === "7777") {
 		const [kind, agent = "", state = "", ...path] = rest.split(";");
-		if (kind === "verterm-turn") return /^[\w.-]{1,24}$/.test(agent) && state === "" ? { type: "turn", agent } : null;
 		if (kind !== AGENT_MARKER || !/^[\w.-]{1,24}$/.test(agent)) return null;
 		if (state !== "running" && state !== "waiting" && state !== "done" && state !== "exit") return null;
 		// Only a path is taken here; agent-transcript.ts decides whether to read it.

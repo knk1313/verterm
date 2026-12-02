@@ -19,7 +19,6 @@ import { attachTerminalInput, type CompositionEnding, type TerminalInput } from 
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
-import { TaskQueue } from "./task-queue";
 import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
 import { debounce, throttle } from "./settle";
@@ -63,8 +62,6 @@ export interface TerminalTab extends TabView {
 	send(text: string): void;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
 	paste(text: string): void;
-	/** The task queue for a Claude Code session here (null on Windows, where the hooks it needs are missing). */
-	queue: TaskQueue | null;
 	/** The text currently on screen, one line per row (for tests). */
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
@@ -225,9 +222,6 @@ export function createTerminalTab(
 	};
 	/** True while output is being written: what onData gives then are the terminal's own answers. */
 	let answering = false;
-	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
-	const dispatches = new Map<number, { resolve: (result: { started: boolean }) => void; reject: (error: Error) => void }>();
-	let nextDispatch = 1;
 
 	/** Fit the grid to the host; true when that changed its size. */
 	const refit = (): boolean => {
@@ -393,18 +387,10 @@ export function createTerminalTab(
 							if (statusReports.length > 200) statusReports.shift();
 						}
 						hooks.onStatus(view, message.status);
-						view.queue?.onStatus(message.status);
 						break;
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
 						break;
-					case "dispatched": {
-						const waiting = dispatches.get(message.id);
-						dispatches.delete(message.id);
-						if (message.error) waiting?.reject(new Error(message.error));
-						else waiting?.resolve({ started: message.started });
-						break;
-					}
 					case "ready":
 						resolveReady(message.backend);
 						// The grid may have been resized while the socket was connecting.
@@ -453,8 +439,6 @@ export function createTerminalTab(
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
 		socket.addEventListener("close", () => {
 			rejectReady(new Error("websocket closed before ready"));
-			for (const waiting of dispatches.values()) waiting.reject(new Error("シェルとの接続が切れました"));
-			dispatches.clear();
 			// Not a normal `exit` (that closes the tab): the backend went away.
 			if (!exited && !disposed) {
 				term?.write("\r\n\x1b[33m[verTerm] シェルとの接続が切れました。新しいタブを開いてください。\x1b[0m\r\n");
@@ -523,9 +507,6 @@ export function createTerminalTab(
 		output: () => log,
 		send: typeIn,
 		paste: (text) => term?.paste(text),
-		queue: null,
-		toggleQueue: () => view.queue?.panel.toggle(),
-		queueAvailable: () => view.queue?.available() ?? false,
 		inputElement: () => term?.textarea ?? null,
 		compositionEndings: () => [...compositionEndings],
 		viewportY: () => term?.getViewportY() ?? 0,
@@ -628,26 +609,5 @@ export function createTerminalTab(
 		},
 	};
 	liveTerminals.set(scrollbackId, view);
-	// The task queue: POSIX only, like the agent hooks and the status line it relies on.
-	if (boot.platform !== "win32") {
-		view.queue = new TaskQueue(
-			{
-				el,
-				dispatch: (steps) =>
-					new Promise((resolve, reject) => {
-						if (socket?.readyState !== WebSocket.OPEN) return reject(new Error("シェルとの接続がありません"));
-						const id = nextDispatch++;
-						dispatches.set(id, { resolve, reject });
-						send({ type: "dispatch", id, ...steps });
-					}),
-				get status() {
-					return view.status;
-				},
-				notify: (body) => hooks.onNotify(view, "タスクのキュー", body),
-			},
-			() => boot.config,
-		);
-		el.append(view.queue.panel.el);
-	}
 	return view;
 }
