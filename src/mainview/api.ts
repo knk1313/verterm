@@ -105,6 +105,11 @@ export const api = {
 	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string; dockIcon: boolean; icon?: string }>("/api/smoke/info-plist"),
 	/** Codex's usage read from a log written as the desktop app writes it (src/bun/usage/codex.ts). */
 	smokeCodexUsage: () => request<{ provider: UsageProvider; at: number }>("/api/smoke/codex-usage", {}, post()),
+	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
+	smokeGrowingLog: () => {
+		type Read = { found: number[]; bytesRead: number; opens: number; size: number };
+		return request<{ first: Read; grown: Read; unchanged: Read; rewritten: Read }>("/api/smoke/growing-log", {}, post());
+	},
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),
 	/** Smoke runs only: resize the native window (its frame afterwards), or just read its frame. */
 	smokeResize: (width: number, height: number) => request<{ width: number; height: number }>("/api/smoke/window-size", {}, post({ width, height })),

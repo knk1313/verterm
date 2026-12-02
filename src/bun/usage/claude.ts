@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
 import { CLAUDE_HOME, readClaudeSettings, writeClaudeSettings } from "../claude-code";
 import { VERTERM_HOME, installScript, runsScript } from "../verterm-home";
-import { DAY, eachJsonLine, HOUR, recentFiles } from "./logs";
+import { DAY, growingLogs, HOUR, recentFiles } from "./logs";
 
 /** Where the status line hook (see installClaudeHook) leaves what Claude Code told it. */
 const CLAUDE_STATUS = join(VERTERM_HOME, "claude-status.json");
@@ -146,7 +146,15 @@ interface LogEntry {
 	key: string | null;
 	tokens: number;
 }
-const logCache = new Map<string, { mtimeMs: number; entries: LogEntry[] }>();
+// Logs can be large (tens of MB) and this runs every minute while the live
+// session's log grows: only the lines added since the last read are parsed.
+const logs = growingLogs<LogEntry>('"usage"', (entry) => {
+	const message = entry.message as { id?: string; usage?: Record<string, number> } | undefined;
+	const at = Date.parse(String(entry.timestamp ?? ""));
+	if (!message?.usage || !Number.isFinite(at)) return null;
+	const { input_tokens = 0, output_tokens = 0, cache_creation_input_tokens = 0 } = message.usage;
+	return { at, key: message.id ? `${message.id}:${entry.requestId}` : null, tokens: input_tokens + output_tokens + cache_creation_input_tokens };
+});
 
 /** Claude Code: the plan's limits if the status line hook reports them, else token counts from the session logs. */
 export async function claude(now: number): Promise<UsageProvider> {
@@ -158,24 +166,9 @@ export async function claude(now: number): Promise<UsageProvider> {
 	const seen = new Set<string>();
 	let fiveHours = 0;
 	let week = 0;
-	const live = new Set(files.map((file) => file.path));
-	for (const path of logCache.keys()) if (!live.has(path)) logCache.delete(path);
+	logs.keepOnly(new Set(files.map((file) => file.path)));
 	for (const file of files) {
-		// Logs can be large and this runs every minute: a file is parsed again only after it changed.
-		let known = logCache.get(file.path);
-		if (!known || known.mtimeMs !== file.mtimeMs) {
-			const entries: LogEntry[] = [];
-			await eachJsonLine(file.path, '"usage"', (entry) => {
-				const message = entry.message as { id?: string; usage?: Record<string, number> } | undefined;
-				const at = Date.parse(String(entry.timestamp ?? ""));
-				if (!message?.usage || !Number.isFinite(at)) return;
-				const { input_tokens = 0, output_tokens = 0, cache_creation_input_tokens = 0 } = message.usage;
-				entries.push({ at, key: message.id ? `${message.id}:${entry.requestId}` : null, tokens: input_tokens + output_tokens + cache_creation_input_tokens });
-			}).catch(() => {});
-			known = { mtimeMs: file.mtimeMs, entries };
-			logCache.set(file.path, known);
-		}
-		for (const { at, key, tokens } of known.entries) {
+		for (const { at, key, tokens } of await logs.read(file)) {
 			if (at < now - 7 * DAY) continue;
 			// A resumed session repeats earlier messages in a new file.
 			if (key !== null) {

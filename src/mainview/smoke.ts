@@ -2153,6 +2153,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "greys are neutral; theme switch and accent applied live and saved; terminal font follows; shortcut rebound";
 	});
 
+	await check("usage-growing-log", async () => {
+		// Claude Code's session log grows while it runs and is read every minute:
+		// only the added lines are read, a half-written line waits until it is whole.
+		const { first, grown, unchanged, rewritten } = await api.smokeGrowingLog();
+		const same = (a: number[], b: number[]) => a.length === b.length && a.every((value, index) => value === b[index]);
+		expect(same(first.found, [1, 2]), `first read found ${JSON.stringify(first.found)} (expected [1,2]; the half-written line waits)`);
+		expect(same(grown.found, [1, 2, 3, 4]), `after the log grew, found ${JSON.stringify(grown.found)} (expected [1,2,3,4])`);
+		const added = grown.bytesRead - first.bytesRead;
+		expect(added < grown.size - 20, `the grown log was read again from the start (${added} of ${grown.size} bytes)`);
+		expect(unchanged.opens === grown.opens && same(unchanged.found, grown.found), `an unchanged log was opened again (${grown.opens} → ${unchanged.opens} reads)`);
+		expect(same(rewritten.found, [9]), `a log rewritten shorter gave ${JSON.stringify(rewritten.found)} (expected [9])`);
+		return `half-written line kept for later; ${added} bytes read after the log grew to ${grown.size}; unchanged log not read; a shorter rewrite read from the start`;
+	});
+
 	await check("usage", async () => {
 		const panel = await until("usage panel", () => {
 			const el = document.getElementById("usage")!;
@@ -2779,7 +2793,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Its request log (stderr) is dropped; the mark goes to the terminal.
 		shell.send(`python3 -c "${serve}" 2>/dev/null &\r`);
 		try {
-			shell.send("sleep 8\r");
+			// Longer than the port lookup's 10 s (PORTS_MS): the sleep is still running when the port shows.
+			shell.send("sleep 30\r");
 			await until("foreground process", () => shell.status?.process === "sleep");
 			const ports = await until("listening port", () => {
 				expect(!shell.output().includes("sidebar-port-busy-42"), "port 39411 is taken by another process (a server left by an earlier run?): `lsof -nP -iTCP:39411 -sTCP:LISTEN` shows which");
@@ -2794,6 +2809,27 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			shell.send("\x03");
 			await sleep(300);
 			shell.send("kill %1\r");
+		}
+	});
+
+	await check("cwd-while-busy", async () => {
+		// The shell's directory is looked up once for each new command, even while
+		// one runs: `cd` between two commands (no prompt in between) is followed
+		// without waiting for the second to end.
+		expect(second, "no second workspace");
+		if (isWindows) return "skipped on Windows (no process inspection)";
+		const shell = second.terminal;
+		shell.send(`d=$(mktemp -d ./cwdbusy.XXXXXX) && echo "cwd-busy-$d-start" && sleep 3 && cd "$d" && sleep 15\r`);
+		try {
+			const name = await until("the folder made", () => shell.output().match(/cwd-busy-\.\/(cwdbusy\.\w+)-start/)?.[1] ?? null, 10_000);
+			await until("the second command's directory", () => (shell.status?.cwdPath ?? "").endsWith(`/${name}`), 20_000);
+			expect(shell.status?.process === "sleep", `the second command is not running (${shell.status?.process})`);
+			return `followed \`cd ${name}\` while \`sleep\` ran (${shell.status?.cwd})`;
+		} finally {
+			shell.send("\x03");
+			await sleep(300);
+			shell.send("case $PWD in */cwdbusy.*) cd ..;; esac; rmdir ./cwdbusy.* 2>/dev/null\r");
+			await sleep(300);
 		}
 	});
 
