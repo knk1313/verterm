@@ -31,6 +31,19 @@ interface Recorded {
 
 // This runs every minute and the logs can be large: a file is read again only after it changed.
 const limitsCache = new Map<string, { mtimeMs: number; recorded: Recorded | null }>();
+// Which Codex wrote a log never changes (its first line): read once per file, not at every change.
+const originatorCache = new Map<string, string | null>();
+
+async function originatorOf(path: string): Promise<string | null> {
+	if (originatorCache.has(path)) return originatorCache.get(path) ?? null;
+	let originator: string | null = null;
+	await eachJsonLine(path, '"session_meta"', (entry) => {
+		const found = (entry.payload as { originator?: unknown } | undefined)?.originator;
+		if (typeof found === "string" && !originator) originator = found;
+	}).catch(() => {});
+	originatorCache.set(path, originator);
+	return originator;
+}
 
 async function latestLimits(file: { path: string; mtimeMs: number }): Promise<Recorded | null> {
 	const known = limitsCache.get(file.path);
@@ -42,13 +55,7 @@ async function latestLimits(file: { path: string; mtimeMs: number }): Promise<Re
 		const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
 		recorded = { limits, at: Number.isNaN(at) ? null : at, originator: null };
 	}).catch(() => {});
-	if (recorded) {
-		const found = recorded as Recorded;
-		await eachJsonLine(file.path, '"session_meta"', (entry) => {
-			const originator = (entry.payload as { originator?: unknown } | undefined)?.originator;
-			if (typeof originator === "string" && !found.originator) found.originator = originator;
-		}).catch(() => {});
-	}
+	if (recorded) (recorded as Recorded).originator = await originatorOf(file.path);
 	limitsCache.set(file.path, { mtimeMs: file.mtimeMs, recorded });
 	return recorded;
 }
@@ -78,6 +85,7 @@ export async function codex(now: number): Promise<UsageProvider> {
 	const recent = files.slice(0, 8);
 	const live = new Set(recent.map((file) => file.path));
 	for (const path of limitsCache.keys()) if (!live.has(path)) limitsCache.delete(path);
+	for (const path of originatorCache.keys()) if (!live.has(path)) originatorCache.delete(path);
 	// The newest session that recorded limits holds the latest known state.
 	for (const file of recent) {
 		const recorded = await latestLimits(file);
