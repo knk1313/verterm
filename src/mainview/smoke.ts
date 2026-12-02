@@ -1607,7 +1607,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(await workspaces.saveFolderLayout(opening.workspace, "personal"), "saving the layout for the user failed");
 			const personal = await api.folderLayout(root.id);
 			const sorted = (list: (string | null)[]) => [...list].sort().join("|");
-			expect(sorted(commandsIn(personal.layout)) === sorted([left.startCommand, right.startCommand, approved.commands[0]!.command]), `saved ${JSON.stringify(commandsIn(personal.layout))}`);
+			// The layout's own commands; the palette's run is not part of the layout.
+			expect(sorted(commandsIn(personal.layout)) === sorted([left.startCommand, right.startCommand]), `saved ${JSON.stringify(commandsIn(personal.layout))}`);
 
 			// Written to the folder's own file: a file without commands it had not approved stays approved.
 			await setFile(null);

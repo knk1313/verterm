@@ -163,6 +163,8 @@ export class WorkspaceManager {
 	 * all, the palette's too); on 実行する, approve the file as it was read and call `run`.
 	 */
 	private askToRun(workspace: Workspace, view: TerminalTab, folder: FolderLayoutInfo, run: () => void) {
+		// In front, so the card is seen (a pane opens on its first tab, which may have no command).
+		workspace.layout.revealView(view);
 		approvalBar(view.el, folder.repoCommands, {
 			run: () => {
 				if (!folder.hash) return;
@@ -180,7 +182,9 @@ export class WorkspaceManager {
 
 	/** A folder's command (command palette): in a new terminal tab of `workspace`, asked first when it comes from the folder's file. */
 	runFolderCommand(workspace: Workspace, command: FolderCommand, folder: FolderLayoutInfo) {
-		const view = this.createTerminal(workspace, null, null, command.command);
+		// Not the tab's start command: a palette run is not part of the layout, and saving it would
+		// add a tab that runs it again on every open.
+		const view = this.createTerminal(workspace, null, null, null);
 		workspace.layout.open(view);
 		if (command.source === "personal" || folder.trusted) runIn(view, command.command);
 		else this.askToRun(workspace, view, folder, () => runIn(view, command.command));
