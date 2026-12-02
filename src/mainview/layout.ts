@@ -885,6 +885,16 @@ export class PaneLayout {
 
 	/** Rebuild the DOM tree from the layout tree (pane elements are reused). */
 	private render() {
+		// Which tabs are on screen now, before the tree is rebuilt: only those
+		// may skip onShow afterwards. A tab new to the screen (a new pane's, or
+		// one moved in from behind another) still gets onShow.
+		const wasShown = new Set<TabView>();
+		if (this.onScreen) {
+			for (const pane of this.panes()) {
+				const view = pane.active?.view;
+				if (view?.el.isConnected && view.el.offsetWidth > 0) wasShown.add(view);
+			}
+		}
 		const build = (node: LayoutNode): HTMLElement => {
 			if (node.type === "pane") {
 				node.el.style.flex = "";
@@ -912,14 +922,13 @@ export class PaneLayout {
 		top.style.flex = "1 1 0";
 		this.el.replaceChildren(top);
 		this.markFocus();
-		// The front tabs were already on screen (a split adds an empty pane and a
-		// closed pane takes its tabs with it): a terminal only refits rather
-		// than repainting every cell, which with several panes made each split
-		// and close stall (#72).
+		// A front tab that was already on screen (a split adds a pane, a closed
+		// pane takes its tabs with it) only refits rather than repainting every
+		// cell, which with several panes made each split and close stall (#72).
 		if (this.onScreen) {
 			for (const pane of this.panes()) {
 				const view = pane.active?.view;
-				if (view?.onRelayout) view.onRelayout();
+				if (view && wasShown.has(view) && view.onRelayout) view.onRelayout();
 				else view?.onShow?.();
 			}
 		}

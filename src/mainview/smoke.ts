@@ -3437,20 +3437,26 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const kept = shown();
 		expect(kept.length >= 2, `expected at least 2 terminals on screen, got ${kept.length}`);
 		await Promise.all(kept.map((view) => withTimeout(view.whenReady, 30_000, "pane terminal ready")));
-		// Screens of reverse-video blanks: most of each canvas inked.
-		for (const view of kept) {
-			view.send(isWindows ? 'Write-Host ("$([char]27)[7m" + (" " * 20000) + "$([char]27)[0m")\r' : "printf '\\033[7m%20000s\\033[0m\\n' ''\r");
-		}
 		const filled = () => Math.min(...kept.map(ink));
-		await until("terminals filled", () => filled() > 0.5, 10_000).catch(() => null);
-		const before = filled();
-		layout.split("row"); // halves the focused pane, adds one
-		const added = layout.activeView as TerminalTab;
-		await withTimeout(added.whenReady, 30_000, "added terminal ready");
-		layout.closeView(added); // closes it again: the halved pane grows back
-		await sleep(600);
-		const after = filled();
-		for (const view of kept) view.clear?.();
+		let before = 0;
+		let after = 0;
+		try {
+			// Screens of reverse-video blanks: most of each canvas inked.
+			for (const view of kept) {
+				view.send(isWindows ? 'Write-Host ("$([char]27)[7m" + (" " * 20000) + "$([char]27)[0m")\r' : "printf '\\033[7m%20000s\\033[0m\\n' ''\r");
+			}
+			await until("terminals filled", () => filled() > 0.5, 10_000).catch(() => null);
+			before = filled();
+			layout.split("row"); // halves the focused pane, adds one
+			const added = layout.activeView as TerminalTab;
+			await withTimeout(added.whenReady, 30_000, "added terminal ready");
+			layout.closeView(added); // closes it again: the halved pane grows back
+			await sleep(600);
+			after = filled();
+		} finally {
+			// Never leave the screens full of blanks for the checks after this one.
+			for (const view of kept) view.clear?.();
+		}
 		expect(before > 0.5, `the terminals were not filled before the split (${Math.round(before * 100)}%)`);
 		expect(after > 0.5, `a terminal is not drawn after a split and a close (${Math.round(after * 100)}% inked)`);
 		return `terminals still drawn after a split and a close (${Math.round(before * 100)}% -> ${Math.round(after * 100)}% inked)`;
