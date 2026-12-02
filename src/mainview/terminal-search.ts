@@ -212,7 +212,12 @@ export function readRows(term: Terminal): { texts: string[]; fast: boolean } {
 	const buffer = term.buffer.active;
 	const wasm = (term as unknown as { wasmTerm?: object }).wasmTerm;
 	if (wasm && !fastReaderBroken.has(wasm)) {
-		const texts = readRowsFast(term);
+		let texts: string[] | null = null;
+		try {
+			texts = readRowsFast(term);
+		} catch {
+			// A WASM trap or a read out of its memory: as unusable, this time only.
+		}
 		if (texts && sampleRows(texts.length, term.rows).every((y) => texts[y] === publicText(term, y))) return { texts, fast: true };
 		if (texts) {
 			fastReaderBroken.add(wasm);

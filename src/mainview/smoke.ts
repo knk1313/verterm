@@ -1762,18 +1762,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Internals that cannot be used (a function missing): the public API this
 			// time only. The terminal is seen through a stand-in whose WASM terminal
 			// hides one function while `hide` is on; its buffer is the real one.
-			let hide = true;
+			let hide: "missing" | "throws" | false = "missing";
 			const realWasm = (testTerm as unknown as { wasmTerm: object }).wasmTerm;
 			const wasmView = new Proxy(realWasm, {
 				get(target, key) {
 					const value: unknown = Reflect.get(target, key);
-					if (key === "exports" && hide) return { ...(value as object), ghostty_terminal_get_scrollback_line: undefined };
+					if (key === "exports" && hide === "missing") return { ...(value as object), ghostty_terminal_get_scrollback_line: undefined };
+					if (key === "exports" && hide === "throws")
+						return {
+							...(value as object),
+							ghostty_terminal_get_scrollback_line: () => {
+								throw new RangeError("stand-in for a WASM trap");
+							},
+						};
 					return typeof value === "function" ? value.bind(target) : value;
 				},
 			});
 			const standIn = { buffer: testTerm.buffer, cols: testTerm.cols, rows: testTerm.rows, wasmTerm: wasmView } as unknown as Terminal;
 			const missing = readRows(standIn);
 			expect(!missing.fast && missing.texts.join("\n") === fast.texts.join("\n"), "without the internals, the public API did not give the same text");
+			hide = "throws";
+			const thrown = readRows(standIn);
+			expect(!thrown.fast && thrown.texts.join("\n") === fast.texts.join("\n"), "when the internals threw, the public API did not give the same text");
 			hide = false;
 			expect(readRows(standIn).fast, "a read without the internals switched the terminal to the public API for good");
 			// Stand in for a ghostty-web whose public API reads the first row differently.
@@ -1796,7 +1806,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			testTerm.dispose();
 			host.remove();
 		}
-		return "without the internals, one read goes through the public API with the same text; a terminal whose public API reads a row differently is read through it from then on; other terminals keep the fast reading";
+		return "without the internals, or when they throw, one read goes through the public API with the same text; a terminal whose public API reads a row differently is read through it from then on; other terminals keep the fast reading";
 	});
 
 	await check("terminal-links", async () => {
