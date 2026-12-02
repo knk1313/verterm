@@ -62,7 +62,7 @@ const time = (frame: string, read: () => void) => {
 	return (spent / count).toFixed(2);
 };
 
-const patched = () => paintWithOneRead(screen as never, readDirtyRows, () => {});
+const patched = () => paintWithOneRead(screen as never, readDirtyRows);
 console.log(`${cols}x${rows}, ms a frame spent reading rows (ghostty-web as is / one read a frame)`);
 console.log(`half the screen changed: ${time(half, readDirtyRows)} / ${time(half, patched)}`);
 console.log(`whole screen changed:    ${time(full, readDirtyRows)} / ${time(full, patched)}`);

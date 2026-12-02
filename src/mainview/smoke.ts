@@ -279,7 +279,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const after = terminal.renderStats()!;
 		const frames = after.frames - before.frames;
 		const reads = after.reads - before.reads;
+		// Every read of the screen made while drawing is counted, whoever makes it:
+		// without the patch, each frame would read it once per row it draws.
+		expect(terminal.hooked().readsOnce, "the one-read patch is not in place (ghostty-web internals changed)");
 		expect(frames > 0, "nothing was drawn");
+		expect(reads > 0, `no screen read was counted over ${frames} frames (the count no longer sees the reads)`);
 		expect(reads <= frames, `${reads} screen reads for ${frames} frames (more than one a frame)`);
 		return `${frames} frames, ${reads} screen reads`;
 	});

@@ -50,7 +50,7 @@ export interface RenderDriver {
 	redraw(): void;
 	/** Whether a frame reads the screen once (paintWithOneRead); false if ghostty-web's internals changed. */
 	readonly readsOnce: boolean;
-	/** Frames drawn and screen reads made so far (for tests: one read per frame at most). */
+	/** Frames drawn, and reads of the whole screen from the WASM side made while drawing them (for tests: one a frame at most). */
 	stats(): { frames: number; reads: number };
 	dispose(): void;
 }
@@ -65,7 +65,9 @@ const HEARTBEAT_MS = 250;
  * turns every cell of every row into an object, then keeps one row. Its
  * renderer calls getLine for each row it draws (and for every row while the
  * pointer moves over a link), so a full repaint of a 200x60 terminal read
- * the screen 60 times: about 14 ms a frame, against 0.7 ms for one read.
+ * the screen 60 times (`bun scripts/bench-render.ts` measures it: on the
+ * Linux machine this was written on, 21 ms a frame against 1.3 ms with one
+ * read).
  * With a few terminals printing at once that filled the frame and held up
  * typing and scrolling.
  *
@@ -74,7 +76,7 @@ const HEARTBEAT_MS = 250;
  * frame getLine is the library's own again (its result is always current).
  * Returns false, painting the library's way, if those internals are missing.
  */
-export function paintWithOneRead(screen: WasmScreen, paint: () => void, counted: () => void): boolean {
+export function paintWithOneRead(screen: WasmScreen, paint: () => void): boolean {
 	if (typeof screen.getViewport !== "function" || typeof screen.update !== "function" || Object.hasOwn(screen, "getLine")) {
 		paint();
 		return false;
@@ -85,7 +87,6 @@ export function paintWithOneRead(screen: WasmScreen, paint: () => void, counted:
 		if (!cells) {
 			screen.update();
 			cells = screen.getViewport();
-			counted();
 		}
 		const start = y * screen.cols;
 		// Copies, as the library returns: its cell pool is reused by the next read.
@@ -118,11 +119,22 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 		const { renderer, wasmTerm } = internals;
 		if (!renderer || !wasmTerm) return;
 		frames++;
-		readsOnce = paintWithOneRead(
-			wasmTerm,
-			() => renderer.render(wasmTerm, force, internals.viewportY, term, internals.scrollbarOpacity ?? 1),
-			() => reads++,
-		);
+		// Count every read of the screen during the frame, whoever makes it
+		// (the patch, or the library's own getLine if the patch fell back), so
+		// a frame that reads it once per row shows in stats().
+		const original = wasmTerm.getViewport;
+		const counting = typeof original === "function" && !Object.hasOwn(wasmTerm, "getViewport");
+		if (counting) {
+			(wasmTerm as { getViewport: WasmScreen["getViewport"] }).getViewport = function (this: WasmScreen) {
+				reads++;
+				return original.call(this);
+			};
+		}
+		try {
+			readsOnce = paintWithOneRead(wasmTerm, () => renderer.render(wasmTerm, force, internals.viewportY, term, internals.scrollbarOpacity ?? 1));
+		} finally {
+			if (counting) delete (wasmTerm as { getViewport?: unknown }).getViewport;
+		}
 	};
 
 	const draw = () => {
