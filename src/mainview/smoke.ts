@@ -2735,7 +2735,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The picker's box keeps its height with a long list, and the Enter that
 		// confirms an IME conversion (isComposing, or WebKit's keyCode 229 after
 		// compositionend) does not choose (#78).
-		let ran = 0;
+		let ran: number = 0;
 		commandPalette(Array.from({ length: 200 }, (_, n) => ({ title: `smoke ime ${n}`, run: () => ran++ })));
 		const input = await until("palette", () => document.querySelector<HTMLInputElement>(".palette-input"));
 		await until("palette rows", () => document.querySelectorAll(".palette-row").length > 20);
@@ -2780,7 +2780,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const search = sidebar.search;
 		const box = search.el.querySelector<HTMLInputElement>(".side-input")!;
 		const run = search.run;
-		let searches = 0;
+		let searches: number = 0;
 		search.run = async () => {
 			searches++;
 			return null;
