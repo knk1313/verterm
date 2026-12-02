@@ -2049,6 +2049,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Bracketed paste followed in the output, also when a sequence is split across two reads.
 		// Also in a list of modes, and reset by RIS and DECSTR.
 		same(typing.pasteModes, [false, true, true, true, false, true, false, true, false], "bracketed paste followed across chunks");
+		// A prompt sent again and a task at the same time are typed one after the other, never interleaved.
+		same(typing.order, ["a:start", "a:end", "b:start", "b:end", "c:start", "c:end"], "typing in order");
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		same(typing.resendGone, { outcome: "gone", written: [] }, "sending again without Claude Code");
 		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.
@@ -2140,7 +2142,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
 			// A prompt the task queue typed is judged already: it goes through untouched. (Typed into the
-			// shell here, as a comment; on Sonnet, which the stand-in status line reports, so no /model.) A task verTerm cannot take is answered too, so the queue never hangs.
+			// shell here, as a comment, after a /model the stand-in status line confirms.) A task verTerm cannot take is answered too, so the queue never hangs.
 			const queued = "# タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
 			await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: queued });
 			const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, model: "opus", prompt: queued }).then(() => null, (error: Error) => error.message);

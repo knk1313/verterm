@@ -108,7 +108,7 @@ export const api = {
 	smokePromptRequest: (id: string, body: unknown) => request("/api/smoke/prompt", { id }, post(body)),
 	smokePromptReply: (id: string) => request<{ answered: boolean; reply: string | null }>("/api/smoke/prompt", { id }),
 	/** Smoke runs only: how verTerm types into Claude Code, on made-up terminals (src/bun/claude-typing.ts). */
-	smokeTyping: () => request<{ pasteModes: boolean[] } & Record<string, { outcome?: string; written: string[]; result?: { switched: boolean; started: boolean }; taken?: boolean; error?: string | null }>>("/api/smoke/typing", {}, post()),
+	smokeTyping: () => request<{ pasteModes: boolean[]; order: string[] } & Record<string, { outcome?: string; written: string[]; result?: { switched: boolean; started: boolean }; taken?: boolean; error?: string | null }>>("/api/smoke/typing", {}, post()),
 	/** Smoke runs only: tidy the prompt folder as launch does (an old request and a fresh one). */
 	smokePromptTidy: () => request<{ removed: string[]; left: string[] }>("/api/smoke/prompt-tidy", {}, post()),
 	/** Smoke runs only: the real hook script in a made-up home, with prompt judging on. */

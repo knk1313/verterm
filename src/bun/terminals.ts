@@ -12,7 +12,7 @@ import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { answerPrompt, JUDGED_MS, PROMPT_JUDGE, promptRequestWaiting, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
 import type { AgentState, TaskContext, TaskModel, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
 import { TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
-import { BracketedPasteWatch, dispatchTask, type ModelReader, resendPrompt, type TypingTarget } from "./claude-typing";
+import { BracketedPasteWatch, dispatchTask, TypingLine, type ModelReader, resendPrompt, type TypingTarget } from "./claude-typing";
 import { claudeModel } from "./task-judge";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
@@ -53,7 +53,7 @@ interface Terminal {
 	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. */
 	turnStartedAt: number | null;
 	/** What verTerm is typing into the terminal (src/bun/claude-typing.ts), one thing at a time. */
-	typing: Promise<unknown>;
+	typing: TypingLine;
 }
 
 /** How verTerm types into Claude Code: the status line to confirm /model, and whether Claude Code is there. Smoke runs stand in for both. */
@@ -217,12 +217,6 @@ export function terminalSocketHandler(
 		closed: () => terminal.socket.data.closed,
 	});
 
-	/** Type into the terminal after whatever is being typed now: a task and a prompt sent again never interleave. */
-	const serially = <T>(terminal: Terminal, work: () => Promise<T>): Promise<T> => {
-		const run = terminal.typing.then(work, work);
-		terminal.typing = run.catch(() => {});
-		return run;
-	};
 
 	const setCwd = (terminal: Terminal, path: string | null) => {
 		if (!path) return;
@@ -332,7 +326,7 @@ export function terminalSocketHandler(
 					resent: { current: null },
 					bracketedPaste: new BracketedPasteWatch(),
 					turnStartedAt: null,
-					typing: Promise.resolve(),
+					typing: new TypingLine(),
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -366,7 +360,7 @@ export function terminalSocketHandler(
 								const delivered = writePromptReply(event.id, answer.reply, promptDir);
 								const resend = answer.resend;
 								if (delivered && resend && !socket.data.closed) {
-									void serially(terminal, () => resendPrompt(typingTarget(terminal), resend.prompt, resend.model, typing.readModel)).then(
+									void terminal.typing.run(() => resendPrompt(typingTarget(terminal), resend.prompt, resend.model, typing.readModel)).then(
 										(outcome) => send(socket, { type: "resent", outcome, model: resend.model, reason: resend.reason }),
 										(error) => console.error("[verterm] could not send the prompt again:", error),
 									);
@@ -433,7 +427,7 @@ export function terminalSocketHandler(
 					return;
 				}
 				const prompt = parsed.prompt;
-				void serially(terminal, () => dispatchTask(typingTarget(terminal), { context, model, prompt }, typing.readModel)).then(
+				void terminal.typing.run(() => dispatchTask(typingTarget(terminal), { context, model, prompt }, typing.readModel)).then(
 					({ switched, started }) => send(socket, { type: "dispatched", id, switched, started }),
 					(error) => send(socket, { type: "dispatched", id, switched: false, started: false, error: error instanceof Error ? error.message : String(error) }),
 				);

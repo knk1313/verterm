@@ -58,6 +58,18 @@ export class BracketedPasteWatch {
 	}
 }
 
+/** One terminal's typing, one piece at a time: a task and a prompt sent again never interleave. */
+export class TypingLine {
+	private last: Promise<unknown> = Promise.resolve();
+
+	/** Run `work` once what was queued before it has finished (or failed). */
+	run<T>(work: () => Promise<T>): Promise<T> {
+		const next = this.last.then(work, work);
+		this.last = next.catch(() => {});
+		return next;
+	}
+}
+
 /** Claude Code's status line: the newest report for the session (or the folder) written after `since`. */
 export type ModelReader = (cwd: string, since: number, session: string | null) => Promise<ClaudeModelReport | null>;
 
@@ -205,7 +217,8 @@ export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readM
 	if (!cwd) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
 	// On it already (the status line's last report, after whatever ran before: a prompt sent again
 	// on another model included): no /model, which would also break the prompt cache's run.
-	const current = await readModel(cwd, 0, session).catch(() => null);
+	// Only with the session known: by folder, another Claude Code there could answer for this one.
+	const current = session ? await readModel(cwd, 0, session).catch(() => null) : null;
 	let switched = false;
 	if (!(current?.id && isModel(current, steps.model))) {
 		const typedAt = Date.now();
@@ -249,7 +262,7 @@ export async function typingScenarios() {
 			bracketedPaste: () => options.bracketed ?? false,
 			claudeHere: () => options.claude ?? true,
 			cwd: () => "/smoke",
-			sessionId: () => null,
+			sessionId: () => "smoke-session",
 			turnStartedAt: () => started,
 			markJudged: (prompt) => written.push(`judged:${prompt}`),
 			closed: () => false,
@@ -271,10 +284,21 @@ export async function typingScenarios() {
 		pasteModes.push(paste.on);
 	}
 	const kept = fake({ model: "opus" });
+	// Two pieces of typing at once on one line: the second starts only once the first is done (even a failed one).
+	const line = new TypingLine();
+	const order: string[] = [];
+	const piece = (name: string, fail = false) => async () => {
+		order.push(`${name}:start`);
+		await sleep(50);
+		order.push(`${name}:end`);
+		if (fail) throw new Error(name);
+	};
+	await Promise.all([line.run(piece("a", true)).catch(() => {}), line.run(piece("b")), line.run(piece("c"))]);
 	const taskUnconfirmed = fake({ model: null });
 	const taskGone = fake({ claude: false });
 	return {
 		pasteModes,
+		order,
 		resendGone: { outcome: await resendPrompt(gone.target, "一行目", "sonnet", gone.reader, times), written: gone.written },
 		resendUnconfirmed: { outcome: await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", unconfirmed.reader, times), written: unconfirmed.written },
 		resendBracketed: { outcome: await resendPrompt(bracketed.target, "本文", "opus", bracketed.reader, times), written: bracketed.written },
