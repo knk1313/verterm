@@ -25,8 +25,10 @@ const MAX_DEPTH = 6;
 const MAX_COMMANDS = 50;
 const MAX_COMMAND_LENGTH = 2000;
 const MAX_NAME_LENGTH = 80;
-// One line of plain text: no line breaks, escapes or other control characters.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+// One line of plain text: no line breaks, escapes or other control characters, and none of the
+// invisible ones (zero width, line and paragraph separators, direction marks and overrides) that
+// would make the approval card show something other than what is typed.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/;
 
 /** The folder's own file. */
 export const folderLayoutFile = (folder: string) => join(folder, ".verterm", "layout.json");
@@ -107,8 +109,13 @@ function commandsFrom(value: unknown, source: FolderLayoutSource): FolderCommand
 }
 
 /** Whether a layout has a terminal that runs a command. */
-const runsCommands = (layout: LayoutState | null): boolean =>
-	!!layout && (layout.type === "split" ? runsCommands(layout.a) || runsCommands(layout.b) : layout.tabs.some((tab) => tab.kind === "terminal" && !!tab.command));
+/** The commands a layout's terminals start with, in order. */
+const commandsOf = (layout: LayoutState | null): string[] =>
+	!layout
+		? []
+		: layout.type === "split"
+			? [...commandsOf(layout.a), ...commandsOf(layout.b)]
+			: layout.tabs.flatMap((tab) => (tab.kind === "terminal" && tab.command ? [tab.command] : []));
 
 type FileContent = { layout?: unknown; commands?: unknown };
 
@@ -195,12 +202,14 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 			const repo = parse(ownContent, "repo", ".verterm/layout.json ");
 			const mine = parse(personalAll()[folder], "personal", "~/.verterm/layouts.json ");
 			const hash = own.text === null ? null : hashOf(own.text);
-			const repoRuns = runsCommands(repo.layout) || repo.commands.length > 0;
+			// Everything the folder's file can run: what an approval of its content covers.
+			const repoCommands = [...commandsOf(repo.layout), ...repo.commands.map((command) => command.command)];
 			return {
 				layout: mine.layout ?? repo.layout,
 				layoutSource: mine.layout ? "personal" : repo.layout ? "repo" : null,
 				commands: [...mine.commands, ...repo.commands],
-				trusted: !repoRuns || (hash !== null && trustedAll()[folder] === hash),
+				repoCommands,
+				trusted: repoCommands.length === 0 || (hash !== null && trustedAll()[folder] === hash),
 				hash,
 				error: errors.length > 0 ? errors.join("。") : null,
 			};
@@ -239,7 +248,11 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 				}
 			}
 			const text = `${JSON.stringify({ ...content, layout: spec }, null, 2)}\n`;
-			mkdirSync(join(folder, ".verterm"), { recursive: true });
+			const directory = join(folder, ".verterm");
+			mkdirSync(directory, { recursive: true });
+			// .verterm may be a link (it comes with the folder): write only when it really is inside it.
+			const where = relative(realpathSync(folder), realpathSync(directory));
+			if (where !== ".verterm") throw new Error(".verterm がこのフォルダーの外を指しているので、保存しません");
 			writeFileAtomic(folderLayoutFile(folder), text);
 			// What the user just wrote is theirs to run, unless the file already held commands they had not approved.
 			if (own.text === null || before.trusted) {

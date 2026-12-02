@@ -218,6 +218,8 @@ export interface FolderLayoutInfo {
 	layout: LayoutState | null;
 	layoutSource: FolderLayoutSource | null;
 	commands: FolderCommand[];
+	/** Every command the folder's file can run (its layout's, then its commands): what approving it covers. */
+	repoCommands: string[];
 	/** The folder's file may run its commands: it has none, or the user approved this very content. */
 	trusted: boolean;
 	/** The folder's file's hash as read, to approve exactly that content; null when there is no file. */

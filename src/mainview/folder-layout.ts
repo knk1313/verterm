@@ -14,9 +14,9 @@ export function approvalBar(host: HTMLElement, commands: string[], actions: { ru
 	const bar = h(
 		"div.layout-approval",
 		{ role: "group", "aria-label": "フォルダーのコマンドの確認" },
-		h("div.layout-approval-title", null, "このフォルダーの .verterm/layout.json が、次のコマンドを実行します"),
+		h("div.layout-approval-title", null, "このフォルダーの .verterm/layout.json にある、次のコマンドを実行しようとしています"),
 		h("ul.layout-approval-list", null, ...commands.map((command) => h("li", null, h("code", null, command)))),
-		h("div.layout-approval-note", null, "中身を確かめてから実行してください。実行すると、このファイルの今の内容を覚えます。内容が変わったら、もう一度確かめます。"),
+		h("div.layout-approval-note", null, "中身を確かめてから実行してください。実行すると、このファイルの今の内容を覚え、ここにあるコマンドはどれも確かめずに実行します。内容が変わったら、もう一度確かめます。"),
 		h(
 			"div.layout-approval-actions",
 			null,

@@ -622,7 +622,16 @@ export function startServer(options: ServerOptions) {
 				const { text, remove } = (await request.json().catch(() => ({}))) as { text?: unknown; remove?: unknown };
 				const folder = join(options.root, "smoke-layout");
 				if (remove === true) {
-					await rm(folder, { recursive: true, force: true });
+					// Windows keeps the folder busy while a closed terminal's shell is still on its way out.
+					for (let attempt = 0; ; attempt++) {
+						try {
+							await rm(folder, { recursive: true, force: true });
+							break;
+						} catch (error) {
+							if (attempt >= 40 || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+							await Bun.sleep(250);
+						}
+					}
 					return json({ ok: true });
 				}
 				await mkdir(join(folder, ".verterm"), { recursive: true });

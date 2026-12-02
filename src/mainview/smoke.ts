@@ -1563,7 +1563,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await withTimeout(Promise.all([left.whenReady, right.whenReady]), 30_000, "layout terminals ready");
 			const bar = await until("the question before running", () => barOf(left));
 			const listed = [...bar.querySelectorAll("code")].map((code) => code.textContent);
-			expect(listed.length === 2 && listed[0] === left.startCommand && listed[1] === right.startCommand, `the question lists ${JSON.stringify(listed)}`);
+			// Every command the approval covers, the palette's too.
+			expect(JSON.stringify(listed) === JSON.stringify([left.startCommand, right.startCommand, info.commands[0]!.command]), `the question lists ${JSON.stringify(listed)}`);
 			await sleep(800);
 			expect(!left.output().includes("LAYOUT_A_2"), "a command of the folder's file ran before it was approved");
 			expect(!JSON.stringify(left.state?.()).includes("command"), "a layout command went into the saved session");
@@ -1579,15 +1580,6 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const extra = terminalsOf(opening.workspace).find((view) => view !== left && view !== right)!;
 			await until("the folder command ran", () => (extra?.output().includes("PALETTE_6") ? true : null));
 
-			// Saved back: the same split, with the commands it was started with.
-			expect(await workspaces.saveFolderLayout(opening.workspace, "personal"), "saving the layout for the user failed");
-			const personal = await api.folderLayout(root.id);
-			const commandsIn = (state: LayoutState | null): string[] =>
-				!state ? [] : state.type === "split" ? [...commandsIn(state.a), ...commandsIn(state.b)] : state.tabs.flatMap((tab) => (tab.kind === "terminal" && tab.command ? [tab.command] : []));
-			expect(personal.layoutSource === "personal", `saved for the user, the layout comes from ${personal.layoutSource}`);
-			const sorted = (list: (string | null)[]) => [...list].sort().join("|");
-			expect(sorted(commandsIn(personal.layout)) === sorted([left.startCommand, right.startCommand, approved.commands[0]!.command]), `saved ${JSON.stringify(commandsIn(personal.layout))}`);
-
 			// A changed file asks again, and 実行しない runs nothing. An approval of the old content no longer counts.
 			const changedText = file(sum("CHANGED", 4, 4), sum("CHANGED_B", 5, 5), sum("PALETTE", 3, 3));
 			await setFile(changedText);
@@ -1602,6 +1594,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			secondBar.querySelector<HTMLButtonElement>(".layout-approval-skip")!.click();
 			await sleep(800);
 			expect(!again!.output().includes("CHANGED_8") && !barOf(again!), "実行しない ran the command or left the question");
+
+			// Saved for the user: the same split, with only the commands that ran (none of the ones left unapproved).
+			const commandsIn = (state: LayoutState | null): string[] =>
+				!state ? [] : state.type === "split" ? [...commandsIn(state.a), ...commandsIn(state.b)] : state.tabs.flatMap((tab) => (tab.kind === "terminal" && tab.command ? [tab.command] : []));
+			expect(await workspaces.saveFolderLayout(second.workspace, "personal"), "saving the layout for the user failed");
+			const unapproved = await api.folderLayout(root.id);
+			expect(unapproved.layoutSource === "personal" && commandsIn(unapproved.layout).length === 0, `saved commands that did not run: ${JSON.stringify(commandsIn(unapproved.layout))}`);
+			expect(await workspaces.saveFolderLayout(opening.workspace, "personal"), "saving the layout for the user failed");
+			const personal = await api.folderLayout(root.id);
+			const sorted = (list: (string | null)[]) => [...list].sort().join("|");
+			expect(sorted(commandsIn(personal.layout)) === sorted([left.startCommand, right.startCommand, approved.commands[0]!.command]), `saved ${JSON.stringify(commandsIn(personal.layout))}`);
 
 			// Written to the folder's own file: a file without commands it had not approved stays approved.
 			await setFile(null);

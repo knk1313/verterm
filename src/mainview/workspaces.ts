@@ -155,18 +155,15 @@ export class WorkspaceManager {
 			for (const view of terminals) runIn(view, view.startCommand!);
 		};
 		if (folder.layoutSource === "personal" || folder.trusted) return runAll();
-		this.askToRun(
-			workspace,
-			terminals[0]!,
-			terminals.map((view) => view.startCommand!),
-			folder,
-			runAll,
-		);
+		this.askToRun(workspace, terminals[0]!, folder, runAll);
 	}
 
-	/** Show the folder file's commands over `view`; on 実行する, approve the file as it was read and call `run`. */
-	private askToRun(workspace: Workspace, view: TerminalTab, commands: string[], folder: FolderLayoutInfo, run: () => void) {
-		approvalBar(view.el, commands, {
+	/**
+	 * Show every command of the folder's file over `view` (approving its content approves them
+	 * all, the palette's too); on 実行する, approve the file as it was read and call `run`.
+	 */
+	private askToRun(workspace: Workspace, view: TerminalTab, folder: FolderLayoutInfo, run: () => void) {
+		approvalBar(view.el, folder.repoCommands, {
 			run: () => {
 				if (!folder.hash) return;
 				void api
@@ -186,7 +183,7 @@ export class WorkspaceManager {
 		const view = this.createTerminal(workspace, null, null, command.command);
 		workspace.layout.open(view);
 		if (command.source === "personal" || folder.trusted) runIn(view, command.command);
-		else this.askToRun(workspace, view, [command.command], folder, () => runIn(view, command.command));
+		else this.askToRun(workspace, view, folder, () => runIn(view, command.command));
 	}
 
 	/** Open `root` in a new workspace with its own layout, running its commands as startCommands does. */
@@ -195,11 +192,15 @@ export class WorkspaceManager {
 		return this.create(root, folder.layout, folder);
 	}
 
-	/** Write the workspace's terminals (their split, folders and layout commands) as its folder's layout. */
+	/**
+	 * Write the workspace's terminals (their split, folders and layout commands) as its folder's
+	 * layout. A command goes with its terminal only if it ran there: one left unapproved would
+	 * otherwise run without a question from the user's own layout.
+	 */
 	async saveFolderLayout(workspace: Workspace, target: FolderLayoutSource): Promise<boolean> {
 		const commands = new Map<string, string | null>();
 		for (const view of workspace.layout.views()) {
-			if (view.kind === "terminal") commands.set((view as TerminalTab).scrollbackId, (view as TerminalTab).startCommand);
+			if (view.kind === "terminal") commands.set((view as TerminalTab).scrollbackId, ranStartCommand.has(view as TerminalTab) ? (view as TerminalTab).startCommand : null);
 		}
 		const spec = specFromLayout(workspace.layout.serialize(), workspace.root.path, (id) => (id ? (commands.get(id) ?? null) : null));
 		if (!spec) {
@@ -594,6 +595,10 @@ export class WorkspaceManager {
 }
 
 /** Type `command` into the terminal once its shell is up. */
+/** Terminals whose start command was run (approved, or from the user's own layout): only those are saved with it. */
+const ranStartCommand = new WeakSet<TerminalTab>();
+
 function runIn(view: TerminalTab, command: string) {
+	if (command === view.startCommand) ranStartCommand.add(view);
 	void view.whenReady.then(() => view.send(`${command}\r`)).catch(() => {});
 }
