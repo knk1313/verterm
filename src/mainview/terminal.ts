@@ -322,9 +322,7 @@ export function createTerminalTab(
 		term.attachCustomKeyEventHandler((event) => {
 			const sequence = terminalKey(event, {
 				isMac: boot.platform === "darwin",
-				// Not on Windows: PSReadLine reads ESC as "revert line" and would throw
-				// away what was typed at the prompt.
-				shiftEnter: boot.platform !== "win32",
+				isWindows: boot.platform === "win32",
 				optionAsAlt: options.optionAsAlt,
 			});
 			if (sequence === null) return false;

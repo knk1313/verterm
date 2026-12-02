@@ -5,8 +5,11 @@
 
 export interface KeyOptions {
 	isMac: boolean;
-	/** Windows: PSReadLine takes the ESC of Shift+Enter as "revert line". */
-	shiftEnter: boolean;
+	/**
+	 * Windows: PSReadLine takes the ESC of Shift+Enter as "revert line", and
+	 * whether ConPTY passes CSI u on is not known: neither is sent there.
+	 */
+	isWindows: boolean;
 	/** macOS: Option+key sends ESC and the key, as Alt does (Ghostty's macos-option-as-alt). */
 	optionAsAlt: boolean;
 }
@@ -40,8 +43,14 @@ const SPECIAL: Record<string, [number, string]> = {
  */
 const ALT_CHARACTERS: Record<string, string> = { Comma: ",", Period: ".", Slash: "/", Minus: "-", Space: " " };
 
-function letter(code: string): string | null {
-	return /^Key([A-Z])$/.exec(code)?.[1] ?? null;
+/**
+ * The letter of a key, upper case: the one the layout gives (event.key) when
+ * that is a plain letter, else the US letter of the physical key (Option
+ * turns event.key into another character on macOS).
+ */
+function letter(event: KeyboardEvent): string | null {
+	if (/^[a-z]$/i.test(event.key)) return event.key.toUpperCase();
+	return /^Key([A-Z])$/.exec(event.code)?.[1] ?? null;
 }
 
 /**
@@ -53,7 +62,7 @@ export function terminalKey(event: KeyboardEvent, options: KeyOptions): string |
 	if (meta) return null; // Cmd: verTerm's shortcuts and the menu (see terminal-input.ts)
 
 	if (shift && !ctrl && !alt) {
-		if (code === "Enter") return options.shiftEnter ? `${ESC}\r` : null;
+		if (code === "Enter") return options.isWindows ? null : `${ESC}\r`;
 		// ghostty-web sends a bare Tab, and Home, End and F-keys without the Shift.
 		if (code === "Tab") return `${CSI}Z`;
 		const special = SPECIAL[code];
@@ -61,11 +70,12 @@ export function terminalKey(event: KeyboardEvent, options: KeyOptions): string |
 		return null;
 	}
 
-	const upper = letter(code);
+	const upper = letter(event);
 	// Ctrl+Shift+letter: ghostty-web sends plain Ctrl+letter. CSI u (fixterms,
 	// as Ghostty sends it) keeps the two apart. Not Ctrl+Shift+C/V outside
 	// macOS: there Ctrl+Shift stands for Cmd, and those two copy and paste.
-	if (ctrl && shift && !alt && upper && (options.isMac || (upper !== "C" && upper !== "V"))) {
+	// Not on Windows (see KeyOptions).
+	if (ctrl && shift && !alt && upper && !options.isWindows && (options.isMac || (upper !== "C" && upper !== "V"))) {
 		return `${CSI}${upper.toLowerCase().charCodeAt(0)};6u`;
 	}
 
@@ -76,7 +86,8 @@ export function terminalKey(event: KeyboardEvent, options: KeyOptions): string |
 		if (upper) return ESC + (shift ? upper : upper.toLowerCase());
 		const digit = /^Digit([0-9])$/.exec(code)?.[1];
 		const character = digit ?? ALT_CHARACTERS[code];
-		return character && !shift ? ESC + character : null;
+		if (character && !shift) return ESC + character;
+		// Any other key types its Option character, as with the setting off.
 	}
 	// Option types the character macOS gives it (å, ¥, ...). ghostty-web
 	// cancelled the key and sent nothing. A dead key (Option+E) is left alone.

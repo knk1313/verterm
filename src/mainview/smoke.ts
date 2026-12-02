@@ -779,8 +779,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The table (issue #80): what each key sends, on every platform.
 		const press = (code: string, key: string, mods: Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">> = {}) =>
 			new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...mods });
-		const mac = { isMac: true, shiftEnter: true, optionAsAlt: false };
-		const other = { isMac: false, shiftEnter: false, optionAsAlt: false };
+		const mac = { isMac: true, isWindows: false, optionAsAlt: false };
+		const linux = { isMac: false, isWindows: false, optionAsAlt: false };
+		const other = { isMac: false, isWindows: true, optionAsAlt: false };
 		const table: [string, KeyboardEvent, typeof mac, string | null][] = [
 			["Shift+Tab", press("Tab", "Tab", { shiftKey: true }), other, "\x1b[Z"],
 			["Shift+F2", press("F2", "F2", { shiftKey: true }), other, "\x1b[1;2Q"],
@@ -788,15 +789,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			["Shift+Home", press("Home", "Home", { shiftKey: true }), other, "\x1b[1;2H"],
 			["Shift+End", press("End", "End", { shiftKey: true }), other, "\x1b[1;2F"],
 			["Ctrl+Shift+A", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), mac, "\x1b[97;6u"],
-			["Ctrl+Shift+V outside macOS (paste)", press("KeyV", "V", { ctrlKey: true, shiftKey: true }), other, null],
+			["Ctrl+Shift+A on Linux", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), linux, "\x1b[97;6u"],
+			["Ctrl+Shift+A on Windows (CSI u not sent)", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), other, null],
+			["Ctrl+Shift+Q on AZERTY (the layout's letter)", press("KeyA", "Q", { ctrlKey: true, shiftKey: true }), mac, "\x1b[113;6u"],
+			["Ctrl+Shift+V on Linux (paste)", press("KeyV", "V", { ctrlKey: true, shiftKey: true }), linux, null],
 			["Ctrl+A (ghostty-web)", press("KeyA", "a", { ctrlKey: true }), mac, null],
 			["Ctrl+Option+A", press("KeyA", "a", { ctrlKey: true, altKey: true }), mac, "\x1b\x01"],
 			["Option+A", press("KeyA", "\u00e5", { altKey: true }), mac, "\u00e5"],
 			["Option+E (dead key)", press("KeyE", "Dead", { altKey: true }), mac, null],
 			["Option+B as Alt", press("KeyB", "\u222b", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1bb"],
 			["Option+. as Alt", press("Period", "\u2265", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1b."],
-			["Option+\u00a5 as Alt (JIS backslash)", press("IntlYen", "\\", { altKey: true }), { ...mac, optionAsAlt: true }, null],
+			["Option+\u00a5 as Alt (JIS backslash)", press("IntlYen", "\\", { altKey: true }), { ...mac, optionAsAlt: true }, "\\"],
+			["Option+Shift+1 as Alt (its character)", press("Digit1", "\u2044", { altKey: true, shiftKey: true }), { ...mac, optionAsAlt: true }, "\u2044"],
 			["Alt+B outside macOS (ghostty-web)", press("KeyB", "b", { altKey: true }), other, null],
+			["Shift+Enter", press("Enter", "Enter", { shiftKey: true }), mac, "\x1b\r"],
 			["Shift+Enter on Windows", press("Enter", "Enter", { shiftKey: true }), other, null],
 		];
 		for (const [name, event, options, wanted] of table) {
