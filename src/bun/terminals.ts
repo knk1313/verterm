@@ -9,7 +9,7 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import type { AgentState, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
+import { type AgentState, type VertermConfig, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus, agentSession, sameJson } from "../shared/config";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
@@ -261,7 +261,11 @@ export function terminalSocketHandler(
 					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.
 					// Not when the hook reported after this round looked: the shell may have been at
 					// its prompt then and started the agent since (the look takes a while on macOS).
-					if (found.foreground === null && terminal.agentStateAt < pollStartedAt) terminal.status.agentState = null;
+					// Its conversation is over too: nothing to resume after a restart.
+					if (found.foreground === null && terminal.agentStateAt < pollStartedAt) {
+						terminal.status.agentState = null;
+						terminal.status.agentSession = null;
+					}
 					if (withPorts) terminal.status.ports = found.ports;
 				}
 				terminal.status.busy = terminal.status.process !== null && now - terminal.lastOutputAt < BUSY_WINDOW_MS;
@@ -309,7 +313,7 @@ export function terminalSocketHandler(
 					reportedCwd: null,
 					foregroundGroup: null,
 					cwdDue: false,
-					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
+					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, agentSession: null, ports: [] },
 					sentStatus: "",
 					agentStateAt: 0,
 				};
@@ -330,6 +334,13 @@ export function terminalSocketHandler(
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
+						} else if (event.type === "session") {
+							const reported = agentSession(event);
+							if (reported && !sameJson(reported, terminal.status.agentSession)) {
+								terminal.status.agentSession = reported;
+								terminal.agentStateAt = Date.now();
+								pushStatus(terminal);
+							}
 						} else if (event.type === "agent") {
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
@@ -339,6 +350,8 @@ export function terminalSocketHandler(
 								state.asking = previous.asking;
 							}
 							terminal.status.agentState = state;
+							// Not dropped on "exit": quitting verTerm ends the agent (SessionEnd) possibly before the layout
+							// is saved, and the conversation must still be there to resume. Back at the prompt drops it.
 							terminal.agentStateAt = Date.now();
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);

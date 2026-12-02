@@ -364,7 +364,7 @@ export class WorkspaceManager {
 		switch (tab.kind) {
 			case "terminal":
 				// Commands come only with the folder's own layout, never from a saved session.
-				return this.createTerminal(workspace, tab.cwd, tab.id ?? null, withCommands ? (tab.command ?? null) : null);
+				return this.createTerminal(workspace, tab.cwd, tab.id ?? null, tab.resume ?? null, withCommands ? (tab.command ?? null) : null);
 			case "file":
 				return this.createFileView(workspace, tab.path).view;
 			case "diff": {
@@ -474,7 +474,7 @@ export class WorkspaceManager {
 		};
 	}
 
-	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null, startCommand: string | null = null): TerminalTab {
+	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null, savedResume: unknown = null, startCommand: string | null = null): TerminalTab {
 		// Per-terminal memo of "is this text a file?" answers, so hovering a
 		// screenful of paths does not ask the server over and over.
 		const known = new Map<string, Promise<string | null>>();
@@ -513,6 +513,7 @@ export class WorkspaceManager {
 			},
 			startDirectory,
 			savedId,
+			savedResume,
 			startCommand,
 		);
 	}

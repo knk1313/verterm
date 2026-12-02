@@ -496,7 +496,10 @@ export function startServer(options: ServerOptions) {
 					await enableOpencodePlugin(dir, false); // a second time changes nothing
 					const runner = join(dir, "run-plugin.mjs");
 					await Bun.write(runner, OPENCODE_SMOKE_RUNNER);
-					return json({ file, runner, registered: await opencodePluginRegistered(dir), bun: process.execPath });
+					// The plugin calls ~/.verterm/agent-hook.sh, which smoke runs do not install in the
+					// user's home: the runner is started with this folder as its HOME, holding the script.
+					await installAgentHook(join(dir, ".verterm", "agent-hook.sh"));
+					return json({ file, runner, home: dir, registered: await opencodePluginRegistered(dir), bun: process.execPath });
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));
 				}

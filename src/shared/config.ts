@@ -52,6 +52,13 @@ export interface VertermConfig {
 		restoreScrollback: boolean;
 		/** How many of a terminal's last lines are kept (at most 10000). */
 		scrollbackLines: number;
+		/**
+		 * A Claude Code or Codex conversation that was running in a terminal when
+		 * verTerm quit: "ask" offers to resume it in the restored tab (a button),
+		 * "auto" types the resume command there, "off" does nothing. Needs the
+		 * agent's hooks (src/bun/agent-hooks.ts) and session.restore.
+		 */
+		resumeAgents: "ask" | "auto" | "off";
 	};
 	notifications: {
 		/** Also show agent notifications as desktop (OS) notifications. */
@@ -198,6 +205,8 @@ export type TabState =
 			id?: string;
 			/** Command to run once the shell is up: only in a folder's own layout (.verterm/layout.json), never in a saved session. */
 			command?: string;
+			/** The agent conversation running in it, to resume (session.resumeAgents). Unchecked when read back: see agentSession(). */
+			resume?: AgentSession;
 	  }
 	| { kind: "file" | "diff"; path: string }
 	| { kind: "browser"; url: string };
@@ -232,6 +241,19 @@ export interface FolderLayoutInfo {
 export type FolderLayoutSpec =
 	| { direction: "row" | "column"; ratio?: number; a: FolderLayoutSpec; b: FolderLayoutSpec }
 	| { tabs: { cwd?: string; command?: string }[] };
+
+/** `layout` without the agent conversations to resume (a folder's own layout reopens later, when they are long over). */
+export function withoutResume(layout: LayoutState): LayoutState {
+	if (layout.type === "split") return { ...layout, a: withoutResume(layout.a), b: withoutResume(layout.b) };
+	return {
+		...layout,
+		tabs: layout.tabs.map((tab) => {
+			if (tab.kind !== "terminal" || !tab.resume) return tab;
+			const { resume: _resume, ...rest } = tab;
+			return rest;
+		}),
+	};
+}
 
 /** A pane layout as remembered between launches (mirrors the split tree). */
 export type LayoutState =
@@ -286,6 +308,34 @@ export function agentTitle(agent: string): string {
 	return known[agent] ?? agent.replace(/^./, (first) => first.toUpperCase());
 }
 
+/** The agents whose conversation a restored terminal can resume (session.resumeAgents). */
+export type ResumableAgent = "claude" | "codex";
+
+/**
+ * What an agent's session id may look like (Claude Code's and Codex's are
+ * UUIDs). It goes into a command typed into a shell, so nothing a shell would
+ * read as more than one plain word. Checked where the hook reports it and again
+ * where a saved session is read.
+ */
+export const AGENT_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
+
+/** A conversation to resume, as reported by the agent's hook (see src/bun/agent-hooks.ts). */
+export interface AgentSession {
+	agent: ResumableAgent;
+	id: string;
+}
+
+/** `value` if it is a resumable session (a saved session file is read back unchecked), else null. */
+export function agentSession(value: unknown): AgentSession | null {
+	const { agent, id } = (value ?? {}) as { agent?: unknown; id?: unknown };
+	return (agent === "claude" || agent === "codex") && typeof id === "string" && AGENT_SESSION_ID.test(id) ? { agent, id } : null;
+}
+
+/** The command that resumes `session` in a shell. */
+export function resumeCommand(session: AgentSession): string {
+	return session.agent === "claude" ? `claude --resume ${session.id}` : `codex resume ${session.id}`;
+}
+
 /** An agent's own report of what it is doing: working, waiting for the user, or finished its turn. */
 export interface AgentState {
 	agent: string;
@@ -317,6 +367,8 @@ export interface TerminalStatus {
 	busy: boolean;
 	/** What the agent itself last reported through its hooks (see src/bun/agent-hooks.ts), if anything. */
 	agentState: AgentState | null;
+	/** The conversation the agent in this terminal reported (Claude Code, Codex), until it ends: resumed after a restart (session.resumeAgents). */
+	agentSession: AgentSession | null;
 	/** TCP ports that processes started from this terminal are listening on. */
 	ports: number[];
 }

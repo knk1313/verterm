@@ -14,7 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import defaults from "../../verterm.config";
-import { assignConfig, configOverrides, mergeConfig, sameJson, type VertermConfig, type LayoutState, type SessionState } from "../shared/config";
+import { assignConfig, configOverrides, mergeConfig, sameJson, withoutResume, type VertermConfig, type LayoutState, type SessionState } from "../shared/config";
 import { VERTERM_HOME } from "./verterm-home";
 
 const USER_CONFIG = join(VERTERM_HOME, "config.json");
@@ -191,8 +191,9 @@ export function saveProjectLayouts(workspaces: SessionState["workspaces"], prist
 		// Two workspaces on one folder: the first (the older one) speaks for it.
 		if (seen.has(root)) continue;
 		seen.add(root);
-		if (sameJson(projects[root]?.layout, layout)) continue;
-		projects[root] = { layout, savedAt: Date.now() };
+		const kept = withoutResume(layout);
+		if (sameJson(projects[root]?.layout, kept)) continue;
+		projects[root] = { layout: kept, savedAt: Date.now() };
 		changed = true;
 	}
 	if (!changed) return;
