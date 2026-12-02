@@ -1816,6 +1816,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		workspaces.switchTo(first);
 		layout.revealView(terminal);
 		const before = terminal.droppedReports().length;
+		const seenStatuses = new Set(terminal.statusReports());
+		// After the output, the shell, which is in the root, reports the root and
+		// then docs/ as its directory (OSC 7, or OSC 9;9 on Windows): a status
+		// message with docs/ is sent while output is dropped, and only then.
+		const docs = `${boot.root.path}/docs`;
+		const where = [boot.root.path, docs];
+		const report = where
+			.map((path) => (isWindows ? `Write-Host -NoNewline "$([char]27)]9;9;${path}$([char]7)"` : `printf '\\033]7;%s\\007' '${new URL(`file://localhost${path}`).href}'`))
+			.join("; ");
 		// The shell leaves this file once the output is all written: the file API
 		// sees it, which the dropped output cannot show.
 		const done = "smoke-backlog-done";
@@ -1823,7 +1832,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		terminal.holdOutput(true, 64 * 1024);
 		try {
 			// About 170 KB: well past the 64 KB kept.
-			terminal.send(isWindows ? `1..30000; Set-Content -LiteralPath '${marker}' -Value done\r` : `seq 1 30000; echo done > '${marker}'\r`);
+			terminal.send(
+				isWindows
+					? `Set-Location -LiteralPath '${boot.root.path}'; 1..30000; ${report}; Set-Content -LiteralPath '${marker}' -Value done\r`
+					: `cd '${boot.root.path}'; seq 1 30000; ${report}; echo done > '${marker}'\r`,
+			);
 			await until("the command to finish while its output is held", () => files.stat(done).then(() => true, () => false), 60_000);
 		} finally {
 			terminal.holdOutput(false);
@@ -1838,7 +1851,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(reports.length === 1, `the gap was reported ${reports.length} times (expected once)`);
 		expect(reports[0]! > 0, "the report says nothing was dropped");
 		expect(noticed, "the report was not written into the terminal");
-		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; output after it arrives as usual`;
+		// Messages are never dropped: the status sent while output was dropped arrived.
+		const slash = (path: string | null | undefined) => path?.replace(/\\/g, "/").replace(/\/$/, "");
+		const statuses = terminal.statusReports().filter((status) => !seenStatuses.has(status));
+		expect(
+			statuses.some((status) => slash(status.cwdPath) === slash(docs)),
+			`the status sent while output was dropped did not arrive (cwd ${statuses.map((status) => status.cwdPath).join(", ") || "never reported"})`,
+		);
+		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; the status sent meanwhile arrived; output after it arrives as usual`;
 	});
 
 	await check("terminal-links", async () => {

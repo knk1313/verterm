@@ -86,6 +86,8 @@ export interface TerminalTab extends TabView {
 	holdOutput(hold: boolean, limit?: number): void;
 	/** The sizes in bytes the server reported as dropped so far (for tests). */
 	droppedReports(): number[];
+	/** The statuses the server sent so far, the last 200 (smoke runs only). */
+	statusReports(): TerminalStatus[];
 	/** The grid size, and how many times the grid and the PTY were resized (for tests). */
 	resizeStats(): { cols: number; rows: number; grid: number; pty: number; gridTimes: number[]; ptyTimes: number[] };
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
@@ -191,6 +193,7 @@ export function createTerminalTab(
 	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
 	let written = 0;
 	const droppedReports: number[] = [];
+	const statusReports: TerminalStatus[] = [];
 	// The tab keeps the id it was saved under, so its text stays its own. A
 	// second copy of the same saved tab (a layout opened twice) shows the same
 	// text but keeps its own under a new id.
@@ -377,6 +380,10 @@ export function createTerminalTab(
 				switch (message.type) {
 					case "status":
 						view.status = message.status;
+						if (boot.smoke) {
+							statusReports.push(message.status);
+							if (statusReports.length > 200) statusReports.shift();
+						}
 						hooks.onStatus(view, message.status);
 						view.queue?.onStatus(message.status);
 						break;
@@ -524,6 +531,7 @@ export function createTerminalTab(
 		renderStats: () => renderer?.stats() ?? null,
 		holdOutput: (hold, limit) => send({ type: "smoke-backlog", hold, limit }),
 		droppedReports: () => [...droppedReports],
+		statusReports: () => [...statusReports],
 		resizeStats: () => ({ cols: term?.cols ?? 0, rows: term?.rows ?? 0, grid: gridResizes, pty: ptyResizes, gridTimes: [...gridTimes], ptyTimes: [...ptyTimes] }),
 		hooked: () => ({
 			render: renderer !== null,
