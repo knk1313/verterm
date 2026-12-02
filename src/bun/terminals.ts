@@ -79,8 +79,12 @@ const POLL_MS = 1500;
 /** ...and when all terminals have been quiet for a while (ps + lsof are not free). */
 const IDLE_POLL_MS = 6000;
 const IDLE_AFTER_MS = 8000;
-/** Listening ports are re-read every this many polls. */
-const PORTS_EVERY = 2;
+/**
+ * Listening ports are re-read at most this often: `lsof -iTCP` lists every
+ * socket on the machine, and a server's port matters for longer than a few
+ * seconds.
+ */
+const PORTS_MS = 10_000;
 /** A foreground command counts as busy for this long after its last output. */
 const BUSY_WINDOW_MS = 2500;
 /**
@@ -166,7 +170,7 @@ export function terminalSocketHandler(
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
-	let tick = 0;
+	let lastPortsAt = 0;
 	let polling = false;
 	let lastActivityAt = Date.now();
 	let lastPollAt = 0;
@@ -261,14 +265,19 @@ export function terminalSocketHandler(
 		lastPollAt = now;
 		polling = true;
 		try {
-			const withPorts = tick++ % PORTS_EVERY === 0;
+			const withPorts = lastPollAt - lastPortsAt >= PORTS_MS;
+			if (withPorts) lastPortsAt = lastPollAt;
 			const pids = [...terminals.values()].flatMap((terminal) => terminal.session.pid ?? []);
-			const info = await inspectShells(pids, withPorts);
+			// While a program runs in the foreground (an agent, a server), the
+			// shell waits for it and cannot change directory: its cwd is looked
+			// up again once it is back at its prompt.
+			const cwdPids = [...terminals.values()].flatMap((terminal) => (terminal.status.process === null ? (terminal.session.pid ?? []) : []));
+			const info = await inspectShells(pids, withPorts, cwdPids);
 			const now = Date.now();
 			for (const terminal of terminals.values()) {
 				const found = terminal.session.pid ? info.get(terminal.session.pid) : undefined;
 				if (found) {
-					setCwd(terminal, found.cwd ?? terminal.reportedCwd);
+					setCwd(terminal, found.cwd ?? (cwdPids.includes(terminal.session.pid!) ? terminal.reportedCwd : null));
 					terminal.status.process = found.foreground;
 					terminal.status.agent = found.agent;
 					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.

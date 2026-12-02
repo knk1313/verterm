@@ -11,7 +11,7 @@
 
 import { bundleIcon, dockIconRequested } from "./dock-icon";
 import { claudeModel, judgeTask } from "./task-judge";
-import { mkdir, readdir, realpath, rm, stat, utimes, writeFile as writeFileExclusive } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile as writeFileExclusive } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
@@ -33,6 +33,7 @@ import { realJudging, SMOKE_JUDGING, tidyPromptRequests } from "./direct-prompt"
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { codex } from "./usage/codex";
+import { growingLogs } from "./usage/logs";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
@@ -541,6 +542,33 @@ export function startServer(options: ServerOptions) {
 				await Bun.write(log, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
 				try {
 					return json({ provider: await codex(Date.now()), at: Date.parse(at) });
+				} finally {
+					await rm(folder, { recursive: true, force: true });
+				}
+			}
+
+			case "/api/smoke/growing-log": {
+				// How a growing session log is read (src/bun/usage/logs.ts): only what was
+				// added, a half-written line once it is whole, and from the start once the
+				// file is rewritten shorter. In a scratch folder, removed afterwards.
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const folder = await mkdtemp(join(tmpdir(), "verterm-smoke-log-"));
+				const path = join(folder, "session.jsonl");
+				const line = (n: number) => `${JSON.stringify({ usage: n, text: "あ".repeat(50) })}\n`;
+				const logs = growingLogs('"usage"', (value) => (typeof value.usage === "number" ? value.usage : null));
+				const read = async () => {
+					const found = [...(await logs.read({ path, size: (await stat(path)).size }))];
+					return { found, bytesRead: logs.bytesRead(), size: (await stat(path)).size };
+				};
+				try {
+					await Bun.write(path, line(1) + line(2) + line(3).slice(0, 20));
+					const first = await read();
+					await appendFile(path, line(3).slice(20) + line(4));
+					const grown = await read();
+					const unchanged = await read();
+					await Bun.write(path, line(9));
+					const rewritten = await read();
+					return json({ first, grown, unchanged, rewritten });
 				} finally {
 					await rm(folder, { recursive: true, force: true });
 				}

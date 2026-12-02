@@ -29,16 +29,18 @@ const run = async (command: string[]) => (await runCommand(command, { timeoutMs:
 
 
 /**
- * Inspect the given shell pids. `withPorts` is separate because listing
- * sockets is the slow part and ports change rarely.
+ * Inspect the given shell pids. The working directory is looked up only for
+ * `cwdPids` (the others get cwd null), and `withPorts` is separate because
+ * listing sockets is the slow part and ports change rarely. Each is a
+ * process started, so a lookup nobody needs is left out.
  */
-export async function inspectShells(shellPids: number[], withPorts: boolean): Promise<Map<number, ProcessInfo>> {
+export async function inspectShells(shellPids: number[], withPorts: boolean, cwdPids: number[] = shellPids): Promise<Map<number, ProcessInfo>> {
 	const result = new Map<number, ProcessInfo>();
 	if (!processInfoSupported || shellPids.length === 0) return result;
 
 	const [psOut, cwdOut, portOut] = await Promise.all([
 		run(["ps", "-axo", "pid=,ppid=,tpgid=,comm="]),
-		run(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", shellPids.join(",")]),
+		cwdPids.length > 0 ? run(["lsof", "-a", "-d", "cwd", "-Fpn", "-p", cwdPids.join(",")]) : Promise.resolve(""),
 		withPorts ? run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn"]) : Promise.resolve(""),
 	]);
 
