@@ -313,12 +313,13 @@ export function createTerminalFind(
 	let seen = -1;
 	let scanned = 0;
 	let reader: "wasm" | "public" | null = null;
-	// The rows' text, kept until output, a resize or a clear (changes()) or the bar closes.
-	let kept: { changes: number; type: string; length: number; cols: number; texts: string[] } | null = null;
+	// The rows' text, kept until output, a resize or a clear (changes()) or the bar
+	// closes, and only for the terminal it was read from.
+	let kept: { term: Terminal; changes: number; type: string; length: number; cols: number; texts: string[] } | null = null;
 	const rowTexts = (term: Terminal) => {
 		const buffer = term.buffer.active;
-		const now = { changes: changes(), type: buffer.type, length: buffer.length, cols: term.cols };
-		if (kept && kept.changes === now.changes && kept.type === now.type && kept.length === now.length && kept.cols === now.cols) {
+		const now = { term, changes: changes(), type: buffer.type, length: buffer.length, cols: term.cols };
+		if (kept && kept.term === now.term && kept.changes === now.changes && kept.type === now.type && kept.length === now.length && kept.cols === now.cols) {
 			scanned = 0;
 			return kept.texts;
 		}

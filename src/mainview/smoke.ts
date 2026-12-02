@@ -1835,6 +1835,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(selected.getAttribute("aria-level") === "2", "a file in docs/ is not at level 2");
 
 		// The context menu opens from the keyboard too (ContextMenu key, Shift+F10).
+		// Those keys reach the tree only while it has the keyboard; the menu gives
+		// the keyboard back to where it was on close, and a terminal left focused by
+		// an earlier check would take the front again and clear the tree's selection.
+		tree.focus();
 		for (const init of [{ key: "ContextMenu" }, { key: "F10", shiftKey: true }]) {
 			tree.dispatchEvent(new KeyboardEvent("keydown", init));
 			const menu = document.querySelector(".menu");
