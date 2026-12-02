@@ -29,6 +29,7 @@ import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
+import { terminalKey } from "./keys";
 import { decodeText, fileKey } from "./viewers/shared";
 import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
@@ -772,6 +773,121 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			}
 		}
 		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+	});
+
+	await check("modifier-keys", async () => {
+		// The table (issue #80): what each key sends, on every platform.
+		const press = (code: string, key: string, mods: Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">> = {}) =>
+			new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...mods });
+		// WebKit sends the IME's keys with keyCode 229 and isComposing false
+		// (for example the Enter that commits); the init dictionary cannot set keyCode.
+		const imeKey = (code: string) => {
+			const event = press(code, code, { shiftKey: true });
+			Object.defineProperty(event, "keyCode", { value: 229 });
+			return event;
+		};
+		const mac = { isMac: true, isWindows: false, optionAsAlt: false };
+		const linux = { isMac: false, isWindows: false, optionAsAlt: false };
+		const other = { isMac: false, isWindows: true, optionAsAlt: false };
+		const table: [string, KeyboardEvent, typeof mac, string | null][] = [
+			["Shift+Tab", press("Tab", "Tab", { shiftKey: true }), other, "\x1b[Z"],
+			["Shift+F2", press("F2", "F2", { shiftKey: true }), other, "\x1b[1;2Q"],
+			["Shift+F5", press("F5", "F5", { shiftKey: true }), other, "\x1b[15;2~"],
+			["Shift+Home", press("Home", "Home", { shiftKey: true }), other, "\x1b[1;2H"],
+			["Shift+End", press("End", "End", { shiftKey: true }), other, "\x1b[1;2F"],
+			["Ctrl+Shift+A", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), mac, "\x1b[97;6u"],
+			["Ctrl+Shift+A on Linux", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), linux, "\x1b[97;6u"],
+			["Ctrl+Shift+A on Windows (CSI u not sent)", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), other, null],
+			["Ctrl+Shift+Q on AZERTY (the layout's letter)", press("KeyA", "Q", { ctrlKey: true, shiftKey: true }), mac, "\x1b[113;6u"],
+			["Ctrl+Shift+V on Linux (paste)", press("KeyV", "V", { ctrlKey: true, shiftKey: true }), linux, null],
+			["Ctrl+A (ghostty-web)", press("KeyA", "a", { ctrlKey: true }), mac, null],
+			["Ctrl+Option+A", press("KeyA", "a", { ctrlKey: true, altKey: true }), mac, "\x1b\x01"],
+			["Option+A", press("KeyA", "\u00e5", { altKey: true }), mac, "\u00e5"],
+			["Option+E (dead key)", press("KeyE", "Dead", { altKey: true }), mac, null],
+			["Option+B as Alt", press("KeyB", "\u222b", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1bb"],
+			["Option+. as Alt", press("Period", "\u2265", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1b."],
+			["Option+\u00a5 as Alt (JIS backslash)", press("IntlYen", "\\", { altKey: true }), { ...mac, optionAsAlt: true }, "\\"],
+			["Option+Shift+1 as Alt (its character)", press("Digit1", "\u2044", { altKey: true, shiftKey: true }), { ...mac, optionAsAlt: true }, "\u2044"],
+			["Alt+B outside macOS (ghostty-web)", press("KeyB", "b", { altKey: true }), other, null],
+			["Shift+Enter", press("Enter", "Enter", { shiftKey: true }), mac, "\x1b\r"],
+			["Shift+Enter on Windows", press("Enter", "Enter", { shiftKey: true }), other, null],
+			["Shift+Enter while the IME converts", new KeyboardEvent("keydown", { code: "Enter", key: "Process", shiftKey: true, isComposing: true }), mac, null],
+			["Shift+Tab while the IME converts", new KeyboardEvent("keydown", { code: "Tab", key: "Process", shiftKey: true, isComposing: true }), linux, null],
+			["Shift+Enter with keyCode 229 (the IME's)", imeKey("Enter"), mac, null],
+			["Shift+Tab with keyCode 229 (the IME's)", imeKey("Tab"), linux, null],
+			["Shift+Enter on the keypad", press("NumpadEnter", "Enter", { shiftKey: true }), mac, "\x1b\r"],
+		];
+		for (const [name, event, options, wanted] of table) {
+			const got = terminalKey(event, options);
+			expect(got === wanted, `${name} gives ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
+		}
+		const input = terminal.inputElement();
+		expect(input, "terminal has no input element");
+		terminal.focus?.();
+		const send = (event: KeyboardEvent) => {
+			input!.dispatchEvent(event);
+			return event;
+		};
+		if (isWindows) {
+			// ConPTY turns the sequences into key events: PowerShell reads them as keys.
+			terminal.send(`1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
+			await sleep(800);
+			let cancelled = false;
+			let read = false;
+			try {
+				cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
+				send(press("F2", "F2", { shiftKey: true }));
+				send(press("Home", "Home", { shiftKey: true }));
+				await until("the keys are read", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS);
+				read = true;
+			} finally {
+				// Left waiting in ReadKey, PowerShell would take the next checks' keys.
+				if (!read) {
+					terminal.send("\x03");
+					await sleep(200);
+				}
+			}
+			const keys = [...terminal.output().matchAll(/key=(\w+)\+(\w+)/g)].slice(-3).map((match) => `${match[1]}+${match[2]}`);
+			expect(keys.join(" ") === "Tab+Shift F2+Shift Home+Shift", `PowerShell read the keys as ${keys.join(" ") || "nothing"}`);
+			expect(cancelled, "Shift+Tab was not cancelled, so the WebView would also move the focus");
+			return `${table.length} keys give the right sequences; PowerShell reads Shift+Tab, Shift+F2, Shift+Home as those keys through ConPTY; the key is cancelled`;
+		}
+
+		// Through the terminal: `cat -v` (and the tty's echo) shows ESC as "^[".
+		terminal.send("cat -v\r");
+		await sleep(400);
+		const optionAsAlt = boot.config.terminal.optionAsAlt;
+		let typed = "keys=^[[Z^[[1;2Q^[[1;2H^[[97;6u";
+		let cmdLeft = true;
+		try {
+			terminal.send("keys=");
+			const cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
+			expect(cancelled, "Shift+Tab was not cancelled, so the WebView would also move the focus");
+			send(press("F2", "F2", { shiftKey: true }));
+			send(press("Home", "Home", { shiftKey: true }));
+			send(press("KeyA", "A", { ctrlKey: true, shiftKey: true }));
+			if (isMac) {
+				send(press("KeyA", "a", { ctrlKey: true, altKey: true }));
+				send(press("KeyA", "\u00e5", { altKey: true }));
+				boot.config.terminal.optionAsAlt = true;
+				send(press("KeyB", "\u222b", { altKey: true }));
+				// Cmd+J is no shortcut of verTerm's: nothing is typed, and the key is
+				// left uncancelled (for the menu).
+				cmdLeft = !send(press("KeyJ", "j", { metaKey: true })).defaultPrevented;
+				typed += "^[^A\u00e5^[b";
+			}
+			terminal.send("=end\r");
+			await until("the keys reach the program as their sequences", () => terminal.output().includes(`${typed}=end`), TERMINAL_WAIT_MS).catch((error) => {
+				const line = terminal.output().split("keys=").at(-1)?.split("\n")[0] ?? "";
+				throw new Error(`${error instanceof Error ? error.message : error}: got "keys=${line.trim()}"`);
+			});
+			expect(cmdLeft, "the terminal cancelled Cmd+J, so the menu never gets it");
+		} finally {
+			boot.config.terminal.optionAsAlt = optionAsAlt;
+			terminal.send("\x03");
+			await sleep(200);
+		}
+		return `${table.length} keys give the right sequences; through cat -v: Shift+Tab (cancelled), Shift+F2, Shift+Home, Ctrl+Shift+A${isMac ? ", Ctrl+Option+A, Option+A (\u00e5), Option+B as Alt; Cmd+J types nothing" : ""}`;
 	});
 
 	await check("terminal-mouse", async () => {

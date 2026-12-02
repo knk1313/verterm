@@ -18,6 +18,8 @@ export interface VertermConfig {
 		fontSize: number;
 		scrollback: number;
 		cursorBlink: boolean;
+		/** macOS: Option+key sends ESC and the key, as Alt does (Ghostty's macos-option-as-alt). Off: Option types its character (å, ¥). */
+		optionAsAlt: boolean;
 	};
 	explorer: {
 		/** Entry names hidden from the file tree. */
