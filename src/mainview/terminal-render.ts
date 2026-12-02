@@ -14,15 +14,28 @@
 // screen is repainted when the terminal is shown again (redraw() from the
 // tab's onShow, and here when the window comes back).
 //
+// Each frame also reads the screen from the WASM side once instead of once
+// per row (see paintWithOneRead below).
+//
 // It reaches into ghostty-web's private fields, which is why the package is
 // pinned to an exact version. If those fields are not there (a different
 // version), the library's own loop is left running.
 
 import type { Terminal } from "ghostty-web";
 
+/** The parts of ghostty-web's WASM terminal the renderer reads rows through. */
+interface WasmScreen {
+	readonly cols: number;
+	readonly rows: number;
+	getCursor(): { y: number };
+	update(): unknown;
+	getViewport(): object[];
+	getLine(y: number): object[] | null;
+}
+
 interface Internals {
 	animationFrameId?: number;
-	wasmTerm?: { getCursor(): { y: number } };
+	wasmTerm?: WasmScreen;
 	renderer?: { render(buffer: unknown, force: boolean, viewportY: number, term: unknown, scrollbarOpacity: number): void };
 	viewportY: number;
 	scrollbarOpacity?: number;
@@ -35,6 +48,10 @@ export interface RenderDriver {
 	poke(): void;
 	/** Repaint every cell (the colours changed, or it is back on screen), not just the rows that changed. */
 	redraw(): void;
+	/** Whether a frame reads the screen once (paintWithOneRead); false if ghostty-web's internals changed. */
+	readonly readsOnce: boolean;
+	/** Frames drawn and screen reads made so far (for tests: one read per frame at most). */
+	stats(): { frames: number; reads: number };
 	dispose(): void;
 }
 
@@ -42,6 +59,46 @@ export interface RenderDriver {
 const ACTIVE_MS = 400;
 /** Idle redraw interval (cursor blink) while the terminal is on screen. */
 const HEARTBEAT_MS = 250;
+
+/**
+ * ghostty-web 0.4.0's getLine(y) asks the WASM side for the whole screen and
+ * turns every cell of every row into an object, then keeps one row. Its
+ * renderer calls getLine for each row it draws (and for every row while the
+ * pointer moves over a link), so a full repaint of a 200x60 terminal read
+ * the screen 60 times: about 14 ms a frame, against 0.7 ms for one read.
+ * With a few terminals printing at once that filled the frame and held up
+ * typing and scrolling.
+ *
+ * Nothing writes to the terminal while a frame is drawn, so the first row
+ * asked for reads the screen and the rest are cut from that read. Outside a
+ * frame getLine is the library's own again (its result is always current).
+ * Returns false, painting the library's way, if those internals are missing.
+ */
+export function paintWithOneRead(screen: WasmScreen, paint: () => void, counted: () => void): boolean {
+	if (typeof screen.getViewport !== "function" || typeof screen.update !== "function" || Object.hasOwn(screen, "getLine")) {
+		paint();
+		return false;
+	}
+	let cells: object[] | null = null;
+	(screen as { getLine: WasmScreen["getLine"] }).getLine = (y) => {
+		if (y < 0 || y >= screen.rows) return null;
+		if (!cells) {
+			screen.update();
+			cells = screen.getViewport();
+			counted();
+		}
+		const start = y * screen.cols;
+		// Copies, as the library returns: its cell pool is reused by the next read.
+		return cells.slice(start, start + screen.cols).map((cell) => ({ ...cell }));
+	};
+	try {
+		paint();
+	} finally {
+		// Back to the prototype's method.
+		delete (screen as { getLine?: unknown }).getLine;
+	}
+	return true;
+}
 
 export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver | null {
 	const internals = term as unknown as Internals;
@@ -54,11 +111,24 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 	let frame = 0;
 	let activeUntil = 0;
 	let disposed = false;
-
-	const draw = () => {
+	let readsOnce = typeof internals.wasmTerm.getViewport === "function";
+	let frames = 0;
+	let reads = 0;
+	const paint = (force: boolean) => {
 		const { renderer, wasmTerm } = internals;
 		if (!renderer || !wasmTerm) return;
-		renderer.render(wasmTerm, false, internals.viewportY, term, internals.scrollbarOpacity ?? 1);
+		frames++;
+		readsOnce = paintWithOneRead(
+			wasmTerm,
+			() => renderer.render(wasmTerm, force, internals.viewportY, term, internals.scrollbarOpacity ?? 1),
+			() => reads++,
+		);
+	};
+
+	const draw = () => {
+		const { wasmTerm } = internals;
+		if (!wasmTerm) return;
+		paint(false);
 		// Same bookkeeping as the original loop (feeds term.onCursorMove).
 		const { y } = wasmTerm.getCursor();
 		if (y !== internals.lastCursorY) {
@@ -85,8 +155,7 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 		if (!hidden()) schedule();
 	}, HEARTBEAT_MS);
 	const redraw = () => {
-		const { renderer, wasmTerm } = internals;
-		if (renderer && wasmTerm) renderer.render(wasmTerm, true, internals.viewportY, term, internals.scrollbarOpacity ?? 1);
+		paint(true);
 		poke();
 	};
 	// The window was minimised or covered: nothing was drawn meanwhile.
@@ -105,6 +174,10 @@ export function driveRendering(term: Terminal, host: HTMLElement): RenderDriver 
 	return {
 		poke,
 		redraw,
+		get readsOnce() {
+			return readsOnce;
+		},
+		stats: () => ({ frames, reads }),
 		dispose() {
 			disposed = true;
 			clearInterval(heartbeat);
