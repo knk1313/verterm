@@ -3612,11 +3612,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const notice = workspaces.notifications.notices.find((each) => each.owner === workspace && each.body === "smoke-control");
 			expect(notice?.title === "T", `the notice is ${JSON.stringify(notice && { title: notice.title, body: notice.body })}`);
 			expect(!workspace.status.has("smoke"), "status clear left the line");
+
+			// Outside verTerm (no VERTERM_BUN), the launcher says so and exits 1.
+			shell!.send(
+				isWindows
+					? '$vtb = $env:VERTERM_BUN; Remove-Item Env:VERTERM_BUN; verterm list; Write-Output ("OUTSIDE_" + $LASTEXITCODE); $env:VERTERM_BUN = $vtb\r'
+					: "env -u VERTERM_BUN verterm list; echo OUTSIDE_$?\r",
+			);
+			await until("the run outside verTerm", () => (shell!.output().includes("OUTSIDE_1") ? true : null));
+			expect(shell!.output().includes("not in a verTerm terminal"), "the launcher did not say it is outside verTerm");
 		} finally {
 			workspaces.close(workspace);
 			workspaces.switchTo(first);
 		}
-		return "verterm status, list, split (with its command on POSIX), send and send-key to another pane (also from a workspace in the background), notify, and a refused wrong pane all work from a shell; VERTERM_PANE_ID names the tab; the page itself is turned away";
+		return "verterm status, list, split (with its command on POSIX), send and send-key to another pane (also from a workspace in the background), notify, and a refused wrong pane all work from a shell; without VERTERM_BUN the launcher says it is outside verTerm and exits 1; VERTERM_PANE_ID names the tab; the page itself is turned away";
 	});
 
 	await check("browser", async () => {
