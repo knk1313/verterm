@@ -326,6 +326,10 @@ export function createTerminalTab(
 				optionAsAlt: options.optionAsAlt,
 			});
 			if (sequence === null) return false;
+			// ghostty-web 0.4.0 cancels the key too when this returns true; done here
+			// as well, so neither the WebView's focus move (Tab) nor its text input
+			// (Option's character) also happens if that changes.
+			event.preventDefault();
 			typeIn(sequence);
 			return true;
 		});

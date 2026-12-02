@@ -809,12 +809,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const got = terminalKey(event, options);
 			expect(got === wanted, `${name} gives ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
 		}
-		if (isWindows) return `${table.length} keys give the right sequences; sending them through the shell is checked on macOS and Linux (cat -v)`;
-
-		// Through the terminal: `cat -v` (and the tty's echo) shows ESC as "^[".
 		const input = terminal.inputElement();
 		expect(input, "terminal has no input element");
 		terminal.focus?.();
+		const send = (event: KeyboardEvent) => {
+			input!.dispatchEvent(event);
+			return event;
+		};
+		if (isWindows) {
+			// ConPTY turns the sequences into key events: PowerShell reads them as keys.
+			terminal.send(`1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
+			await sleep(800);
+			const cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
+			send(press("F2", "F2", { shiftKey: true }));
+			send(press("Home", "Home", { shiftKey: true }));
+			await until("the keys are read", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS);
+			const read = [...terminal.output().matchAll(/key=(\w+)\+(\w+)/g)].slice(-3).map((match) => `${match[1]}+${match[2]}`);
+			expect(read.join(" ") === "Tab+Shift F2+Shift Home+Shift", `PowerShell read the keys as ${read.join(" ") || "nothing"}`);
+			expect(cancelled, "Shift+Tab was not cancelled, so the WebView would also move the focus");
+			return `${table.length} keys give the right sequences; PowerShell reads Shift+Tab, Shift+F2, Shift+Home as those keys through ConPTY; the key is cancelled`;
+		}
+
+		// Through the terminal: `cat -v` (and the tty's echo) shows ESC as "^[".
 		terminal.send("cat -v\r");
 		await sleep(400);
 		const optionAsAlt = boot.config.terminal.optionAsAlt;
@@ -822,11 +838,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		let cmdLeft = true;
 		try {
 			terminal.send("keys=");
-			const send = (event: KeyboardEvent) => {
-				input!.dispatchEvent(event);
-				return event;
-			};
-			send(press("Tab", "Tab", { shiftKey: true }));
+			const cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
+			expect(cancelled, "Shift+Tab was not cancelled, so the WebView would also move the focus");
 			send(press("F2", "F2", { shiftKey: true }));
 			send(press("Home", "Home", { shiftKey: true }));
 			send(press("KeyA", "A", { ctrlKey: true, shiftKey: true }));
@@ -851,7 +864,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			terminal.send("\x03");
 			await sleep(200);
 		}
-		return `${table.length} keys give the right sequences; through cat -v: Shift+Tab, Shift+F2, Shift+Home, Ctrl+Shift+A${isMac ? ", Ctrl+Option+A, Option+A (\u00e5), Option+B as Alt; Cmd+J types nothing" : ""}`;
+		return `${table.length} keys give the right sequences; through cat -v: Shift+Tab (cancelled), Shift+F2, Shift+Home, Ctrl+Shift+A${isMac ? ", Ctrl+Option+A, Option+A (\u00e5), Option+B as Alt; Cmd+J types nothing" : ""}`;
 	});
 
 	await check("terminal-mouse", async () => {

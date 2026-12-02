@@ -36,6 +36,11 @@ Windows で注意が必要な点は次のとおりです。
 - スモークテストの `terminal-cleanup`（タブやワークスペースを閉じるとシェルが終わること）は、POSIX のシェルのコマンド（`$$`、`kill -0`）で確かめるため、Windows では省略した旨を出して通します。Windows でシェルが残らないかは確かめていません。
 - 同じ理由で、コマンドが実行中のターミナルを閉じるときの警告は出ません（未保存のタブの警告は出ます）。スモークテストの `close-guard` は、その部分だけ省略します。
 - ターミナルの Shift+Enter による改行は、Windows では使えません（普通の Enter として送ります）。送る ESC を、PowerShell の PSReadLine が「入力した行を消す」として扱うためです。スモークテストの `terminal-input` は、この確認を省きます。
+- ターミナルの修飾キーの組み合わせ（#80）は、環境で次のように違います。
+  - Shift+Tab、Shift+Home・End・Delete、Shift+F1〜F12 は、どの環境でも同じシーケンス（`ESC [ Z`、`ESC [ 1 ; 2 H` など）を送ります。Windows では、ConPTY がこれをキーの入力に直し、PowerShell が Shift 付きのキーとして読むことを、スモークテストの `modifier-keys` で確かめます（Shift+Tab、Shift+F2、Shift+Home）。
+  - Ctrl+Shift+文字（`CSI u`）は、Windows では送りません。ConPTY と PowerShell がどう受けるかを確かめていないためです。Windows では、今までどおり Ctrl+文字として届きます。
+  - Linux では、Ctrl+Shift+C と Ctrl+Shift+V は、コピーと貼り付けに残し、プログラムには送りません。
+  - 「Option を Alt として使う」と、⌘+文字をメニューに残す扱いは、macOS だけです。
 - 文字を含まない貼り付け（スクリーンショット）で空のブラケットペーストを送る動きは、合成した貼り付けのイベントでだけ確かめています。実アプリで ⌘V を押したときに、画像だけのクリップボードでも WebView が貼り付けのイベントを起こすかは、macOS でも確かめていません。起きない場合、⌘V では画像を貼れません。macOS では Ctrl+V（Claude Code の画像の貼り付けのキー）を使えます。
 - この動きは、Windows では確かめていません。Windows の Claude Code がこれを受けて画像を取り込むかは分かりません。スモークテストの確認も POSIX の `stty` を使うため、Windows では省きます。
 - 通知は、ConPTY が OSC 9 をそのまま通すことを前提にしています。CI の Windows では通りました。古い Windows では通らない可能性があります。
