@@ -42,7 +42,7 @@ function line(value: unknown, what: string, max: number): string {
 	const text = value.trim();
 	if (!text) throw new SpecError(`${what}が空です`);
 	if (text.length > max) throw new SpecError(`${what}が長すぎます（${max} 文字まで）`);
-	if (CONTROL.test(text)) throw new SpecError(`${what}に改行や制御文字があります`);
+	if (CONTROL.test(text)) throw new SpecError(`${what}に改行や制御文字、見えない文字があります`);
 	return text;
 }
 
