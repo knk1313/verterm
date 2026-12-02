@@ -13,6 +13,8 @@ const READY_MS = 10_000;
 
 /** The terminal's shell, ready for input; an error if it does not get there in time. */
 async function ready(view: TerminalTab) {
+	// A tab in a workspace in the background may not have started its shell yet.
+	view.startNow();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, fail) => {
 		timer = setTimeout(() => fail(new Error("the terminal is not ready yet")), READY_MS);
@@ -87,6 +89,8 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 				const command = request.command;
 				void terminal.whenReady.then(() => terminal.send(`${command}\r`)).catch(() => {});
 			}
+			// Split from a workspace in the background: start the new shell now, so that it can be typed into.
+			terminal.startNow();
 			return { pane: terminal.scrollbackId };
 		}
 		case "send": {

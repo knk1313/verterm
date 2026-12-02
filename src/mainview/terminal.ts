@@ -96,6 +96,12 @@ export interface TerminalTab extends TabView {
 	/** The selection colours the renderer draws with now (for tests: they must follow a theme switch). */
 	selectionColors(): { background: string; foreground: string } | null;
 	whenReady: Promise<string>;
+	/**
+	 * Start the shell now, even while the tab is not on screen (a terminal otherwise
+	 * starts when it is first shown). For the `verterm` command, which types into
+	 * panes of workspaces in the background. The grid takes its size when shown.
+	 */
+	startNow(): void;
 	/** Find in the screen and scrollback (⌘F). */
 	finder: TerminalFind;
 	/** Latest working directory / process / ports reported by the server. */
@@ -616,14 +622,18 @@ export function createTerminalTab(
 			renderer?.poke();
 			send({ type: "input", data: "\x0c" });
 		},
+		startNow() {
+			if (started) return;
+			started = true;
+			start().catch((error) => {
+				console.error(error);
+				rejectReady(error instanceof Error ? error : new Error(String(error)));
+				host.replaceChildren(h("div.viewer-error", null, `ターミナルを初期化できません: ${error}`));
+			});
+		},
 		onShow() {
 			if (!started) {
-				started = true;
-				start().catch((error) => {
-					console.error(error);
-					rejectReady(error instanceof Error ? error : new Error(String(error)));
-					host.replaceChildren(h("div.viewer-error", null, `ターミナルを初期化できません: ${error}`));
-				});
+				view.startNow();
 			} else {
 				refit();
 				// Nothing is drawn while a terminal is hidden (see terminal-render.ts).

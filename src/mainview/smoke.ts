@@ -1622,8 +1622,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const outside = await api.folderLayout(root.id);
 			expect(outside.error?.includes("フォルダーの外"), `a cwd outside the folder gave ${JSON.stringify(outside.error)}`);
 
-			// There but unreadable (.verterm is a plain file): reported, and a save does not write over it.
-			// Windows reports this path as missing (ENOENT, not ENOTDIR), so there it is only "no file".
+			// There but unreadable (.verterm is a plain file): reported. Windows reports this path as
+			// missing (ENOENT, not ENOTDIR), so there it is only "no file". The save checks below hold
+			// on any system here (a plain .verterm cannot be written into); they guard that a failed
+			// read never turns into a save that writes a fresh file in its place.
 			await api.smokeFolderLayout(null, false, true);
 			const unreadable = await api.folderLayout(root.id);
 			if (!isWindows) expect(unreadable.error?.includes("読めません"), `an unreadable layout file gave ${JSON.stringify(unreadable.error)}`);
@@ -3591,6 +3593,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			shell!.send(`verterm send --pane ${added.scrollbackId} '${typed}'; verterm send-key --pane ${added.scrollbackId} enter\r`);
 			await until("typed into the other pane", () => (added.output().includes("SENT_8") ? true : null));
 
+			// The same from a workspace in the background (how an agent mostly calls it): split, and type into the new pane.
+			workspaces.switchTo(first);
+			added.send(`verterm split down; ${isWindows ? 'Write-Output ("BACK_" + (5+5))' : "echo BACK_$((5+5))"}\r`);
+			await until("the split from the background", () => (added.output().includes("BACK_10") ? true : null));
+			const behind = await until("the pane split in the background", () => terminalsOf().find((view) => view !== shell && view !== added));
+			expect((workspace.layout.paneCount as number) === 3, `split in the background gave ${workspace.layout.paneCount} pane(s)`);
+			const typedBehind = isWindows ? "Write-Output SENT_$(6+6)" : "echo SENT_$((6+6))";
+			added.send(`verterm send --pane ${behind.scrollbackId} '${typedBehind}'; verterm send-key --pane ${behind.scrollbackId} enter\r`);
+			await until("typed into the pane in the background", () => (behind.output().includes("SENT_12") ? true : null));
+			workspaces.switchTo(workspace);
+
 			// A notice, and a cleared status; a wrong pane is refused with a reason.
 			workspaces.notifications.forget(() => true);
 			shell!.send(`verterm notify --title T --body smoke-control; verterm status clear smoke; verterm send --pane ${"0".repeat(32)} x; ${isWindows ? 'Write-Output ("CODE_" + $LASTEXITCODE)' : "echo CODE_$?"}\r`);
@@ -3599,11 +3612,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const notice = workspaces.notifications.notices.find((each) => each.owner === workspace && each.body === "smoke-control");
 			expect(notice?.title === "T", `the notice is ${JSON.stringify(notice && { title: notice.title, body: notice.body })}`);
 			expect(!workspace.status.has("smoke"), "status clear left the line");
+
+			// Outside verTerm (no VERTERM_BUN), the launcher says so and exits 1.
+			shell!.send(
+				isWindows
+					? '$vtb = $env:VERTERM_BUN; Remove-Item Env:VERTERM_BUN; verterm list; Write-Output ("OUTSIDE_" + $LASTEXITCODE); $env:VERTERM_BUN = $vtb\r'
+					: "env -u VERTERM_BUN verterm list; echo OUTSIDE_$?\r",
+			);
+			await until("the run outside verTerm", () => (shell!.output().includes("OUTSIDE_1") ? true : null));
+			// ConPTY redraws a line that wraps with cursor moves (and may move over spaces),
+			// and can print the character at the wrap twice: compare the text without escape
+			// sequences, spaces or a doubled character.
+			const said = shell!
+				.output()
+				.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g, "")
+				.replace(/\s+/g, "")
+				.replace(/(.)\1+/g, "$1");
+			expect(said.includes("notinaverTermterminal"), `the launcher did not say it is outside verTerm (ends ${JSON.stringify(said.slice(-160))})`);
 		} finally {
 			workspaces.close(workspace);
 			workspaces.switchTo(first);
 		}
-		return "verterm status, list, split (with its command on POSIX), send and send-key to another pane, notify, and a refused wrong pane all work from a shell; VERTERM_PANE_ID names the tab; the page itself is turned away";
+		return "verterm status, list, split (with its command on POSIX), send and send-key to another pane (also from a workspace in the background), notify, and a refused wrong pane all work from a shell; without VERTERM_BUN the launcher says it is outside verTerm and exits 1; VERTERM_PANE_ID names the tab; the page itself is turned away";
 	});
 
 	await check("browser", async () => {
