@@ -1562,6 +1562,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(left && right, "the layout's two terminals are missing");
 			await withTimeout(Promise.all([left.whenReady, right.whenReady]), 30_000, "layout terminals ready");
 			const bar = await until("the question before running", () => barOf(left));
+			await shot("layout-approval");
 			const listed = [...bar.querySelectorAll("code")].map((code) => code.textContent);
 			// Every command the approval covers, the palette's too.
 			expect(JSON.stringify(listed) === JSON.stringify([left.startCommand, right.startCommand, info.commands[0]!.command]), `the question lists ${JSON.stringify(listed)}`);
