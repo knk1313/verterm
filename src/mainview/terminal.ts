@@ -102,6 +102,8 @@ export interface TerminalTab extends TabView {
 	status: TerminalStatus | null;
 	/** Random id the tab's text is kept under (session.restoreScrollback). */
 	readonly scrollbackId: string;
+	/** The command the folder's own layout runs in this tab, if any (kept so the layout can be saved again). */
+	readonly startCommand: string | null;
 	/** Keep the text now, if the option is on. Resolves to whether it was saved. */
 	saveScrollback(keepalive?: boolean): Promise<boolean>;
 	/** The normal screen's text as it would be saved (for tests); null while the alternate screen is shown. */
@@ -179,6 +181,8 @@ export function createTerminalTab(
 	savedId: string | null = null,
 	/** The agent conversation that ran in the restored tab when the previous run ended (session.resumeAgents). */
 	savedResume: unknown = null,
+	/** The command the folder's own layout runs in this tab (run by the workspace, once allowed). */
+	startCommand: string | null = null,
 ): TerminalTab {
 	const { theme, terminal: options } = boot.config;
 	const host = h("div.terminal-host");
@@ -530,6 +534,7 @@ export function createTerminalTab(
 			return { kind: "terminal", cwd: view.status?.cwdPath ?? startDirectory, id: scrollbackId, ...(resume ? { resume } : {}) };
 		},
 		scrollbackId,
+		startCommand,
 		async saveScrollback(keepalive = false) {
 			if (!term || exited || disposed || !scrollbackOn()) return false;
 			const text = readNormalScreen(term, Math.min(MAX_SCROLLBACK_LINES, boot.config.session.scrollbackLines));

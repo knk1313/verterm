@@ -1,6 +1,6 @@
 // View entry point: load the bootstrap, build the UI, wire the pieces together.
 
-import type { KeyAction, SessionState } from "../shared/config";
+import type { FolderLayoutInfo, KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
 import { columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
@@ -14,7 +14,7 @@ import { runSmoke } from "./smoke";
 import { applyTheme } from "./theme";
 import { setupUsage } from "./usage";
 import { startWatcher } from "./watcher";
-import { WorkspaceManager } from "./workspaces";
+import { type Workspace, WorkspaceManager } from "./workspaces";
 import { zoomText } from "./zoom";
 
 /** Names shown in the command palette. */
@@ -136,7 +136,14 @@ async function main() {
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
 		openBrowser: () => void workspaces.openBrowser(current()),
 		focusTerminal: () => layout().focusTerminal(),
-		commandPalette: () => commandPalette(commands()),
+		// With the folder's own commands, read now: the file may have changed since the folder was opened.
+		commandPalette: () => {
+			const workspace = current();
+			void api
+				.folderLayout(workspace.root.id)
+				.catch(() => null)
+				.then((folder) => commandPalette([...commands(), ...folderCommands(workspace, folder)]));
+		},
 		// PDFs and images zoom themselves; everything else follows the text size.
 		zoomIn: () => zoom(1),
 		zoomOut: () => zoom(-1),
@@ -185,6 +192,19 @@ async function main() {
 				shortcut: boot.config.keys[action]?.[0] ? formatChord(boot.config.keys[action][0]!, isMac) : undefined,
 				run: () => actions[action](),
 			}));
+	/** The command palette's entries for the workspace's folder: its commands, and saving or reopening its layout. */
+	const folderCommands = (workspace: Workspace, folder: FolderLayoutInfo | null): Command[] => [
+		...(folder?.commands ?? []).map((command) => ({
+			title: `実行: ${command.name}`,
+			keywords: `${command.command} ${command.source === "repo" ? ".verterm/layout.json" : "layouts.json"}`,
+			run: () => workspaces.runFolderCommand(workspace, command, folder!),
+		})),
+		...(folder?.layout
+			? [{ title: "このフォルダーのレイアウトで新しいワークスペースを開く", keywords: "layout folder", run: () => void workspaces.openFolderLayout(workspace.root, folder) }]
+			: []),
+		{ title: "今の分割をこのフォルダーのレイアウトとして保存（.verterm/layout.json）", keywords: "layout save repo", run: () => void workspaces.saveFolderLayout(workspace, "repo") },
+		{ title: "今の分割を自分用のレイアウトとして保存（~/.verterm/layouts.json）", keywords: "layout save personal", run: () => void workspaces.saveFolderLayout(workspace, "personal") },
+	];
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
 		selectWorkspace: (index) => workspaces.select(index),

@@ -6,7 +6,7 @@
 // starting with "smoke-" and removed at the end.
 
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, withoutResume, type ClientBootstrap, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { init, Terminal } from "ghostty-web";
@@ -1534,6 +1534,99 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		workspaces.switchTo(first);
 		expect(again === expected, `reopening the folder gave "${again}", not its saved "${expected}"`);
 		return `layout restored from a snapshot, and again when the folder is reopened: ${restored}`;
+	});
+
+	await check("folder-layout", async () => {
+		// samples/smoke-layout with its own .verterm/layout.json, opened as a folder. The
+		// commands print a sum, so a match means they ran (the typed line has no result).
+		const sum = (name: string, a: number, b: number) => (isWindows ? `Write-Output ("${name}_" + (${a}+${b}))` : `echo ${name}_$((${a}+${b}))`);
+		const file = (layoutA: string, layoutB: string, palette: string) =>
+			JSON.stringify({
+				layout: { direction: "row", ratio: 0.4, a: { tabs: [{ command: layoutA }] }, b: { tabs: [{ cwd: "sub", command: layoutB }] } },
+				commands: [{ name: "smoke", command: palette }],
+			});
+		const terminalsOf = (workspace: Workspace) => workspace.layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		const opened: Workspace[] = [];
+		const barOf = (view: TerminalTab) => view.el.querySelector<HTMLElement>(".layout-approval");
+		const setFile = async (text: string | null) => (await api.smokeFolderLayout(text)).root!;
+		try {
+			const root = await setFile(file(sum("LAYOUT_A", 1, 1), `${isWindows ? "(Get-Location).Path" : "pwd"}; ${sum("LAYOUT_B", 2, 2)}`, sum("PALETTE", 3, 3)));
+			const info = await api.folderLayout(root.id);
+			expect(info.layoutSource === "repo" && !info.trusted && info.commands.length === 1 && info.error === null, `read the folder's file as ${JSON.stringify(info)}`);
+
+			// Opening the folder: its split, and a question before anything runs.
+			const opening = await workspaces.open(root);
+			opened.push(opening.workspace);
+			expect(opening.workspace.layout.paneCount === 2, `the folder opened with ${opening.workspace.layout.paneCount} pane(s), not its layout's 2`);
+			const [left, right] = terminalsOf(opening.workspace);
+			expect(left && right, "the layout's two terminals are missing");
+			await withTimeout(Promise.all([left.whenReady, right.whenReady]), 30_000, "layout terminals ready");
+			const bar = await until("the question before running", () => barOf(left));
+			await shot("layout-approval");
+			const listed = [...bar.querySelectorAll("code")].map((code) => code.textContent);
+			// Every command the approval covers, the palette's too.
+			expect(JSON.stringify(listed) === JSON.stringify([left.startCommand, right.startCommand, info.commands[0]!.command]), `the question lists ${JSON.stringify(listed)}`);
+			await sleep(800);
+			expect(!left.output().includes("LAYOUT_A_2"), "a command of the folder's file ran before it was approved");
+			const hasKey = (value: unknown, key: string): boolean =>
+				!!value && typeof value === "object" && (key in value || Object.values(value).some((inner) => hasKey(inner, key)));
+			expect(!hasKey(left.state?.(), "command"), "a layout command went into the saved session");
+			bar.querySelector<HTMLButtonElement>(".layout-approval-run")!.click();
+			await until("the layout's commands ran", () => (left.output().includes("LAYOUT_A_2") && right.output().includes("LAYOUT_B_4") ? true : null));
+			expect(/smoke-layout[\\/]sub/.test(right.output()), "the second terminal did not start in the layout's cwd (sub)");
+			expect(!barOf(left), "the question stayed after running");
+			const approved = await api.folderLayout(root.id);
+			expect(approved.trusted, "running did not remember the approval");
+
+			// A folder command (command palette), now approved: runs in a new tab at once.
+			workspaces.runFolderCommand(opening.workspace, approved.commands[0]!, approved);
+			const extra = terminalsOf(opening.workspace).find((view) => view !== left && view !== right)!;
+			await until("the folder command ran", () => (extra?.output().includes("PALETTE_6") ? true : null));
+
+			// A changed file asks again, and 実行しない runs nothing. An approval of the old content no longer counts.
+			const changedText = file(sum("CHANGED", 4, 4), sum("CHANGED_B", 5, 5), sum("PALETTE", 3, 3));
+			await setFile(changedText);
+			const changed = await api.folderLayout(root.id);
+			expect(!changed.trusted, "a changed file kept the earlier approval");
+			expect(!(await api.trustFolderLayout(root.id, info.hash!)), "approving the old content was accepted for the changed file");
+			const second = workspaces.openFolderLayout(root, changed)!;
+			opened.push(second.workspace);
+			const [again] = terminalsOf(second.workspace);
+			await withTimeout(again!.whenReady, 30_000, "second layout ready");
+			const secondBar = await until("the question for the changed file", () => barOf(again!));
+			secondBar.querySelector<HTMLButtonElement>(".layout-approval-skip")!.click();
+			await sleep(800);
+			expect(!again!.output().includes("CHANGED_8") && !barOf(again!), "実行しない ran the command or left the question");
+
+			// Saved for the user: the same split, with only the commands that ran (none of the ones left unapproved).
+			const commandsIn = (state: LayoutState | null): string[] =>
+				!state ? [] : state.type === "split" ? [...commandsIn(state.a), ...commandsIn(state.b)] : state.tabs.flatMap((tab) => (tab.kind === "terminal" && tab.command ? [tab.command] : []));
+			expect(await workspaces.saveFolderLayout(second.workspace, "personal"), "saving the layout for the user failed");
+			const unapproved = await api.folderLayout(root.id);
+			expect(unapproved.layoutSource === "personal" && commandsIn(unapproved.layout).length === 0, `saved commands that did not run: ${JSON.stringify(commandsIn(unapproved.layout))}`);
+			expect(await workspaces.saveFolderLayout(opening.workspace, "personal"), "saving the layout for the user failed");
+			const personal = await api.folderLayout(root.id);
+			const sorted = (list: (string | null)[]) => [...list].sort().join("|");
+			// The layout's own commands; the palette's run is not part of the layout.
+			expect(sorted(commandsIn(personal.layout)) === sorted([left.startCommand, right.startCommand]), `saved ${JSON.stringify(commandsIn(personal.layout))}`);
+
+			// Written to the folder's own file: a file without commands it had not approved stays approved.
+			await setFile(null);
+			expect(await workspaces.saveFolderLayout(opening.workspace, "repo"), "saving the layout to the folder's file failed");
+			const written = JSON.parse(new TextDecoder().decode(await api.forRoot(root.id).fileBytes(".verterm/layout.json"))) as { layout: FolderLayoutSpec };
+			expect("direction" in written.layout && written.layout.direction === "row", `wrote ${JSON.stringify(written)}`);
+			expect((await api.folderLayout(root.id)).trusted, "the user's own save was not approved");
+
+			// Malformed: a cwd outside the folder is refused with a reason.
+			await setFile(JSON.stringify({ layout: { tabs: [{ cwd: "../.." }] } }));
+			const outside = await api.folderLayout(root.id);
+			expect(outside.error?.includes("フォルダーの外"), `a cwd outside the folder gave ${JSON.stringify(outside.error)}`);
+		} finally {
+			for (const workspace of opened) workspaces.close(workspace);
+			workspaces.switchTo(first);
+			await api.smokeFolderLayout(null, true).catch(() => {});
+		}
+		return "the folder opens with its layout; its file's commands wait for approval, run in the right folders and are remembered until the file changes; folder commands run; the layout saves back (for the user and to the folder) with its commands; a cwd outside the folder is refused";
 	});
 
 	await check("agent-resume", async () => {

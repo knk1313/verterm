@@ -36,7 +36,7 @@ function readJson(path: string): unknown {
  * Replace `path` with `text` without ever leaving it half-written: a crash or
  * a full disk mid-write leaves the previous file in place. Throws on failure.
  */
-function writeFileAtomic(path: string, text: string) {
+export function writeFileAtomic(path: string, text: string) {
 	const temp = `${path}.${process.pid}.tmp`;
 	try {
 		writeFileSync(temp, text);
