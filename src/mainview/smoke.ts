@@ -2731,6 +2731,37 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
 
+	await check("palette-ime", async () => {
+		// The picker's box keeps its height with a long list, and the Enter that
+		// confirms an IME conversion (isComposing, or WebKit's keyCode 229 after
+		// compositionend) does not choose (#78).
+		let ran = 0;
+		commandPalette(Array.from({ length: 200 }, (_, n) => ({ title: `smoke ime ${n}`, run: () => ran++ })));
+		const input = await until("palette", () => document.querySelector<HTMLInputElement>(".palette-input"));
+		await until("palette rows", () => document.querySelectorAll(".palette-row").length > 20);
+		const list = document.querySelector<HTMLElement>(".palette-list")!;
+		const height = input.getBoundingClientRect().height;
+		expect(list.scrollHeight > list.clientHeight, "the list is not long enough to fill the palette");
+		expect(height >= 42, `the box shrank to ${height}px with a long list (expected 42px)`);
+		try {
+			const enter = (init: KeyboardEventInit, keyCode?: number) => {
+				const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init });
+				if (keyCode !== undefined) Object.defineProperty(event, "keyCode", { value: keyCode });
+				input.dispatchEvent(event);
+			};
+			enter({ isComposing: true });
+			expect(ran === 0 && document.querySelector(".palette"), "the Enter that confirms a conversion (isComposing) chose a command");
+			enter({}, 229);
+			expect(ran === 0 && document.querySelector(".palette"), "the Enter that confirms a conversion (keyCode 229) chose a command");
+			enter({});
+			expect(ran === 1, `a plain Enter ran ${ran} commands (expected 1)`);
+		} finally {
+			if (document.querySelector(".palette")) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		}
+		await until("palette closed", () => !document.querySelector(".palette"));
+		return `box ${Math.round(height)}px tall over a long list; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses`;
+	});
+
 	await check("shell-integration", async () => {
 		// lsof's way of writing the shell's folder: Japanese as \xNN bytes when the app
 		// has no UTF-8 locale (opened from Finder), a doubled backslash, "^A" kept as it is.

@@ -4,6 +4,7 @@ import type { SearchResult } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor } from "./icons";
+import { composing } from "./ime";
 import { baseName, dirName } from "./paths";
 
 export interface SearchHost {
@@ -48,6 +49,7 @@ export class SearchPanel {
 			this.timer = window.setTimeout(() => void this.run(), 250);
 		});
 		this.input.addEventListener("keydown", (event) => {
+			if (composing(event)) return; // the Enter that confirms a conversion is not a search
 			if (event.key === "Enter") {
 				clearTimeout(this.timer);
 				void this.run();
