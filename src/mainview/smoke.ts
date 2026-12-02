@@ -2054,7 +2054,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Claude Code gone by then: nothing is typed (it would land in the shell).
 		same(typing.resendGone, { outcome: "gone", written: [] }, "sending again without Claude Code");
 		// The box is cleared line by line, then the same text is typed and sent, even when the switch cannot be confirmed.
-		same(typing.resendUnconfirmed, { outcome: "unconfirmed", written: ["\x15\x15\x15\x15", "/model sonnet\r", "一行目\n二行目", "\r"] }, "sending again unconfirmed");
+		same(typing.resendUnconfirmed, { outcome: "unconfirmed", written: ["\x15\x15\x15\x15", "/model sonnet\r", "一行目\n二行目", "\r", "\r", "\r"] }, "sending again unconfirmed");
 		// A program that asked for bracketed paste gets the text as one; Claude Code reports the turn, so Enter once.
 		same(typing.resendBracketed, { outcome: "switched", written: ["\x15\x15\x15", "/model opus\r", "\x1b[200~本文\x1b[201~", "\r"] }, "sending again with bracketed paste");
 		// No turn reported after Enter (Claude Code was still busy with the paste): Enter again, at most three times.
@@ -2062,7 +2062,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// A task: /compact, the model confirmed, marked as judged just before the text (not before /compact,
 		// which can outlast the mark), the text; with the model kept, no /model at all. "started" when the hook said so.
 		same(typing.task, { result: { switched: true, started: true }, written: ["/compact\r", "/model opus\r", "judged:タスク", "タスク", "\r"] }, "a task");
-		same(typing.taskKeepsModel, { result: { switched: false, started: false }, written: ["judged:タスク", "タスク", "\r"] }, "a task on the same model");
+		same(typing.taskKeepsModel, { result: { switched: false, started: false }, written: ["judged:タスク", "タスク", "\r", "\r", "\r"] }, "a task on the same model");
 		// Unconfirmed: the queue stops before the text; without Claude Code nothing is typing.
 		expect(typing.taskUnconfirmed!.error?.includes("Sonnet に切り替わったことを、ステータスラインで確かめられませんでした") && JSON.stringify(typing.taskUnconfirmed!.written) === JSON.stringify(["/model sonnet\r"]), `an unconfirmed task: ${JSON.stringify(typing.taskUnconfirmed)}`);
 		expect(typing.taskGone!.error?.includes("Claude Code が終わっていた") && typing.taskGone!.written.length === 0, `a task without Claude Code: ${JSON.stringify(typing.taskGone)}`);

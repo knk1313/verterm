@@ -50,7 +50,7 @@ interface Terminal {
 	resent: { current: Resend | null };
 	/** Whether the program asked for bracketed paste (DECSET 2004), as last seen in its output. */
 	bracketedPaste: BracketedPasteWatch;
-	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. */
+	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. Typing compares it with when it pressed Enter, so an old one counts for nothing. */
 	turnStartedAt: number | null;
 	/** What verTerm is typing into the terminal (src/bun/claude-typing.ts), one thing at a time. */
 	typing: TypingLine;
@@ -272,10 +272,7 @@ export function terminalSocketHandler(
 					terminal.status.process = found.foreground;
 					terminal.status.agent = found.agent;
 					// Back at the shell prompt: the agent is gone (quit, crashed) without its hook saying so.
-					if (found.foreground === null) {
-						terminal.status.agentState = null;
-						terminal.turnStartedAt = null;
-					}
+					if (found.foreground === null) terminal.status.agentState = null;
 					if (withPorts) terminal.status.ports = found.ports;
 				}
 				terminal.status.busy = terminal.status.process !== null && now - terminal.lastOutputAt < BUSY_WINDOW_MS;
@@ -382,8 +379,6 @@ export function terminalSocketHandler(
 							// The transcript is <session id>.jsonl; without a path, the session is the one reported before.
 							if (state) state.sessionId = sessionFromTranscript(event.transcript) ?? (previous?.agent === state.agent ? (previous.sessionId ?? null) : null);
 							terminal.status.agentState = state;
-							// A new agent (or none): its turns are not known yet.
-							if (!state || previous?.agent !== state.agent) terminal.turnStartedAt = null;
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);
 						} else {
