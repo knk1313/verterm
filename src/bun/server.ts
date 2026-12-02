@@ -29,7 +29,7 @@ import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
 import { removeLeftovers } from "./verterm-home";
-import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
+import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, hooksRegisteredIn, opencodePluginRegistered } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { codex } from "./usage/codex";
 import { growingLogs } from "./usage/logs";
@@ -284,18 +284,19 @@ export function startServer(options: ServerOptions) {
 			}
 
 			case "/api/agent-hooks": {
-				// Edits the user's Claude Code / Codex settings: only on their click, never in a smoke run.
-				// Side by side: finding Codex's folder may wait for a login shell (see codexHome).
+				// Edits the user's Claude Code / Codex / OpenCode settings: only on their click, never in a smoke run.
+				// Side by side: finding Codex's and OpenCode's folders may wait for a login shell (see codexHome).
 				const registered = async () => {
-					if (options.demo) return { claude: false, codex: false };
-					const [claude, codex] = await Promise.all([claudeHooksRegistered(), codexHooksRegistered()]);
-					return { claude, codex };
+					if (options.demo) return { claude: false, codex: false, opencode: false };
+					const [claude, codex, opencode] = await Promise.all([claudeHooksRegistered(), codexHooksRegistered(), opencodePluginRegistered()]);
+					return { claude, codex, opencode };
 				};
 				if (!isPost) return json(await registered());
 				if (options.demo) return fail(400, "見本の表示中は登録しません");
 				const { agent } = (await request.json().catch(() => ({}))) as { agent?: unknown };
 				try {
 					if (agent === "codex") await enableCodexHooks();
+					else if (agent === "opencode") await enableOpencodePlugin();
 					else if (agent === "claude") await enableClaudeHooks();
 					else return fail(400, "bad agent");
 					return json(await registered());
@@ -453,6 +454,23 @@ export function startServer(options: ServerOptions) {
 				if (!isPost || !options.smoke) return fail(404, "not found");
 				options.onSmokeReport((await request.json()) as SmokeReport);
 				return json({ ok: true });
+			}
+
+			case "/api/smoke/opencode-plugin": {
+				// The OpenCode plugin, written into a temporary folder of the run's own (never the
+				// user's ~/.config/opencode), and a stand-in for OpenCode that runs it (OPENCODE_SMOKE_RUNNER).
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				if (process.platform === "win32") return fail(400, "POSIX only");
+				const dir = await mkdtemp(join(await realpath(tmpdir()).catch(() => tmpdir()), "verterm-smoke-opencode-"));
+				try {
+					const file = await enableOpencodePlugin(dir, false);
+					await enableOpencodePlugin(dir, false); // a second time changes nothing
+					const runner = join(dir, "run-plugin.mjs");
+					await Bun.write(runner, OPENCODE_SMOKE_RUNNER);
+					return json({ file, runner, registered: await opencodePluginRegistered(dir), bun: process.execPath });
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
 			}
 
 			case "/api/smoke/codex-hooks": {
@@ -668,3 +686,66 @@ export function startServer(options: ServerOptions) {
 		stop: () => server.stop(true),
 	};
 }
+
+/**
+ * Smoke runs only: what OpenCode does with verTerm's plugin (src/bun/agent-hooks.ts),
+ * acted out. Run with Bun in a terminal: `bun run-plugin.mjs <plugin file>`. It
+ * calls the plugin's setup with a context whose event stream plays a turn: a
+ * permission asked and answered, and a subagent's session that ends before the
+ * turn does. "STEP n" is printed after each event, "CLEANED" after the cleanup (which also
+ * removes the temporary folder).
+ */
+const OPENCODE_SMOKE_RUNNER = `import { rmSync } from "node:fs";
+import { dirname } from "node:path";
+const plugin = (await import(process.argv[2])).default;
+// Every event the plugin handles: it must ask for each of them.
+const handled = [
+	"session.execution.started",
+	"session.execution.succeeded",
+	"session.execution.failed",
+	"session.execution.interrupted",
+	"permission.asked",
+	"permission.replied",
+	"form.created",
+	"form.replied",
+];
+// "short": a turn that starts and asks, quickly (run without a terminal, where nothing must show).
+const short = process.argv[3] === "short";
+const steps = short
+	? [
+			["session.execution.started", "main"],
+			["permission.asked", "main"],
+		]
+	: [
+			["session.execution.started", "main"],
+			["permission.asked", "main"],
+			["permission.replied", "main"],
+			["session.execution.started", "subagent"],
+			["session.execution.succeeded", "subagent"],
+			["session.execution.succeeded", "main"],
+		];
+const gap = short ? 300 : 2500;
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+let wanted = [];
+const ctx = {
+	event: {
+		subscribe(options) {
+			wanted = options?.types ?? [];
+			return (async function* () {
+				for (const [index, [type, sessionID]] of steps.entries()) {
+					await sleep(index === 0 ? 500 : gap);
+					if (wanted.includes(type)) yield { type, data: { sessionID } };
+					console.log("STEP " + (index + 1));
+				}
+			})();
+		},
+	},
+};
+const cleanup = await plugin.setup(ctx);
+await sleep(500 + gap * steps.length + (short ? 1000 : 3000));
+console.log("SUBSCRIBED " + handled.every((type) => wanted.includes(type)));
+await cleanup?.();
+await sleep(500);
+rmSync(dirname(process.argv[2]), { recursive: true, force: true }); // the run's own temporary folder
+console.log("CLEANED");
+`;

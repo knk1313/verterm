@@ -260,7 +260,13 @@ export interface ClientBootstrap {
 }
 
 /** The agents whose hooks verTerm can register from its settings (see src/bun/agent-hooks.ts). */
-export type HookAgent = "claude" | "codex";
+export type HookAgent = "claude" | "codex" | "opencode";
+
+/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "lca". */
+export function agentTitle(agent: string): string {
+	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca" };
+	return known[agent] ?? agent.replace(/^./, (first) => first.toUpperCase());
+}
 
 /** The agents whose conversation a restored terminal can resume (session.resumeAgents). */
 export type ResumableAgent = "claude" | "codex";

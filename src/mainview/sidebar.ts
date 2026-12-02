@@ -1,6 +1,7 @@
 // Left column: the workspace list. Right column: a panel that switches
 // between the file tree, full-text search and git changes.
 
+import { agentTitle } from "../shared/config";
 import { columnMin } from "./columns";
 import { dragHandle, trackDrag } from "./drag";
 import { $, h, iconButton } from "./dom";
@@ -42,7 +43,7 @@ function workspaceRow(
 	// otherwise the state is inferred from the process and its output.
 	const reported = activity.agentState;
 	const REPORTED = { running: "実行中", waiting: "入力待ち", done: "完了" } as const;
-	const running = reported ? reported.agent.replace(/^./, (first) => first.toUpperCase()) : (activity.agent ?? activity.process);
+	const running = reported ? agentTitle(reported.agent) : (activity.agent ?? activity.process);
 	const state = reported ? REPORTED[reported.state] : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
 	const statusClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : activity.busy ? ".busy" : "";
 

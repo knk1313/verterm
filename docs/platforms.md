@@ -12,7 +12,7 @@
 | タイトルバー | 信号ボタンをサイドバーに埋め込み | OS 標準のタイトルバー |
 | 実行中のコマンド、エージェント、ポート | `ps` と `lsof` で取得（ポートは10秒に1回まで） | 取得しない |
 | `cd` への追従 | `lsof` で取得（シェルの設定は不要。前面でコマンドが動いている間は、コマンドが変わったときに1回だけ調べる） | シェルが OSC 7 か OSC 9;9 を出す場合だけ |
-| エージェントの状態（Claude Code・Codex CLI のフックの登録） | 設定から登録できる | 未対応 |
+| エージェントの状態（Claude Code・Codex CLI・OpenCode のフックとプラグインの登録） | 設定から登録できる | 未対応 |
 | Claude の使用率（ステータスライン） | 登録できる | 未対応（トークン数だけ出る） |
 | アプリのアイコン | `assets/icon.iconset`（`scripts/make-icon.swift` で作り直せる。作り直しは macOS だけ）。Dock に出るのはアプリの中の Bun のプロセスで、macOS はこれにアプリのアイコンを結び付けないため、起動時に `AppIcon.icns` を Dock のアイコンに設定する（`src/bun/dock-icon.ts`） | `assets/icon-256.png`（ビルドで ICO に変換。256px より大きい PNG は変換できない） |
 | ターミナルで実行したコマンドのマイク | `Info.plist` に使用目的（`NSMicrophoneUsageDescription`）を書き、macOS が許可を尋ねる（`scripts/mac-info-plist.mjs`。書かないと、マイクに触れたコマンドが強制終了される） | 何もしない（Windows の許可の仕組みはアプリの設定に依らない） |
@@ -26,7 +26,7 @@ Windows で注意が必要な点は次のとおりです。
 - Bun 内蔵の PTY は macOS と Linux だけで動きます。Windows は `bun-pty` の DLL をアプリに同梱して使います。CI では、この DLL で ConPTY が動いています。
 - DLL を読み込めないときは、パイプ接続のシェルで代用します。この状態では vim や Claude Code のような全画面のプログラムと、画面サイズの追従が動きません。ターミナルの最初の行に警告が出ます。
 - スモークテストの `window-resize` は、ウィンドウの枠とタイトルバーの分を差し引いて、画面がウィンドウに追従したかを比べます。Windows は OS 標準のタイトルバーを使うため、枠の分だけ画面が狭くなります。CI の Windows ではまだ流していません。
-- サイドバーの「実行中のコマンド」と「ポート」は出ません。スモークテストの `sidebar-info` と `cwd-while-busy` は、Windows では省略した旨を出して通します。`shell-integration` は、Windows では `cd` への追従の代わりに、シェルが出す OSC 9;9 に作業フォルダーが追従することだけを確かめます。`agent-state` は、Windows ではプロンプトに戻ったときに表示が消えることの確認を省きます。`agent-detail`（エージェントが許可を待つ操作や最後の応答の行）と `codex-state`（Codex CLI の登録と状態）は、フックのスクリプトが POSIX のシェルのため、Windows では省略した旨を出して通します。Codex CLI は Windows でもフック（`commandWindows`）と `notify` を持ちますが、verTerm は Windows 用のスクリプトを用意しておらず、登録のボタンは「Windows では未対応です」と返します。
+- サイドバーの「実行中のコマンド」と「ポート」は出ません。スモークテストの `sidebar-info` と `cwd-while-busy` は、Windows では省略した旨を出して通します。`shell-integration` は、Windows では `cd` への追従の代わりに、シェルが出す OSC 9;9 に作業フォルダーが追従することだけを確かめます。`agent-state` は、Windows ではプロンプトに戻ったときに表示が消えることの確認を省きます。`agent-detail`（エージェントが許可を待つ操作や最後の応答の行）、`codex-state`（Codex CLI の登録と状態）、`opencode-state`（OpenCode のプラグインの登録と状態）は、フックのスクリプトが POSIX のシェルのため、Windows では省略した旨を出して通します。OpenCode の登録のボタンも「Windows では未対応です」と返します。Codex CLI は Windows でもフック（`commandWindows`）と `notify` を持ちますが、verTerm は Windows 用のスクリプトを用意しておらず、登録のボタンは「Windows では未対応です」と返します。
 - エージェントの会話の再開は、フックのスクリプトが POSIX のシェルのため、Windows では出ません。スモークテストの `agent-resume` は、Windows では省略した旨を出して通します。
 - スモークテストの `file-ops` は、Windows ではシンボリックリンクの確認（リンクの先を読まない、リンクそのものをゴミ箱に入れる・名前を変える）を省きます。リンクを作るには開発者モードか管理者の権限が要るためです。
 - スモークテストの `terminal-input` は、Windows では、選んだ文字を自動でコピーしたあとにキーボードが日本語入力の欄にあることを確かめません。WebView2 は合成したマウス操作でも Clipboard API でコピーでき、そのあとのフォーカスの位置も macOS と違うためです。日本語入力の欄が動かず空であることは確かめます。
