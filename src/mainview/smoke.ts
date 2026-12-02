@@ -3314,14 +3314,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			if (reported?.agent === "opencode") seen.push(reported.state);
 		}, 50);
 		shell.send(
-			`if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
+			`echo detached-''start; if command -v python3 >/dev/null; then python3 -c ${quote(setsid)} ${quote(detached.bun)} ${quote(detached.runner)} ${quote(detached.file)} short; echo detached-''ran; else echo no-''python3; fi\r`,
 		);
 		const python = await until("the detached run ended or python3 is missing", () => (tail().includes("detached-ran") ? "yes" : tail().includes("no-python3") ? "no" : null), 20_000).finally(() =>
 			clearInterval(watch),
 		);
 		let detachedChecked = "a run without a terminal not checked (no python3)";
 		if (python === "yes") {
-			expect(shell.output().includes("SUBSCRIBED true") && shell.output().lastIndexOf("CLEANED") > shell.output().lastIndexOf("detached-"), `the run without a terminal did not finish: ${tail()}`);
+			// This run's output only (the first run printed the same words): from the marker echoed before it.
+			const out = shell.output();
+			const run = out.slice(out.lastIndexOf("detached-start"));
+			expect(
+				run.startsWith("detached-start") && run.includes("SUBSCRIBED true") && run.includes("CLEANED") && run.lastIndexOf("detached-ran") > run.lastIndexOf("CLEANED"),
+				`the run without a terminal did not finish: ${tail()}`,
+			);
 			expect(seen.length === 0, `a plugin without a terminal reported to the pane: ${JSON.stringify([...new Set(seen)])}`);
 			detachedChecked = "nothing reported without a terminal";
 		}
