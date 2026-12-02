@@ -592,6 +592,31 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
 
+		// A composition that ends by itself while left alone (#89: WebKit
+		// cancels it, and the text vanishes) is reported, without its text.
+		const endings = terminal.compositionEndings().length;
+		input.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "あい", bubbles: true }));
+		// Longer than a key or click may be before a composition the user ended.
+		await sleep(1100);
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
+		// It is reported a little after compositionend (KEY_AFTER_END_MS).
+		await sleep(400);
+		// Only this composition: an earlier one may be reported late (KEY_AFTER_END_MS).
+		const dropped = terminal.compositionEndings().slice(endings).filter((ending) => ending.kind === "dropped");
+		expect(
+			dropped.length === 1 && dropped[0]!.kind === "dropped" && dropped[0]!.length === 2 && dropped[0]!.idleMs >= 1000 && !JSON.stringify(dropped[0]).includes("あ"),
+			`a composition that ended by itself was not reported as dropped (${JSON.stringify(dropped)})`,
+		);
+		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset after a dropped composition");
+		// The report reaches the log as one line of counts and times (the request
+		// in terminal.ts ignores failures, so check the route itself).
+		const reported = await api.reportComposition({ ...dropped[0]!, sinceInputMs: null, recent: ["window-blur 80s", "bad entry"] });
+		expect(
+			/^\[ime\] composition dropped without a key: 2 chars, idle \d+s, last key\/click none yet,/.test(reported.line) && reported.line.endsWith("recent: window-blur 80s") && !reported.line.includes("bad"),
+			`the composition report was not written as expected (${reported.line})`,
+		);
+
 		// Text an IME inserts without composing it (a full-width space; its
 		// keydown is the IME's keyCode 229) arrives only as an "input" event.
 		// Quoted: PowerShell, like the IME, counts U+3000 as a space between arguments.
