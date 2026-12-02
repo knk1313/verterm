@@ -245,7 +245,13 @@ export interface ClientBootstrap {
 }
 
 /** The agents whose hooks verTerm can register from its settings (see src/bun/agent-hooks.ts). */
-export type HookAgent = "claude" | "codex";
+export type HookAgent = "claude" | "codex" | "opencode";
+
+/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "lca". */
+export function agentTitle(agent: string): string {
+	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca" };
+	return known[agent] ?? agent.replace(/^./, (first) => first.toUpperCase());
+}
 
 /** An agent's own report of what it is doing: working, waiting for the user, or finished its turn. */
 export interface AgentState {

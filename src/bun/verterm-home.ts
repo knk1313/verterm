@@ -8,9 +8,9 @@ import { dirname, join } from "node:path";
 export const VERTERM_HOME = join(homedir(), ".verterm");
 
 /** Write an executable script (into ~/.verterm) unless it is already there unchanged. Throws on failure. */
-export async function installScript(path: string, script: string) {
+export async function installScript(path: string, script: string, mode = 0o755) {
 	await mkdir(dirname(path), { recursive: true });
-	if ((await readFile(path, "utf8").catch(() => "")) !== script) await writeFile(path, script, { mode: 0o755 });
+	if ((await readFile(path, "utf8").catch(() => "")) !== script) await writeFile(path, script, { mode });
 }
 
 /**

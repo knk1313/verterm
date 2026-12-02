@@ -30,7 +30,7 @@ const fromShell = new Map<string, Promise<string | null>>();
  * not get the variables of ~/.zshrc, but the shells it starts (and the agents
  * in them) do. Asked once per name, of a login shell. POSIX only (null on Windows).
  */
-export function folderFromShell(name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME"): Promise<string | null> {
+export function folderFromShell(name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "XDG_CONFIG_HOME"): Promise<string | null> {
 	if (process.platform === "win32") return Promise.resolve(null);
 	let found = fromShell.get(name);
 	if (!found) {
