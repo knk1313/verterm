@@ -317,14 +317,18 @@ export type TerminalServerMessage =
 	 */
 	| { type: "resent"; outcome: "switched" | "unconfirmed" | "gone"; taken: boolean; model: TaskModel; reason: string }
 	/** The task queue's task `id` was typed (`error`: why it was not, or not all of it). */
-	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string };
+	| { type: "dispatched"; id: number; switched: boolean; started: boolean; error?: string }
+	/** Output the view did not read in time was dropped (src/bun/terminals.ts deliver): this many bytes are missing here. */
+	| { type: "dropped"; bytes: number };
 
 /** JSON text frames on a terminal's WebSocket, view -> server. */
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
 	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `/model` only when not on `model` already. */
-	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel; prompt: string };
+	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel; prompt: string }
+	/** Smoke runs only: the server treats the socket as full (hold) and keeps at most `limit` bytes of output, or goes back to normal. */
+	| { type: "smoke-backlog"; hold: boolean; limit?: number };
 
 export interface GitFileStatus {
 	path: string;
