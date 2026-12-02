@@ -39,8 +39,10 @@ export interface CompositionEnding {
 	recent: string[];
 }
 
-/** A key or click this long before a composition ends means the user ended it. */
+/** A key or click up to this long before a composition ends means the user ended it... */
 const USER_ENDED_MS = 1000;
+/** ...or this long after it (WebKit can send that key after compositionend). */
+const KEY_AFTER_END_MS = 300;
 /** How far back `recent` looks. */
 const RECENT_MS = 5 * 60_000;
 /** At most this many of them (the server keeps as many). */
@@ -294,25 +296,30 @@ export function attachTerminalInput(
 		changedAt = performance.now();
 		queueMicrotask(renderComposition);
 	};
-	/** Report a composition that ended with no key or click just before it (#89). */
+	/** Report a composition that ended with no key or click around it (#89). */
 	const checkEnding = (event: Event) => {
 		const now = performance.now();
 		const committed = ((event as CompositionEvent).data ?? "").length;
-		const sinceInput = lastUserInput === null ? null : now - lastUserInput;
 		const kind = committed > 0 ? "committed" : "dropped";
-		// Nothing was pending (an empty composition), or the user ended it (Enter, Escape, Backspace, a click).
-		if ((kind === "dropped" && pendingLength === 0) || (sinceInput !== null && sinceInput < USER_ENDED_MS)) return;
-		onCompositionEnding?.({
+		// Nothing was pending (an empty composition).
+		if (kind === "dropped" && pendingLength === 0) return;
+		const ending = {
 			kind,
 			length: kind === "dropped" ? pendingLength : committed,
 			idleMs: Math.round(now - changedAt),
-			sinceInputMs: sinceInput === null ? null : Math.round(sinceInput),
 			windowFocused: document.hasFocus(),
 			pageVisible: !document.hidden,
 			inputFocused: document.activeElement === input,
 			browserViews: document.querySelectorAll("electrobun-webview").length,
 			recent: recentPageEvents(now),
-		});
+		} as const;
+		// WebKit may send the Enter or Escape that ended it after compositionend,
+		// so look again a little later.
+		setTimeout(() => {
+			// The user ended it (Enter, Escape, Backspace, a click).
+			if (lastUserInput !== null && lastUserInput > now - USER_ENDED_MS) return;
+			onCompositionEnding?.({ ...ending, sinceInputMs: lastUserInput === null ? null : Math.round(now - lastUserInput) });
+		}, KEY_AFTER_END_MS);
 	};
 	const onEnd = (event: Event) => {
 		checkEnding(event);

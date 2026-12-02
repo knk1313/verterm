@@ -600,7 +600,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Longer than a key or click may be before a composition the user ended.
 		await sleep(1100);
 		input.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
-		await sleep(50);
+		// It is reported a little after compositionend (KEY_AFTER_END_MS).
+		await sleep(400);
 		const dropped = terminal.compositionEndings().slice(endings);
 		expect(
 			dropped.length === 1 && dropped[0]!.kind === "dropped" && dropped[0]!.length === 2 && dropped[0]!.idleMs >= 1000 && !JSON.stringify(dropped[0]).includes("あ"),
