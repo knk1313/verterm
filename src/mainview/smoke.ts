@@ -2731,6 +2731,98 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
 
+	await check("palette-ime", async () => {
+		// The picker's box keeps its height with a long list, and the Enter that
+		// confirms an IME conversion (isComposing, or WebKit's keyCode 229 after
+		// compositionend) does not choose (#78).
+		let ran = 0;
+		// Read through a function: expect() asserts, which would narrow the counter to 0.
+		const chosen = () => ran;
+		commandPalette(Array.from({ length: 200 }, (_, n) => ({ title: `smoke ime ${n}`, run: () => ran++ })));
+		const input = await until("palette", () => document.querySelector<HTMLInputElement>(".palette-input"));
+		await until("palette rows", () => document.querySelectorAll(".palette-row").length > 20);
+		const list = document.querySelector<HTMLElement>(".palette-list")!;
+		const height = input.getBoundingClientRect().height;
+		expect(list.scrollHeight > list.clientHeight, "the list is not long enough to fill the palette");
+		expect(height >= 42, `the box shrank to ${height}px with a long list (expected 42px)`);
+		try {
+			const enter = (init: KeyboardEventInit, keyCode?: number) => {
+				const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init });
+				if (keyCode !== undefined) Object.defineProperty(event, "keyCode", { value: keyCode });
+				input.dispatchEvent(event);
+			};
+			enter({ isComposing: true });
+			expect(chosen() === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (isComposing) chose a command");
+			enter({}, 229);
+			expect(chosen() === 0 && document.querySelector(".palette") !== null, "the Enter that confirms a conversion (keyCode 229) chose a command");
+			enter({});
+			expect(chosen() === 1, `a plain Enter ran ${chosen()} commands (expected 1)`);
+		} finally {
+			if (document.querySelector(".palette")) input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		}
+		await until("palette closed", () => !document.querySelector(".palette"));
+
+		// The panels (notifications) have the same layout: their header keeps its height over a long list.
+		const panel = document.createElement("div");
+		panel.className = "panel";
+		Object.assign(panel.style, { position: "fixed", left: "0", top: "0" });
+		const head = document.createElement("header");
+		head.className = "panel-head";
+		head.textContent = "smoke";
+		const panelList = document.createElement("div");
+		panelList.className = "panel-list";
+		for (let n = 0; n < 200; n++) {
+			const row = document.createElement("div");
+			row.className = "palette-row";
+			row.textContent = `row ${n}`;
+			panelList.append(row);
+		}
+		panel.append(head, panelList);
+		document.body.append(panel);
+		const headHeight = head.getBoundingClientRect().height;
+		const panelOverflows = panelList.scrollHeight > panelList.clientHeight;
+		panel.remove();
+		expect(panelOverflows, "the panel's list is not long enough to fill it");
+		expect(headHeight >= 38, `a panel's header shrank to ${headHeight}px with a long list (expected 38px)`);
+
+		// The same Enter in the file tree's name box does not take the name, and
+		// in the sidebar's search box does not search.
+		const conversionEnter = () => new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+		workspaces.switchTo(first);
+		sidebar.show("files");
+		first.explorer.beginCreate("create-file", "");
+		const name = await until("the tree's name box", () => first.explorer.el.querySelector<HTMLInputElement>(".tree-row.editing input"));
+		name.value = "smoke-ime-name.md";
+		name.dispatchEvent(conversionEnter());
+		await sleep(100);
+		const stillNaming = name.isConnected && first.explorer.el.querySelector(".tree-row.editing input") === name;
+		name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		await until("the name box closes", () => !first.explorer.el.querySelector(".tree-row.editing"));
+		expect(stillNaming, "the Enter that confirms a conversion took the name in the file tree");
+		expect(!(await files.tree("")).some((entry) => entry.name === "smoke-ime-name.md"), "the file was created by the Enter of a conversion");
+
+		sidebar.show("search");
+		const search = sidebar.search;
+		const box = search.el.querySelector<HTMLInputElement>(".side-input")!;
+		const run = search.run;
+		let searches = 0;
+		const searched = () => searches;
+		search.run = async () => {
+			searches++;
+			return null;
+		};
+		try {
+			box.dispatchEvent(conversionEnter());
+			expect(searched() === 0, "the Enter that confirms a conversion searched in the sidebar");
+			box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			expect(searched() === 1, `a plain Enter searched ${searched()} times in the sidebar (expected 1)`);
+		} finally {
+			search.run = run;
+			sidebar.show("files");
+		}
+		return `box ${Math.round(height)}px tall over a long list, a panel's header ${Math.round(headHeight)}px; the Enter of a conversion (isComposing, keyCode 229) is ignored, a plain Enter chooses; the file tree's name box and the sidebar's search box ignore it too`;
+	});
+
 	await check("shell-integration", async () => {
 		// lsof's way of writing the shell's folder: Japanese as \xNN bytes when the app
 		// has no UTF-8 locale (opened from Finder), a doubled backslash, "^A" kept as it is.

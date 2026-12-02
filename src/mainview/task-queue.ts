@@ -19,6 +19,7 @@ import type { AgentState, TaskContext, TaskModel, TaskVerdict, TerminalStatus, V
 import { skillCommand, TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
 import { MODEL_NAMES } from "../shared/direct-prompt";
 import { api } from "./api";
+import { composing } from "./ime";
 import { toast } from "./overlay";
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
@@ -316,7 +317,7 @@ export class TaskQueuePanel {
 		});
 		this.box.addEventListener("keydown", (event) => {
 			event.stopPropagation(); // the terminal's shortcuts stay out of the box
-			if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.isComposing) {
+			if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !composing(event)) {
 				event.preventDefault();
 				this.submit();
 			} else if (event.key === "Escape") {
@@ -399,7 +400,7 @@ export class TaskQueuePanel {
 			};
 			box.addEventListener("keydown", (event) => {
 				event.stopPropagation();
-				if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) done(true);
+				if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !composing(event)) done(true);
 				else if (event.key === "Escape") done(false);
 			});
 			box.addEventListener("blur", () => done(true));

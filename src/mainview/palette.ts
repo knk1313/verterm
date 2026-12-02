@@ -4,6 +4,7 @@
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor } from "./icons";
+import { composing } from "./ime";
 import { focusOwner, overlayClosed, overlayOpened, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
@@ -150,7 +151,7 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 		render();
 	});
 	input.addEventListener("keydown", (event) => {
-		if (event.isComposing) return; // Enter that confirms an IME conversion is not "choose"
+		if (composing(event)) return; // the Enter that confirms an IME conversion is not "choose"
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
 			select((selected + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length));

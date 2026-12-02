@@ -584,7 +584,7 @@ button.tex-issue { color: var(--accent-text); }
 
 .palette-backdrop, .panel-backdrop { display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(0, 0, 0, 0.35); }
 .palette, .panel { width: min(620px, 90vw); max-height: 64vh; display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: 0 16px 48px var(--shadow-strong); overflow: hidden; }
-.palette-input { height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--border-strong); background: transparent; color: var(--text); font: var(--font-lg) var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
+.palette-input { flex: none; height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--border-strong); background: transparent; color: var(--text); font: var(--font-lg) var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
 .palette-list, .panel-list { overflow-y: auto; padding: var(--space-2); }
 .palette-row { display: flex; align-items: center; gap: var(--space-3); height: 28px; min-width: 0; padding: 0 10px; border-radius: var(--radius-md); cursor: pointer; white-space: nowrap; }
 .palette-row.selected { background: var(--accent); color: var(--on-accent); }
@@ -594,7 +594,7 @@ button.tex-issue { color: var(--accent-text); }
 .palette-hint { flex: none; margin-left: auto; padding-left: var(--space-4); font: var(--font-sm) var(--sans); color: var(--text-muted); white-space: nowrap; }
 .palette-row.selected .palette-hint { color: var(--on-accent); }
 .palette-empty, .panel-empty { padding: 18px; text-align: center; color: var(--text-muted); }
-.panel-head { display: flex; align-items: center; gap: var(--space-3); height: 38px; padding: 0 var(--space-4); border-bottom: 1px solid var(--border-strong); font-weight: 600; }
+.panel-head { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 38px; padding: 0 var(--space-4); border-bottom: 1px solid var(--border-strong); font-weight: 600; }
 .panel-icon { display: grid; place-items: center; color: var(--accent-text); }
 
 /* ── Notifications and toasts ─────────────────────── */

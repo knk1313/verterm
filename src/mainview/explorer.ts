@@ -7,6 +7,7 @@ import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor, icons } from "./icons";
 import { draggingFiles, droppedItems, importDropped } from "./file-import";
+import { composing } from "./ime";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
@@ -342,6 +343,7 @@ export class Explorer {
 		};
 		input.addEventListener("keydown", (event) => {
 			event.stopPropagation();
+			if (composing(event)) return; // the Enter that confirms a conversion is not the name
 			if (event.key === "Enter") finish(true);
 			else if (event.key === "Escape") finish(false);
 		});

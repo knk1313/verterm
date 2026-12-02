@@ -7,6 +7,7 @@
 
 import { h, iconButton } from "./dom";
 import { icons } from "./icons";
+import { composing } from "./ime";
 
 const ALL = "verterm-find";
 const CURRENT = "verterm-find-current";
@@ -123,9 +124,8 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		timer = window.setTimeout(() => void search(input.value), 120);
 	});
 	input.addEventListener("keydown", (event) => {
-		// Enter confirms the IME conversion, not a search step. WebKit may send that
-		// keydown after compositionend, with isComposing false but keyCode 229.
-		if (event.isComposing || event.keyCode === 229) return;
+		// Enter confirms the IME conversion, not a search step (see ime.ts).
+		if (composing(event)) return;
 		if (event.key === "Enter") {
 			event.preventDefault();
 			go(event.shiftKey ? -1 : 1);
