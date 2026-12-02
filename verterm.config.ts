@@ -16,6 +16,8 @@ export default defineConfig({
 		fontSize: 13,
 		scrollback: 10000,
 		cursorBlink: true,
+		// macOS: Option+文字を ESC と文字として送る（Alt として使う）。オフなら Option で入る文字（å、¥ など）を入力する
+		optionAsAlt: false,
 	},
 	explorer: {
 		exclude: [".git", ".DS_Store", "node_modules", ".hutch", ".cottontail-tmp"],

@@ -76,6 +76,12 @@ export const PAGES: Page[] = [
 			{ label: "フォント", at: ["terminal", "fontFamily"], kind: "text", long: true },
 			{ label: "文字の大きさ", at: ["terminal", "fontSize"], kind: "number", min: 8, max: 32 },
 			{ label: "カーソルの点滅", at: ["terminal", "cursorBlink"], kind: "toggle" },
+			{
+				label: "Option を Alt として使う",
+				hint: "macOS で、Option+文字を ESC と文字として送ります（単語の移動など）。オフのときは、Option で入る文字（å など）を入力します。",
+				at: ["terminal", "optionAsAlt"],
+				kind: "toggle",
+			},
 			{ label: "シェル", at: ["terminal", "shell"], kind: "text", placeholder: "既定のシェル", long: true },
 			{ label: "さかのぼれる行数", at: ["terminal", "scrollback"], kind: "number", min: 100, max: 1000000 },
 		],

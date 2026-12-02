@@ -11,6 +11,7 @@ import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { h } from "./dom";
+import { terminalKey } from "./keys";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { centreWideGlyphs } from "./terminal-glyphs";
@@ -317,15 +318,19 @@ export function createTerminalTab(
 		// other agent prompts). ghostty-web sends it as a plain CR; send ESC CR,
 		// the bytes Claude Code's /terminal-setup configures in other terminals.
 		// zsh inserts a newline for it as well.
-		// Not on Windows: PSReadLine reads ESC as "revert line" and would throw
-		// away what was typed at the prompt.
-		if (boot.platform !== "win32") {
-			term.attachCustomKeyEventHandler((event) => {
-				if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
-				typeIn("\x1b\r");
-				return true;
+		// Keys ghostty-web gets wrong (Shift+Enter, Shift+Tab, Option, ...): see keys.ts.
+		term.attachCustomKeyEventHandler((event) => {
+			const sequence = terminalKey(event, {
+				isMac: boot.platform === "darwin",
+				// Not on Windows: PSReadLine reads ESC as "revert line" and would throw
+				// away what was typed at the prompt.
+				shiftEnter: boot.platform !== "win32",
+				optionAsAlt: options.optionAsAlt,
 			});
-		}
+			if (sequence === null) return false;
+			typeIn(sequence);
+			return true;
+		});
 		const stopWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
 		const stopButtons = attachMouseButtonReporting(term, host, (data) => send({ type: "input", data }), () => input?.focus());
 		stopMouseWheel = () => {

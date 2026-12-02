@@ -29,6 +29,7 @@ import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
+import { terminalKey } from "./keys";
 import { decodeText, fileKey } from "./viewers/shared";
 import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
@@ -772,6 +773,79 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			}
 		}
 		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+	});
+
+	await check("modifier-keys", async () => {
+		// The table (issue #80): what each key sends, on every platform.
+		const press = (code: string, key: string, mods: Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">> = {}) =>
+			new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...mods });
+		const mac = { isMac: true, shiftEnter: true, optionAsAlt: false };
+		const other = { isMac: false, shiftEnter: false, optionAsAlt: false };
+		const table: [string, KeyboardEvent, typeof mac, string | null][] = [
+			["Shift+Tab", press("Tab", "Tab", { shiftKey: true }), other, "\x1b[Z"],
+			["Shift+F2", press("F2", "F2", { shiftKey: true }), other, "\x1b[1;2Q"],
+			["Shift+F5", press("F5", "F5", { shiftKey: true }), other, "\x1b[15;2~"],
+			["Shift+Home", press("Home", "Home", { shiftKey: true }), other, "\x1b[1;2H"],
+			["Shift+End", press("End", "End", { shiftKey: true }), other, "\x1b[1;2F"],
+			["Ctrl+Shift+A", press("KeyA", "A", { ctrlKey: true, shiftKey: true }), mac, "\x1b[97;6u"],
+			["Ctrl+Shift+V outside macOS (paste)", press("KeyV", "V", { ctrlKey: true, shiftKey: true }), other, null],
+			["Ctrl+A (ghostty-web)", press("KeyA", "a", { ctrlKey: true }), mac, null],
+			["Ctrl+Option+A", press("KeyA", "a", { ctrlKey: true, altKey: true }), mac, "\x1b\x01"],
+			["Option+A", press("KeyA", "\u00e5", { altKey: true }), mac, "\u00e5"],
+			["Option+E (dead key)", press("KeyE", "Dead", { altKey: true }), mac, null],
+			["Option+B as Alt", press("KeyB", "\u222b", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1bb"],
+			["Option+. as Alt", press("Period", "\u2265", { altKey: true }), { ...mac, optionAsAlt: true }, "\x1b."],
+			["Option+\u00a5 as Alt (JIS backslash)", press("IntlYen", "\\", { altKey: true }), { ...mac, optionAsAlt: true }, null],
+			["Alt+B outside macOS (ghostty-web)", press("KeyB", "b", { altKey: true }), other, null],
+			["Shift+Enter on Windows", press("Enter", "Enter", { shiftKey: true }), other, null],
+		];
+		for (const [name, event, options, wanted] of table) {
+			const got = terminalKey(event, options);
+			expect(got === wanted, `${name} gives ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
+		}
+		if (isWindows) return `${table.length} keys give the right sequences; sending them through the shell is checked on macOS and Linux (cat -v)`;
+
+		// Through the terminal: `cat -v` (and the tty's echo) shows ESC as "^[".
+		const input = terminal.inputElement();
+		expect(input, "terminal has no input element");
+		terminal.focus?.();
+		terminal.send("cat -v\r");
+		await sleep(400);
+		const optionAsAlt = boot.config.terminal.optionAsAlt;
+		let typed = "keys=^[[Z^[[1;2Q^[[1;2H^[[97;6u";
+		let cmdLeft = true;
+		try {
+			terminal.send("keys=");
+			const send = (event: KeyboardEvent) => {
+				input!.dispatchEvent(event);
+				return event;
+			};
+			send(press("Tab", "Tab", { shiftKey: true }));
+			send(press("F2", "F2", { shiftKey: true }));
+			send(press("Home", "Home", { shiftKey: true }));
+			send(press("KeyA", "A", { ctrlKey: true, shiftKey: true }));
+			if (isMac) {
+				send(press("KeyA", "a", { ctrlKey: true, altKey: true }));
+				send(press("KeyA", "\u00e5", { altKey: true }));
+				boot.config.terminal.optionAsAlt = true;
+				send(press("KeyB", "\u222b", { altKey: true }));
+				// Cmd+J is no shortcut of verTerm's: nothing is typed, and the key is
+				// left uncancelled (for the menu).
+				cmdLeft = !send(press("KeyJ", "j", { metaKey: true })).defaultPrevented;
+				typed += "^[^A\u00e5^[b";
+			}
+			terminal.send("=end\r");
+			await until("the keys reach the program as their sequences", () => terminal.output().includes(`${typed}=end`), TERMINAL_WAIT_MS).catch((error) => {
+				const line = terminal.output().split("keys=").at(-1)?.split("\n")[0] ?? "";
+				throw new Error(`${error instanceof Error ? error.message : error}: got "keys=${line.trim()}"`);
+			});
+			expect(cmdLeft, "the terminal cancelled Cmd+J, so the menu never gets it");
+		} finally {
+			boot.config.terminal.optionAsAlt = optionAsAlt;
+			terminal.send("\x03");
+			await sleep(200);
+		}
+		return `${table.length} keys give the right sequences; through cat -v: Shift+Tab, Shift+F2, Shift+Home, Ctrl+Shift+A${isMac ? ", Ctrl+Option+A, Option+A (\u00e5), Option+B as Alt; Cmd+J types nothing" : ""}`;
 	});
 
 	await check("terminal-mouse", async () => {
