@@ -2616,10 +2616,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		if (isWindows) return "skipped on Windows (no process / port inspection)";
 		const shell = second.terminal;
 		// A server that stops by itself after 30 s: a run cut short (the kill below never sent) leaves
-		// nothing holding the port, which made every later run time out here. If the port is taken
-		// anyway, the shell says so (computed, so the typed line never matches) and the check says why.
-		const serve = "import http.server,threading; s=http.server.HTTPServer(('127.0.0.1',39411),http.server.SimpleHTTPRequestHandler); threading.Timer(30,s.shutdown).start(); s.serve_forever()";
-		shell.send(`(python3 -c "${serve}" >/dev/null 2>&1 || echo sidebar-port-busy-$((6*7))) &\r`);
+		// nothing holding the port, which made every later run time out here. Started as the job itself
+		// (no subshell), so `kill %1` stops it. If it cannot start (the port taken), it prints a mark
+		// (computed, so the typed line never matches) and the check says why.
+		const serve = "import http.server,threading,sys; sys.excepthook=lambda *a: print('sidebar-port-busy-'+str(6*7)); s=http.server.HTTPServer(('127.0.0.1',39411),http.server.SimpleHTTPRequestHandler); threading.Timer(30,s.shutdown).start(); s.serve_forever()";
+		// Its request log (stderr) is dropped; the mark goes to the terminal.
+		shell.send(`python3 -c "${serve}" 2>/dev/null &\r`);
 		try {
 			shell.send("sleep 8\r");
 			await until("foreground process", () => shell.status?.process === "sleep");
