@@ -10,8 +10,8 @@
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
 import { bundleIcon, dockIconRequested } from "./dock-icon";
-import { claudeModel, judgeTask } from "./task-judge";
-import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile as writeFileExclusive } from "node:fs/promises";
+import { judgeTask } from "./task-judge";
+import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile as writeFileExclusive } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
@@ -29,7 +29,7 @@ import { gitDiff, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
-import { realJudging, SMOKE_JUDGING, tidyPromptRequests } from "./direct-prompt";
+import { removeLeftovers } from "./verterm-home";
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, hooksRegisteredIn } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
 import { codex } from "./usage/codex";
@@ -54,8 +54,8 @@ export interface ServerOptions {
 	smoke: boolean;
 	/** Show fixed sample data instead of the user's own (smoke runs, screenshots). */
 	demo: boolean;
-	/** Where verTerm's hook leaves prompts typed into Claude Code (src/bun/direct-prompt.ts; a scratch folder in smoke runs). */
-	promptDir: string;
+	/** Smoke runs: a made-up home folder, where the real hook script is run (HOME=<it>). Null otherwise. */
+	smokeHome: string | null;
 	pickFolder: () => Promise<string | null>;
 	openExternal: (url: string) => void;
 	notify: (title: string, body: string) => void;
@@ -313,22 +313,11 @@ export function startServer(options: ServerOptions) {
 				const body = (await request.json().catch(() => ({}))) as { task?: unknown; previous?: unknown };
 				if (typeof body.task !== "string" || !body.task.trim()) return fail(400, "task is required");
 				try {
-					const verdict = await judgeTask(
-						{ task: body.task, previous: typeof body.previous === "string" ? body.previous : "", skills: config.queue.skills, model: config.queue.judgeModel },
-						config.queue.defaultModel,
-					);
+					const verdict = await judgeTask({ task: body.task, previous: typeof body.previous === "string" ? body.previous : "", skills: config.queue.skills, model: config.queue.judgeModel });
 					return json(verdict);
 				} catch (error) {
 					return fail(400, error instanceof Error ? error.message : String(error));
 				}
-			}
-
-			case "/api/queue/model": {
-				// What a Claude Code session in this folder last reported to its status line.
-				const cwd = query.get("cwd") ?? "";
-				const since = Number(query.get("since") ?? "0");
-				if (!cwd.startsWith("/") || !Number.isFinite(since)) return fail(400, "bad query");
-				return json(await claudeModel(cwd, since, query.get("session") || null));
 			}
 
 			case "/api/usage/claude-limits": {
@@ -511,19 +500,6 @@ export function startServer(options: ServerOptions) {
 				return json(options.scrollback.inspect());
 			}
 
-			case "/api/smoke/prompt": {
-				// Stand in for the hook: leave a request (POST) or read the answer (GET), in the smoke run's own folder.
-				if (!options.smoke) return fail(404, "not found");
-				const id = query.get("id") ?? "";
-				if (!/^\d{1,10}-\d{1,12}$/.test(id)) return fail(400, "bad id");
-				if (isPost) {
-					await Bun.write(join(options.promptDir, `${id}.req`), await request.text());
-					return json({ ok: true });
-				}
-				const reply = Bun.file(join(options.promptDir, `${id}.res`));
-				return json({ answered: await reply.exists(), reply: (await reply.exists()) ? await reply.text() : null });
-			}
-
 			case "/api/smoke/codex-usage": {
 				// Codex's usage read from a session log as the desktop app writes it, in the smoke run's
 				// made-up Codex folder (scripts/smoke.mjs sets CODEX_HOME); removed afterwards.
@@ -580,29 +556,29 @@ export function startServer(options: ServerOptions) {
 				return json(await typingScenarios());
 			}
 
-			case "/api/smoke/prompt-tidy": {
-				// What launch does with requests left behind: an old one is removed, a fresh one kept.
-				if (!isPost || !options.smoke) return fail(404, "not found");
-				const old = join(options.promptDir, "1-100.req");
-				const fresh = join(options.promptDir, "1-200.req");
-				await Bun.write(old, "{}");
-				await Bun.write(fresh, "{}");
-				const twoMinutesAgo = new Date(Date.now() - 120_000);
-				await utimes(old, twoMinutesAgo, twoMinutesAgo);
-				const removed = tidyPromptRequests(options.promptDir);
-				const left = await readdir(options.promptDir);
-				await rm(fresh, { force: true });
-				return json({ removed, left });
-			}
-
-			case "/api/smoke/prompt-hook": {
-				// verTerm's real hook script, in the smoke run's made-up home (<home>/.verterm/prompt-judge is promptDir), turned on.
-				if (!isPost || !options.smoke) return fail(404, "not found");
-				const home = resolve(options.promptDir, "..", "..");
-				const script = join(home, ".verterm", "agent-hook.sh");
+			case "/api/smoke/agent-hook": {
+				// verTerm's real hook script in the smoke run's made-up home, next to what an earlier
+				// version left there (src/bun/verterm-home.ts): the prompt hook's folder, turned on, and
+				// the status line's per-session copies. `left` is what launch's tidy-up leaves of them.
+				if (!isPost || !options.smoke || !options.smokeHome) return fail(404, "not found");
+				const home = options.smokeHome;
+				const dir = join(home, ".verterm");
+				const script = join(dir, "agent-hook.sh");
 				await installAgentHook(script);
-				await Bun.write(join(options.promptDir, "on"), "");
-				return json({ home, script });
+				const { tidy } = (await request.json().catch(() => ({}))) as { tidy?: unknown };
+				if (tidy === true) {
+					await mkdir(join(dir, "prompt-judge"), { recursive: true });
+					await Bun.write(join(dir, "prompt-judge", "on"), "");
+					await mkdir(join(dir, "claude-status"), { recursive: true });
+					await Bun.write(join(dir, "claude-status", "smoke-session.json"), "{}");
+					await Bun.write(join(dir, "claude-status.json"), "{}");
+					await removeLeftovers(dir);
+				} else {
+					// Left in place, as by an earlier version: the hook must not wait on it.
+					await mkdir(join(dir, "prompt-judge"), { recursive: true });
+					await Bun.write(join(dir, "prompt-judge", "on"), "");
+				}
+				return json({ home, script, left: (await readdir(dir)).sort() });
 			}
 
 			case "/api/smoke/info-plist": {
@@ -678,7 +654,7 @@ export function startServer(options: ServerOptions) {
 				return fail(500, error instanceof Error ? error.message : String(error));
 			}
 		},
-		websocket: terminalSocketHandler(config, roots, options.smoke, options.promptDir, options.smoke ? SMOKE_JUDGING : options.demo ? null : realJudging, options.smoke ? SMOKE_TYPING : realTyping),
+		websocket: terminalSocketHandler(config, roots, options.smoke, options.smoke ? SMOKE_TYPING : realTyping),
 	});
 
 	return {

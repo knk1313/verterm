@@ -9,11 +9,9 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { answerPrompt, JUDGED_MS, PROMPT_JUDGE, promptRequestWaiting, type PromptJudging, readPromptRequest, realJudging, type Resend, writePromptReply } from "./direct-prompt";
-import type { AgentState, TaskContext, TaskModel, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
-import { TASK_CONTEXTS, TASK_MODELS } from "../shared/config";
-import { BracketedPasteWatch, dispatchTask, TypingLine, type ModelReader, resendPrompt, type TypingTarget } from "./claude-typing";
-import { claudeModel } from "./task-judge";
+import type { AgentState, TaskContext, VertermConfig, TerminalClientMessage, TerminalServerMessage, TerminalStatus } from "../shared/config";
+import { TASK_CONTEXTS } from "../shared/config";
+import { BracketedPasteWatch, dispatchTask, TypingLine, type TypingTarget } from "./claude-typing";
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
@@ -55,8 +53,6 @@ interface Terminal {
 	cwdDue: boolean;
 	status: TerminalStatus;
 	sentStatus: string;
-	/** The prompt verTerm is about to send again after switching the model (or the queue's, judged already). */
-	resent: { current: Resend | null };
 	/** Whether the program asked for bracketed paste (DECSET 2004), as last seen in its output. */
 	bracketedPaste: BracketedPasteWatch;
 	/** When the agent's hook last reported taking a prompt (OSC verterm-turn), null until it has. Typing compares it with when it pressed Enter, so an old one counts for nothing. */
@@ -67,20 +63,17 @@ interface Terminal {
 	typing: TypingLine;
 }
 
-/** How verTerm types into Claude Code: the status line to confirm /model, and whether Claude Code is there. Smoke runs stand in for both. */
+/** How verTerm types into Claude Code: whether Claude Code is there. Smoke runs stand in for it. */
 export interface TypingDeps {
-	readModel: ModelReader;
 	claudeHere(status: TerminalStatus): boolean;
 }
 
 export const realTyping: TypingDeps = {
-	readModel: claudeModel,
 	claudeHere: (status) => status.agentState?.agent === "claude",
 };
 
-/** Smoke runs: no Claude Code. The shell stands in for it, and the status line confirms any model at once. */
+/** Smoke runs: no Claude Code. The shell stands in for it. */
 export const SMOKE_TYPING: TypingDeps = {
-	readModel: async () => ({ id: "claude-sonnet-5-5", displayName: "Sonnet 5.5", sessionId: null, at: Date.now() }),
 	claudeHere: () => true,
 };
 
@@ -149,12 +142,6 @@ const CLAUDE_SESSION_MARKERS = [
 	/^CLAUDE_CODE_MESSAGING_/, // the parent's socket and its token
 ];
 
-/** "…/<session id>.jsonl" → the session id; null for anything else. */
-export function sessionFromTranscript(path: string | undefined): string | null {
-	const name = path?.split("/").pop() ?? "";
-	return /^[A-Za-z0-9-]{1,80}\.jsonl$/.test(name) ? name.slice(0, -6) : null;
-}
-
 /** The environment without the parent Claude Code session's markers. */
 export function withoutClaudeSessionMarkers(env: Record<string, string | undefined>): Record<string, string> {
 	const kept: Record<string, string> = {};
@@ -173,10 +160,6 @@ export function terminalSocketHandler(
 	config: VertermConfig,
 	roots: RootRegistry,
 	smoke: boolean,
-	/** Where verTerm's hook leaves prompts typed into Claude Code (a scratch folder in smoke runs). */
-	promptDir = PROMPT_JUDGE,
-	/** How prompts are judged: null shows sample data (no model is asked); smoke runs pass a stand-in. */
-	judging: PromptJudging | null = realJudging,
 	typing: TypingDeps = realTyping,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
@@ -243,12 +226,7 @@ export function terminalSocketHandler(
 		lastOutputAt: () => terminal.lastOutputAt,
 		bracketedPaste: () => terminal.bracketedPaste.on,
 		claudeHere: () => typing.claudeHere(terminal.status),
-		cwd: () => terminal.status.cwdPath,
-		sessionId: () => terminal.status.agentState?.sessionId ?? null,
 		turnStartedAt: () => terminal.turnStartedAt,
-		markJudged: (prompt) => {
-			terminal.resent.current = { prompt: prompt.slice(0, 200_000), until: Date.now() + JUDGED_MS };
-		},
 		closed: () => terminal.socket.data.closed,
 	});
 
@@ -370,7 +348,6 @@ export function terminalSocketHandler(
 					cwdDue: false,
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, ports: [] },
 					sentStatus: "",
-					resent: { current: null },
 					bracketedPaste: new BracketedPasteWatch(),
 					turnStartedAt: null,
 					agentStateAt: 0,
@@ -394,28 +371,6 @@ export function terminalSocketHandler(
 					for (const event of terminal.scanner.feed(chunk)) {
 						if (event.type === "notify") {
 							send(socket, { type: "notify", title: event.title, body: event.body });
-						} else if (event.type === "prompt") {
-							const request = readPromptRequest(event.id, promptDir);
-							if (request === null) continue;
-							void answerPrompt(request, config, terminal.resent, judging).then((answer) => {
-								// The hook gave up (and took its request away): too late to answer or to send again,
-								// and nothing is being sent again, so other prompts are judged as usual.
-								if (answer.reply === null || !promptRequestWaiting(event.id, promptDir)) {
-									if (answer.resend) terminal.resent.current = null;
-									return;
-								}
-								// Sent again only when the hook took the "block": otherwise the prompt went through as it was.
-								const delivered = writePromptReply(event.id, answer.reply, promptDir);
-								const resend = answer.resend;
-								if (delivered && resend && !socket.data.closed) {
-									void terminal.typing.run(() => resendPrompt(typingTarget(terminal), resend.prompt, resend.model, typing.readModel)).then(
-										({ outcome, taken }) => send(socket, { type: "resent", outcome, taken, model: resend.model, reason: resend.reason }),
-										(error) => console.error("[verterm] could not send the prompt again:", error),
-									);
-								}
-								// A stop that nobody read: forget the prompt it was going to send again.
-								if (!delivered && answer.resend) terminal.resent.current = null;
-							});
 						} else if (event.type === "turn") {
 							// Claude Code took a prompt (src/bun/claude-typing.ts waits for this after Enter).
 							terminal.turnStartedAt = Date.now();
@@ -427,8 +382,6 @@ export function terminalSocketHandler(
 								state.detail = previous.detail;
 								state.asking = previous.asking;
 							}
-							// The transcript is <session id>.jsonl; without a path, the session is the one reported before.
-							if (state) state.sessionId = sessionFromTranscript(event.transcript) ?? (previous?.agent === state.agent ? (previous.sessionId ?? null) : null);
 							terminal.status.agentState = state;
 							terminal.agentStateAt = Date.now();
 							pushStatus(terminal);
@@ -472,16 +425,15 @@ export function terminalSocketHandler(
 				const { id } = parsed;
 				const terminal = terminals.get(socket);
 				const context = TASK_CONTEXTS.includes(parsed.context as TaskContext) ? (parsed.context as TaskContext) : null;
-				const model = TASK_MODELS.includes(parsed.model as TaskModel) ? (parsed.model as TaskModel) : null;
 				// Always answered: the queue waits for it and would hang otherwise.
-				if (!terminal || !context || !model || typeof parsed.prompt !== "string") {
-					send(socket, { type: "dispatched", id, switched: false, started: false, error: "タスクを受け付けられませんでした（シェルがまだ起動していないか、依頼の形が違います）" });
+				if (!terminal || !context || typeof parsed.prompt !== "string") {
+					send(socket, { type: "dispatched", id, started: false, error: "タスクを受け付けられませんでした（シェルがまだ起動していないか、依頼の形が違います）" });
 					return;
 				}
 				const prompt = parsed.prompt;
-				void terminal.typing.run(() => dispatchTask(typingTarget(terminal), { context, model, prompt }, typing.readModel)).then(
-					({ switched, started }) => send(socket, { type: "dispatched", id, switched, started }),
-					(error) => send(socket, { type: "dispatched", id, switched: false, started: false, error: error instanceof Error ? error.message : String(error) }),
+				void terminal.typing.run(() => dispatchTask(typingTarget(terminal), { context, prompt })).then(
+					({ started }) => send(socket, { type: "dispatched", id, started }),
+					(error) => send(socket, { type: "dispatched", id, started: false, error: error instanceof Error ? error.message : String(error) }),
 				);
 			}
 		},

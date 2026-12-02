@@ -223,7 +223,7 @@ export function createTerminalTab(
 	/** True while output is being written: what onData gives then are the terminal's own answers. */
 	let answering = false;
 	/** Tasks handed to verTerm to type (TaskQueue), waiting for its "dispatched". */
-	const dispatches = new Map<number, { resolve: (result: { switched: boolean; started: boolean }) => void; reject: (error: Error) => void }>();
+	const dispatches = new Map<number, { resolve: (result: { started: boolean }) => void; reject: (error: Error) => void }>();
 	let nextDispatch = 1;
 
 	/** Fit the grid to the host; true when that changed its size. */
@@ -390,14 +390,11 @@ export function createTerminalTab(
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
 						break;
-					case "resent":
-						view.queue?.onResent(message.outcome, message.taken, message.model, message.reason);
-						break;
 					case "dispatched": {
 						const waiting = dispatches.get(message.id);
 						dispatches.delete(message.id);
 						if (message.error) waiting?.reject(new Error(message.error));
-						else waiting?.resolve({ switched: message.switched, started: message.started });
+						else waiting?.resolve({ started: message.started });
 						break;
 					}
 					case "ready":
@@ -627,7 +624,6 @@ export function createTerminalTab(
 		view.queue = new TaskQueue(
 			{
 				el,
-				send: (text) => view.send(text),
 				dispatch: (steps) =>
 					new Promise((resolve, reject) => {
 						if (socket?.readyState !== WebSocket.OPEN) return reject(new Error("シェルとの接続がありません"));
