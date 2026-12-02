@@ -2190,13 +2190,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// comes back "started". Another event (PostToolUse) reports no turn.
 			const turnInput = (event: string) => quote(JSON.stringify({ hook_event_name: event, session_id: "smoke-session", cwd: boot.root.path, prompt: "はい" }));
 			const runHook = (event: string, mark: string) => `printf '%s' ${turnInput(event)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "${mark}[$?]"`;
+			// Turns are counted from a mark the shell prints, not from the task's echoed command line: that
+			// line is longer than the pane, and the line editor's redraw at a wrap can split any text in it
+			// (on the macOS runner the needle was not found, and the count came out 0 though the turn was reported).
+			// The output kept is capped, so not by length either. "$((6*7))" keeps the typed line from matching.
+			terminal.send("echo turn-count-from-$((6*7))\r");
+			await until("the mark the turns are counted from", () => terminal.output().includes("turn-count-from-42"), 5_000);
 			const taken = await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: runHook("UserPromptSubmit", "turn-hook") });
 			expect(taken.started, "a prompt whose hook reported the turn was not taken as started");
 			terminal.send(`${runHook("PostToolUse", "tool-hook")}\r`);
 			await until("the PostToolUse hook finished", () => terminal.output().includes("tool-hook[0]"), 10_000);
-			// From the task's own command line on (the output kept is capped, so not by length).
-			const turnOut = terminal.output().slice(terminal.output().lastIndexOf('echo "turn-hook[$?]"'));
-			const turns = turnOut.split("\x1b]7777;verterm-turn;claude\x07").length - 1;
+			const from = terminal.output().lastIndexOf("turn-count-from-42");
+			expect(from >= 0, "the mark the turns are counted from left the kept output");
+			const turns = terminal.output().slice(from).split("\x1b]7777;verterm-turn;claude\x07").length - 1;
 			expect(turns === 1, `the hooks reported ${turns} turns for a UserPromptSubmit and a PostToolUse, not 1`);
 		} finally {
 			boot.config.queue.directJudge = directBefore;
