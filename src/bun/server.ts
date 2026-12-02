@@ -11,7 +11,7 @@
 
 import { bundleIcon, dockIconRequested } from "./dock-icon";
 import { claudeModel, judgeTask } from "./task-judge";
-import { mkdir, readdir, realpath, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, readdir, realpath, rm, stat, utimes, writeFile as writeFileExclusive } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import type {
@@ -191,6 +191,16 @@ export function startServer(options: ServerOptions) {
 				if (request.method === "PUT") {
 					const target = roots.resolveNew(rootId, relative);
 					if (!target) return fail(404, "この場所には保存できません");
+					// A new file (files dropped into the tree): never over one that is there ("wx" fails if it exists).
+					if (query.get("create") === "1") {
+						try {
+							await writeFileExclusive(target, new Uint8Array(await request.arrayBuffer()), { flag: "wx" });
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code === "EEXIST") return fail(409, "同じ名前のファイルがあります");
+							return fail(500, error instanceof Error ? error.message : String(error));
+						}
+						return json({ mtimeMs: (await stat(target)).mtimeMs });
+					}
 					const expected = query.get("mtime");
 					const written = await writeFile(target, await request.arrayBuffer(), expected ? Number(expected) : null);
 					return written.ok ? json(written) : fail(409, "ディスク上のファイルが変更されています");

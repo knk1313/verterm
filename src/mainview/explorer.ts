@@ -1,10 +1,12 @@
 // Sidebar file tree. Directories load lazily; entries can be created, renamed,
-// moved (drag and drop) and trashed, and carry git status marks.
+// moved (drag and drop) and trashed, and carry git status marks. Files and
+// folders dragged in from outside the app are copied in (file-import.ts).
 
 import { type GitFileStatus, type GitStatus, gitStatusLabel, type TreeEntry } from "../shared/config";
 import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor, icons } from "./icons";
+import { draggingFiles, droppedItems, importDropped } from "./file-import";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
@@ -51,7 +53,11 @@ export class Explorer {
 			if (event.target === this.el) this.menu(event, null);
 		});
 		this.el.addEventListener("dragover", (event) => {
-			if (event.target === this.el) event.preventDefault();
+			if (event.target === this.el) this.dragOver(event, "");
+		});
+		this.el.addEventListener("dragleave", (event) => {
+			// Left the tree (not just moved onto a row of it).
+			if (!(event.relatedTarget instanceof Node && this.el.contains(event.relatedTarget))) this.showDropTarget(null);
 		});
 		this.el.addEventListener("drop", (event) => {
 			if (event.target === this.el) this.drop(event, "");
@@ -266,11 +272,60 @@ export class Explorer {
 		contextMenu(event, items);
 	}
 
+	/**
+	 * Something dragged over `targetDir` ("" for the root). A row of this tree goes into folders
+	 * only; files from outside are copied, as in VS Code, into the folder (a file row stands for
+	 * its folder), which is lit up meanwhile.
+	 */
+	private dragOver(event: DragEvent, targetDir: string) {
+		if (!draggingFiles(event)) {
+			event.preventDefault();
+			return;
+		}
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+		this.showDropTarget(targetDir);
+	}
+
+	/** Light up the folder things would be copied into: its row, or the whole tree for the root. */
+	private showDropTarget(dir: string | null) {
+		const row = dir ? (this.rows.get(dir) ?? null) : null;
+		for (const lit of this.el.querySelectorAll(".drop-target")) if (lit !== row) lit.classList.remove("drop-target");
+		row?.classList.add("drop-target");
+		// The root, or a folder whose row is not drawn: the tree itself.
+		this.el.classList.toggle("drop-target", dir !== null && !row);
+	}
+
 	private drop(event: DragEvent, targetDir: string) {
 		event.preventDefault();
+		this.showDropTarget(null);
+		if (draggingFiles(event) && event.dataTransfer) {
+			// Read the items now: the event's data is gone once it returns.
+			void this.copyIn(targetDir, droppedItems(event.dataTransfer));
+			return;
+		}
 		const source = event.dataTransfer?.getData("application/x-verterm-path");
 		if (!source || dirName(source) === targetDir || source === targetDir) return;
 		void this.apply({ op: "move", path: source, to: join(targetDir, baseName(source)) });
+	}
+
+	/** Copy files dropped from outside into `dir`, then show them. */
+	private async copyIn(dir: string, items: ReturnType<typeof droppedItems>) {
+		if (items.length === 0) return;
+		try {
+			const result = await importDropped(this.files, dir, items);
+			if (dir) this.expanded.add(dir);
+			await this.refresh();
+			const first = result.top[0];
+			if (first) await this.reveal(first);
+			const where = dir || baseName(this.rootPath) || "ルート";
+			const renamed = result.renamed.length > 0 ? `（同じ名前があったため ${result.renamed.map((r) => `${r.from} → ${r.to}`).join("、")}）` : "";
+			toast(`${where} に ${result.top.length} 項目をコピーしました${renamed}`);
+		} catch (error) {
+			// Some may have been copied before it failed: show them.
+			await this.refresh();
+			toast(`コピーできませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
+		}
 	}
 
 	/** Text field shown in the tree while creating or renaming. */
@@ -337,17 +392,23 @@ export class Explorer {
 			event.dataTransfer?.setData("application/x-verterm-path", entry.path);
 			if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
 		});
-		if (entry.dir) {
-			row.addEventListener("dragover", (event) => {
-				event.preventDefault();
-				row.classList.add("drop-target");
-			});
-			row.addEventListener("dragleave", () => row.classList.remove("drop-target"));
-			row.addEventListener("drop", (event) => {
-				row.classList.remove("drop-target");
-				this.drop(event, entry.path);
-			});
-		}
+		// Rows of this tree go into folders; files from outside also onto a file, meaning its folder.
+		const into = entry.dir ? entry.path : dirName(entry.path);
+		row.addEventListener("dragover", (event) => {
+			event.stopPropagation();
+			if (draggingFiles(event)) return this.dragOver(event, into);
+			if (!entry.dir) return;
+			event.preventDefault();
+			this.showDropTarget(null);
+			row.classList.add("drop-target");
+		});
+		row.addEventListener("dragleave", () => row.classList.remove("drop-target"));
+		row.addEventListener("drop", (event) => {
+			event.stopPropagation();
+			if (!entry.dir && !draggingFiles(event)) return;
+			row.classList.remove("drop-target");
+			this.drop(event, into);
+		});
 		return row;
 	}
 
