@@ -106,6 +106,7 @@ async function waitDrawn(target: TypingTarget, since: number, max: number, quiet
 export async function switchModel(target: TypingTarget, model: TaskModel, session: string | null, readModel: ModelReader, times = TYPING_TIMES): Promise<boolean> {
 	const cwd = target.cwd();
 	const since = Date.now();
+	if (target.closed()) return false;
 	target.write(`/model ${model}\r`);
 	if (!cwd) return false;
 	const deadline = since + times.confirmMs;
@@ -126,6 +127,7 @@ export async function switchModel(target: TypingTarget, model: TaskModel, sessio
  */
 export async function submit(target: TypingTarget, text: string, times = TYPING_TIMES): Promise<boolean> {
 	const before = Date.now();
+	if (target.closed()) return false;
 	target.write(target.bracketedPaste() ? `\x1b[200~${text}\x1b[201~` : text);
 	// The output before the paste does not count: wait for the paste itself to be drawn.
 	await waitDrawn(target, before, 2_000, PASTE_QUIET_MS);
@@ -164,16 +166,20 @@ export async function resendPrompt(target: TypingTarget, prompt: string, model: 
 	const switched = await switchModel(target, model, target.sessionId(), readModel, times);
 	// /model prints its answer: let it finish before the text goes in.
 	await waitDrawn(target, typedAt, 3_000, PASTE_QUIET_MS);
+	if (target.closed()) return "gone";
 	await submit(target, prompt, times);
 	return switched ? "switched" : "unconfirmed";
 }
 
-/** One task of the queue: what to do with the conversation, the model (null: keep it) and the text. */
+/** One task of the queue: what to do with the conversation, the model to run it on, and the text. */
 export interface TaskSteps {
 	context: TaskContext;
-	model: TaskModel | null;
+	model: TaskModel;
 	prompt: string;
 }
+
+/** The tab was closed half-way through a task. */
+const closedError = () => new Error("タブが閉じられたため、タスクを送るのをやめました");
 
 /**
  * Type one task. Throws, with what to tell the user, when the model could not be confirmed.
@@ -187,15 +193,21 @@ export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readM
 		target.write("/compact\r");
 		await sleep(500);
 		await waitQuiet(target, COMPACT_MAX_MS, times.quietMs);
+		if (target.closed()) throw closedError();
 	} else if (steps.context === "clear") {
 		target.write("/clear\r");
 		await sleep(500);
 		await waitQuiet(target, CLEAR_MAX_MS, times.quietMs);
+		if (target.closed()) throw closedError();
 		session = null;
 	}
+	const cwd = target.cwd();
+	if (!cwd) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
+	// On it already (the status line's last report, after whatever ran before: a prompt sent again
+	// on another model included): no /model, which would also break the prompt cache's run.
+	const current = await readModel(cwd, 0, session).catch(() => null);
 	let switched = false;
-	if (steps.model) {
-		if (!target.cwd()) throw new Error("ターミナルのフォルダーが分からないため、モデルを確かめられません");
+	if (!(current?.id && isModel(current, steps.model))) {
 		const typedAt = Date.now();
 		if (!(await switchModel(target, steps.model, session, readModel, times))) {
 			throw new Error(`モデルが ${MODEL_NAMES[steps.model]} に切り替わったことを、ステータスラインで確かめられませんでした（使用量のパネルの「使用率を表示する」で登録します）`);
@@ -203,6 +215,7 @@ export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readM
 		switched = true;
 		await waitDrawn(target, typedAt, 3_000, PASTE_QUIET_MS);
 	}
+	if (target.closed()) throw closedError();
 	// Judged already: "直接の入力もモデルを選ぶ" must not judge it again and undo the queue's choice.
 	// Marked now, not before /compact (which can outlast the mark).
 	target.markJudged(steps.prompt);
@@ -216,13 +229,17 @@ export async function dispatchTask(target: TypingTarget, steps: TaskSteps, readM
  */
 export async function typingScenarios() {
 	const times: TypingTimes = { quietMs: 50, confirmMs: 600, takenMs: 300, enters: 3 };
-	const fake = (options: { claude?: boolean; bracketed?: boolean; hooks?: "none" | "deaf" | "taken" } = {}) => {
+	// `model`: what the status line reports at first, and then after each /model (null: it reports nothing).
+	const fake = (options: { claude?: boolean; bracketed?: boolean; hooks?: "none" | "deaf" | "taken"; model?: TaskModel | null } = {}) => {
 		const written: string[] = [];
+		let model = options.model === undefined ? "sonnet" : options.model;
 		let started: number | null = options.hooks === "none" || options.hooks === undefined ? null : 1;
 		let output = 0;
 		const target: TypingTarget = {
 			write: (data) => {
 				written.push(data);
+				const switched = /^\/model (\w+)\r$/.exec(data)?.[1];
+				if (switched && model !== null) model = switched as TaskModel;
 				// Echoed at once.
 				output = Date.now();
 				// Claude Code reports the turn as soon as Enter reaches it.
@@ -237,14 +254,13 @@ export async function typingScenarios() {
 			markJudged: (prompt) => written.push(`judged:${prompt}`),
 			closed: () => false,
 		};
-		return { written, target };
+		const reader: ModelReader = async () => (model === null ? null : { id: `claude-${model}-5-5`, displayName: null, sessionId: null, at: Date.now() });
+		return { written, target, reader };
 	};
-	const confirms: ModelReader = async () => ({ id: "claude-opus-5-5", displayName: "Opus 5.5", sessionId: null, at: Date.now() });
-	const silent: ModelReader = async () => null;
 	const failure = (run: Promise<unknown>) => run.then(() => null, (error: Error) => error.message);
 
 	const gone = fake({ claude: false });
-	const unconfirmed = fake();
+	const unconfirmed = fake({ model: null });
 	const bracketed = fake({ bracketed: true, hooks: "taken" });
 	const deaf = fake({ hooks: "deaf" });
 	const task = fake({ hooks: "taken" });
@@ -254,18 +270,18 @@ export async function typingScenarios() {
 		paste.feed(new TextEncoder().encode(chunk));
 		pasteModes.push(paste.on);
 	}
-	const kept = fake();
-	const taskUnconfirmed = fake();
+	const kept = fake({ model: "opus" });
+	const taskUnconfirmed = fake({ model: null });
 	const taskGone = fake({ claude: false });
 	return {
 		pasteModes,
-		resendGone: { outcome: await resendPrompt(gone.target, "一行目", "sonnet", confirms, times), written: gone.written },
-		resendUnconfirmed: { outcome: await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", silent, times), written: unconfirmed.written },
-		resendBracketed: { outcome: await resendPrompt(bracketed.target, "本文", "opus", confirms, times), written: bracketed.written },
+		resendGone: { outcome: await resendPrompt(gone.target, "一行目", "sonnet", gone.reader, times), written: gone.written },
+		resendUnconfirmed: { outcome: await resendPrompt(unconfirmed.target, "一行目\n二行目", "sonnet", unconfirmed.reader, times), written: unconfirmed.written },
+		resendBracketed: { outcome: await resendPrompt(bracketed.target, "本文", "opus", bracketed.reader, times), written: bracketed.written },
 		enterNotTaken: { taken: await submit(deaf.target, "本文", times), written: deaf.written },
-		task: { result: await dispatchTask(task.target, { context: "compact", model: "opus", prompt: "タスク" }, confirms, times), written: task.written },
-		taskKeepsModel: { result: await dispatchTask(kept.target, { context: "continue", model: null, prompt: "タスク" }, silent, times), written: kept.written },
-		taskUnconfirmed: { error: await failure(dispatchTask(taskUnconfirmed.target, { context: "continue", model: "sonnet", prompt: "タスク" }, silent, times)), written: taskUnconfirmed.written },
-		taskGone: { error: await failure(dispatchTask(taskGone.target, { context: "clear", model: "sonnet", prompt: "タスク" }, confirms, times)), written: taskGone.written },
+		task: { result: await dispatchTask(task.target, { context: "compact", model: "opus", prompt: "タスク" }, task.reader, times), written: task.written },
+		taskKeepsModel: { result: await dispatchTask(kept.target, { context: "continue", model: "opus", prompt: "タスク" }, kept.reader, times), written: kept.written },
+		taskUnconfirmed: { error: await failure(dispatchTask(taskUnconfirmed.target, { context: "continue", model: "sonnet", prompt: "タスク" }, taskUnconfirmed.reader, times)), written: taskUnconfirmed.written },
+		taskGone: { error: await failure(dispatchTask(taskGone.target, { context: "clear", model: "sonnet", prompt: "タスク" }, taskGone.reader, times)), written: taskGone.written },
 	};
 }

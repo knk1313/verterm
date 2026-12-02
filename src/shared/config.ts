@@ -321,8 +321,8 @@ export type TerminalServerMessage =
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
-	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `model` null keeps the model. */
-	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel | null; prompt: string };
+	/** The task queue's next task: verTerm types it (src/bun/claude-typing.ts) and answers "dispatched". `/model` only when not on `model` already. */
+	| { type: "dispatch"; id: number; context: TaskContext; model: TaskModel; prompt: string };
 
 export interface GitFileStatus {
 	path: string;

@@ -426,9 +426,9 @@ export function terminalSocketHandler(
 				const { id } = parsed;
 				const terminal = terminals.get(socket);
 				const context = TASK_CONTEXTS.includes(parsed.context as TaskContext) ? (parsed.context as TaskContext) : null;
-				const model = parsed.model === null ? null : TASK_MODELS.includes(parsed.model as TaskModel) ? (parsed.model as TaskModel) : undefined;
+				const model = TASK_MODELS.includes(parsed.model as TaskModel) ? (parsed.model as TaskModel) : null;
 				// Always answered: the queue waits for it and would hang otherwise.
-				if (!terminal || !context || model === undefined || typeof parsed.prompt !== "string") {
+				if (!terminal || !context || !model || typeof parsed.prompt !== "string") {
 					send(socket, { type: "dispatched", id, switched: false, started: false, error: "タスクを受け付けられませんでした（シェルがまだ起動していないか、依頼の形が違います）" });
 					return;
 				}

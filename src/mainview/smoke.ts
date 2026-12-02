@@ -2140,10 +2140,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const tmuxOut = terminal.output().split("tmux-hook[0]")[0]!.split("\n").at(-1) ?? "";
 			expect(!tmuxOut.includes("decision"), `the hook asked verTerm outside its terminals: ${JSON.stringify(tmuxOut)}`);
 			// A prompt the task queue typed is judged already: it goes through untouched. (Typed into the
-			// shell here, as a comment.) A task verTerm cannot take is answered too, so the queue never hangs.
+			// shell here, as a comment; on Sonnet, which the stand-in status line reports, so no /model.) A task verTerm cannot take is answered too, so the queue never hangs.
 			const queued = "# タスクのキューが送る SMOKE-SWITCH の本文（判定済み）";
-			await terminal.queue!.terminal.dispatch({ context: "continue", model: null, prompt: queued });
-			const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, model: null, prompt: queued }).then(() => null, (error: Error) => error.message);
+			await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: queued });
+			const refused = await terminal.queue!.terminal.dispatch({ context: "later" as TaskContext, model: "opus", prompt: queued }).then(() => null, (error: Error) => error.message);
 			expect(refused?.includes("タスクを受け付けられませんでした"), `a task with an unknown context was answered ${JSON.stringify(refused)}`);
 			await api.smokePromptRequest("4-4", { hook_event_name: "UserPromptSubmit", prompt: queued, cwd: boot.root.path });
 			terminal.send("printf '\\033]7777;verterm-prompt;4-4\\007'\r");
@@ -2186,7 +2186,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// comes back "started". Another event (PostToolUse) reports no turn.
 			const turnInput = (event: string) => quote(JSON.stringify({ hook_event_name: event, session_id: "smoke-session", cwd: boot.root.path, prompt: "はい" }));
 			const runHook = (event: string, mark: string) => `printf '%s' ${turnInput(event)} | HOME=${quote(home)} TERM_PROGRAM=verTerm sh ${quote(script)} claude running; echo "${mark}[$?]"`;
-			const taken = await terminal.queue!.terminal.dispatch({ context: "continue", model: null, prompt: runHook("UserPromptSubmit", "turn-hook") });
+			const taken = await terminal.queue!.terminal.dispatch({ context: "continue", model: "sonnet", prompt: runHook("UserPromptSubmit", "turn-hook") });
 			expect(taken.started, "a prompt whose hook reported the turn was not taken as started");
 			terminal.send(`${runHook("PostToolUse", "tool-hook")}\r`);
 			await until("the PostToolUse hook finished", () => terminal.output().includes("tool-hook[0]"), 10_000);

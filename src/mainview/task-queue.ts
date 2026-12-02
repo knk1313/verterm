@@ -65,10 +65,10 @@ export interface QueueTerminal {
 	el: HTMLElement;
 	send(text: string): void;
 	/**
-	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, `/model` (null:
-	 * keep the model) confirmed on the status line, then the text. Rejects with what to tell the user.
+	 * Have verTerm type a task (src/bun/claude-typing.ts): /compact or /clear, `/model` (unless the
+	 * status line says it is on that model already) confirmed, then the text. Rejects with what to tell the user.
 	 */
-	dispatch(steps: { context: TaskContext; model: TaskModel | null; prompt: string }): Promise<{ switched: boolean; started: boolean }>;
+	dispatch(steps: { context: TaskContext; model: TaskModel; prompt: string }): Promise<{ switched: boolean; started: boolean }>;
 	status: TerminalStatus | null;
 	/** Tell the user, through the app's notifications. */
 	notify(body: string): void;
@@ -261,9 +261,8 @@ export class TaskQueue {
 
 	private async dispatch(task: QueuedTask): Promise<{ started: boolean }> {
 		const { verdict } = task;
-		// Already there (the previous task ran on it): no /model, which would also break the prompt cache's run.
-		const model = this.switchedTo === verdict.model ? null : verdict.model;
-		const { switched, started } = await this.terminal.dispatch({ context: verdict.context, model, prompt: promptFor(task) });
+		// verTerm skips /model when the session is on it already: it knows, the view may not yet (a prompt sent again meanwhile).
+		const { switched, started } = await this.terminal.dispatch({ context: verdict.context, model: verdict.model, prompt: promptFor(task) });
 		// Only a /model the queue typed itself is undone when it is done, not one a typed prompt made.
 		if (switched) {
 			this.switchedTo = verdict.model;
