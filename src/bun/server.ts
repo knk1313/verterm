@@ -517,7 +517,10 @@ export function startServer(options: ServerOptions) {
 				// Codex's usage read from a session log as the desktop app writes it, in the smoke run's
 				// made-up Codex folder (scripts/smoke.mjs sets CODEX_HOME); removed afterwards.
 				if (!isPost || !options.smoke) return fail(404, "not found");
-				const folder = join(await codexHome(), "sessions", "smoke");
+				// Only in the scratch Codex folder: never written into (and removed from) the user's own.
+				const home = process.env.CODEX_HOME;
+				if (!home || !resolve(home).startsWith(resolve(tmpdir()) + sep)) return fail(400, "CODEX_HOME is not a scratch folder");
+				const folder = join(home, "sessions", "smoke");
 				const log = join(folder, "rollout-smoke.jsonl");
 				const at = "2026-11-30T05:50:40.379Z";
 				const lines = [
