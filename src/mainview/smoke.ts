@@ -2615,18 +2615,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(second, "no second workspace");
 		if (isWindows) return "skipped on Windows (no process / port inspection)";
 		const shell = second.terminal;
-		shell.send("python3 -m http.server 39411 --bind 127.0.0.1 >/dev/null 2>&1 &\r");
-		shell.send("sleep 8\r");
-		await until("foreground process", () => shell.status?.process === "sleep");
-		const ports = await until("listening port", () => (shell.status?.ports.includes(39411) ? shell.status.ports : null));
-		const row = document.querySelector(".workspace.active")?.textContent ?? "";
-		expect(row.includes("sleep · Running"), `sidebar row shows "${row}"`);
-		expect(row.includes(":39411"), "port is not listed in the sidebar");
-		expect(row.includes(second.workspace.root.branch ?? "\0"), "branch is not listed in the sidebar");
-		shell.send("\x03");
-		await sleep(300);
-		shell.send("kill %1\r");
-		return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+		// A server that stops by itself after 30 s: a run cut short (the kill below never sent) leaves
+		// nothing holding the port, which made every later run time out here. If the port is taken
+		// anyway, the shell says so (computed, so the typed line never matches) and the check says why.
+		const serve = "import http.server,threading; s=http.server.HTTPServer(('127.0.0.1',39411),http.server.SimpleHTTPRequestHandler); threading.Timer(30,s.shutdown).start(); s.serve_forever()";
+		shell.send(`(python3 -c "${serve}" >/dev/null 2>&1 || echo sidebar-port-busy-$((6*7))) &\r`);
+		try {
+			shell.send("sleep 8\r");
+			await until("foreground process", () => shell.status?.process === "sleep");
+			const ports = await until("listening port", () => {
+				expect(!shell.output().includes("sidebar-port-busy-42"), "port 39411 is taken by another process (a server left by an earlier run?): `lsof -nP -iTCP:39411 -sTCP:LISTEN` shows which");
+				return shell.status?.ports.includes(39411) ? shell.status.ports : null;
+			});
+			const row = document.querySelector(".workspace.active")?.textContent ?? "";
+			expect(row.includes("sleep · Running"), `sidebar row shows "${row}"`);
+			expect(row.includes(":39411"), "port is not listed in the sidebar");
+			expect(row.includes(second.workspace.root.branch ?? "\0"), "branch is not listed in the sidebar");
+			return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+		} finally {
+			shell.send("\x03");
+			await sleep(300);
+			shell.send("kill %1\r");
+		}
 	});
 
 	await check("workspace-order", async () => {
