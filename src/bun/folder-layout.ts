@@ -119,13 +119,30 @@ const commandsOf = (layout: LayoutState | null): string[] =>
 
 type FileContent = { layout?: unknown; commands?: unknown };
 
-function readJsonFile(path: string): unknown {
+type JsonRecord = Record<string, never>;
+
+/**
+ * One of our files in ~/.verterm as it is now: read every time, since the user
+ * may edit it by hand while the app runs. `broken` when it exists but is not a
+ * JSON object, so that a save does not replace what they wrote.
+ */
+function readJsonRecord(path: string): { value: JsonRecord; broken: boolean } {
+	let text: string;
 	try {
-		return JSON.parse(readFileSync(path, "utf8"));
+		text = readFileSync(path, "utf8");
 	} catch (error) {
-		if (existsSync(path)) console.error(`[verterm] ignoring unreadable ${path}:`, error);
-		return undefined;
+		if (!existsSync(path)) return { value: {}, broken: false };
+		console.error(`[verterm] cannot read ${path}:`, error);
+		return { value: {}, broken: true };
 	}
+	try {
+		const value: unknown = JSON.parse(text);
+		if (typeof value === "object" && value !== null && !Array.isArray(value)) return { value: value as JsonRecord, broken: false };
+	} catch {
+		// reported below
+	}
+	console.error(`[verterm] ${path} is not a JSON object; it is ignored and not overwritten`);
+	return { value: {}, broken: true };
 }
 
 export interface FolderLayoutStore {
@@ -139,12 +156,16 @@ export interface FolderLayoutStore {
 export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): FolderLayoutStore {
 	const personalFile = join(home, "layouts.json");
 	const trustFile = join(home, "trusted-layouts.json");
-	let personal: Record<string, FileContent> | null = null;
-	let trusted: Record<string, string> | null = null;
-	const record = (value: unknown) => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, never>) : {});
-	const personalAll = () => (personal ??= pristine ? {} : record(readJsonFile(personalFile)));
-	const trustedAll = () => (trusted ??= pristine ? {} : record(readJsonFile(trustFile)));
-	const persist = (path: string, value: unknown) => {
+	const labels = { [personalFile]: "~/.verterm/layouts.json", [trustFile]: "~/.verterm/trusted-layouts.json" };
+	// A pristine run (the smoke test) leaves the user's files alone: both live in memory.
+	const memory: Record<string, JsonRecord> = { [personalFile]: {}, [trustFile]: {} };
+	const record = (value: unknown) => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonRecord) : {});
+	const load = (path: string) => (pristine ? { value: memory[path]!, broken: false } : readJsonRecord(path));
+	/** Change one folder's entry, on the file as it is just now; a file that exists but cannot be read is left as it is. */
+	const update = (path: string, change: (all: Record<string, unknown>) => void) => {
+		const { value, broken } = load(path);
+		if (broken) throw new Error(`${labels[path]} を JSON として読めないので、上書きしません`);
+		change(value);
 		if (pristine) return;
 		mkdirSync(home, { recursive: true });
 		writeFileAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -200,7 +221,11 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 				}
 			}
 			const repo = parse(ownContent, "repo", ".verterm/layout.json ");
-			const mine = parse(personalAll()[folder], "personal", "~/.verterm/layouts.json ");
+			const personalFileNow = load(personalFile);
+			if (personalFileNow.broken) errors.push("~/.verterm/layouts.json を JSON として読めません");
+			const mine = parse((personalFileNow.value as Record<string, FileContent>)[folder], "personal", "~/.verterm/layouts.json ");
+			const trustFileNow = load(trustFile);
+			if (trustFileNow.broken) errors.push("~/.verterm/trusted-layouts.json を JSON として読めません");
 			const hash = own.text === null ? null : hashOf(own.text);
 			// Everything the folder's file can run: what an approval of its content covers.
 			const repoCommands = [...commandsOf(repo.layout), ...repo.commands.map((command) => command.command)];
@@ -209,7 +234,7 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 				layoutSource: mine.layout ? "personal" : repo.layout ? "repo" : null,
 				commands: [...mine.commands, ...repo.commands],
 				repoCommands,
-				trusted: repoCommands.length === 0 || (hash !== null && trustedAll()[folder] === hash),
+				trusted: repoCommands.length === 0 || (hash !== null && (trustFileNow.value as Record<string, string>)[folder] === hash),
 				hash,
 				error: errors.length > 0 ? errors.join("。") : null,
 			};
@@ -218,8 +243,15 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 		trust(folder, hash) {
 			const own = readOwn(folder);
 			if (own.text === null || hashOf(own.text) !== hash) return false;
-			trustedAll()[folder] = hash;
-			persist(trustFile, trustedAll());
+			try {
+				update(trustFile, (all) => {
+					all[folder] = hash;
+				});
+			} catch (error) {
+				// Not approved: run nothing (read() shows why).
+				console.error("[verterm]", error);
+				return false;
+			}
 			return true;
 		},
 
@@ -231,9 +263,9 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 				throw error;
 			}
 			if (target === "personal") {
-				const all = personalAll();
-				all[folder] = { ...record(all[folder]), layout: spec };
-				persist(personalFile, all);
+				update(personalFile, (all) => {
+					all[folder] = { ...record(all[folder]), layout: spec };
+				});
 				return;
 			}
 			const before = this.read(folder);
@@ -253,12 +285,14 @@ export function folderLayoutStore(pristine: boolean, home = VERTERM_HOME): Folde
 			// .verterm may be a link (it comes with the folder): write only when it really is inside it.
 			const where = relative(realpathSync(folder), realpathSync(directory));
 			if (where !== ".verterm") throw new Error(".verterm がこのフォルダーの外を指しているので、保存しません");
-			writeFileAtomic(folderLayoutFile(folder), text);
 			// What the user just wrote is theirs to run, unless the file already held commands they had not approved.
+			// Approve before writing, so that an unreadable approvals file stops the save rather than leaving it half done.
 			if (own.text === null || before.trusted) {
-				trustedAll()[folder] = hashOf(text);
-				persist(trustFile, trustedAll());
+				update(trustFile, (all) => {
+					all[folder] = hashOf(text);
+				});
 			}
+			writeFileAtomic(folderLayoutFile(folder), text);
 		},
 	};
 }
