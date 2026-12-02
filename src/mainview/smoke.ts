@@ -352,9 +352,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Back to the pane's width, and let the PTY hear it before the next
 			// check (a failure here is reported, not swallowed).
 			host.style.width = "";
-			const restoring = terminal.resizeStats().pty;
+			const restoring = terminal.resizeStats();
+			const changes = restoring.cols !== wanted();
 			await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000);
-			await until("the PTY told the restored size", () => terminal.resizeStats().pty > restoring, 5_000);
+			if (changes) await until("the PTY told the restored size", () => terminal.resizeStats().pty > restoring.pty, 5_000);
 		}
 	});
 
