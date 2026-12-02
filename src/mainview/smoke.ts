@@ -1623,9 +1623,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(outside.error?.includes("フォルダーの外"), `a cwd outside the folder gave ${JSON.stringify(outside.error)}`);
 
 			// There but unreadable (.verterm is a plain file): reported, and a save does not write over it.
+			// Windows reports this path as missing (ENOENT, not ENOTDIR), so there it is only "no file".
 			await api.smokeFolderLayout(null, false, true);
 			const unreadable = await api.folderLayout(root.id);
-			expect(unreadable.error?.includes("読めません"), `an unreadable layout file gave ${JSON.stringify(unreadable.error)}`);
+			if (!isWindows) expect(unreadable.error?.includes("読めません"), `an unreadable layout file gave ${JSON.stringify(unreadable.error)}`);
 			expect(!(await workspaces.saveFolderLayout(opening.workspace, "repo")), "saving over an unreadable layout file did not fail");
 			const kept = new TextDecoder().decode(await api.forRoot(root.id).fileBytes(".verterm"));
 			expect(kept === "not a folder", `the unreadable path was written over: ${JSON.stringify(kept)}`);
