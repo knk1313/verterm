@@ -349,8 +349,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(pty === 1, `the PTY was told ${pty} sizes for one drag (expected 1, the last)`);
 			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told once (${after.cols}x${after.rows})`;
 		} finally {
+			// Back to the pane's width, and let the PTY hear it before the next
+			// check (a failure here is reported, not swallowed).
 			host.style.width = "";
-			await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000).catch(() => {});
+			const restoring = terminal.resizeStats().pty;
+			await until("grid back to the pane width", () => terminal.resizeStats().cols === wanted(), 5_000);
+			await until("the PTY told the restored size", () => terminal.resizeStats().pty > restoring, 5_000);
 		}
 	});
 
