@@ -83,6 +83,7 @@ export async function eachJsonLineFrom(path: string, start: number, needle: stri
 export function growingLogs<T>(needle: string, pick: (value: Record<string, unknown>) => T | null) {
 	const known = new Map<string, { size: number; next: number; found: T[] }>();
 	let bytesRead = 0;
+	let opens = 0;
 	return {
 		async read(file: { path: string; size: number }): Promise<T[]> {
 			let entry = known.get(file.path);
@@ -94,6 +95,7 @@ export function growingLogs<T>(needle: string, pick: (value: Record<string, unkn
 				const from = entry.next;
 				const found = entry.found;
 				bytesRead += Math.max(0, file.size - from);
+				opens++;
 				try {
 					entry.next = await eachJsonLineFrom(file.path, from, needle, (value) => {
 						const picked = pick(value);
@@ -113,5 +115,7 @@ export function growingLogs<T>(needle: string, pick: (value: Record<string, unkn
 		},
 		/** Bytes read so far (for tests). */
 		bytesRead: () => bytesRead,
+		/** Times a log was opened and read (for tests). */
+		opens: () => opens,
 	};
 }

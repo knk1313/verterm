@@ -558,7 +558,7 @@ export function startServer(options: ServerOptions) {
 				const logs = growingLogs('"usage"', (value) => (typeof value.usage === "number" ? value.usage : null));
 				const read = async () => {
 					const found = [...(await logs.read({ path, size: (await stat(path)).size }))];
-					return { found, bytesRead: logs.bytesRead(), size: (await stat(path)).size };
+					return { found, bytesRead: logs.bytesRead(), opens: logs.opens(), size: (await stat(path)).size };
 				};
 				try {
 					await Bun.write(path, line(1) + line(2) + line(3).slice(0, 20));

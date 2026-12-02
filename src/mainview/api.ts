@@ -107,7 +107,7 @@ export const api = {
 	smokeCodexUsage: () => request<{ provider: UsageProvider; at: number }>("/api/smoke/codex-usage", {}, post()),
 	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
 	smokeGrowingLog: () => {
-		type Read = { found: number[]; bytesRead: number; size: number };
+		type Read = { found: number[]; bytesRead: number; opens: number; size: number };
 		return request<{ first: Read; grown: Read; unchanged: Read; rewritten: Read }>("/api/smoke/growing-log", {}, post());
 	},
 	smokeSnapshot: (name: string) => request<{ path: string | null }>("/api/smoke/snapshot", {}, post({ name })),

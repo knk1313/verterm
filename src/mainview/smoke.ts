@@ -2162,7 +2162,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(same(grown.found, [1, 2, 3, 4]), `after the log grew, found ${JSON.stringify(grown.found)} (expected [1,2,3,4])`);
 		const added = grown.bytesRead - first.bytesRead;
 		expect(added < grown.size - 20, `the grown log was read again from the start (${added} of ${grown.size} bytes)`);
-		expect(unchanged.bytesRead === grown.bytesRead && same(unchanged.found, grown.found), "an unchanged log was read again");
+		expect(unchanged.opens === grown.opens && same(unchanged.found, grown.found), `an unchanged log was opened again (${grown.opens} → ${unchanged.opens} reads)`);
 		expect(same(rewritten.found, [9]), `a log rewritten shorter gave ${JSON.stringify(rewritten.found)} (expected [9])`);
 		return `half-written line kept for later; ${added} bytes read after the log grew to ${grown.size}; unchanged log not read; a shorter rewrite read from the start`;
 	});
