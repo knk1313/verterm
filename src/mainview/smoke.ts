@@ -3404,6 +3404,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const paneB = await until("a second terminal", () => workspaces.terminals(workspace).find((view) => view !== paneA));
 		let row = "";
 		let setsidChecked = "a hook without a terminal (setsid) -> only pane B";
+		let petChecked = "";
 		try {
 			await withTimeout(paneB.whenReady, 30_000, "second pane ready");
 			workspaces.switchTo(first);
@@ -3411,15 +3412,24 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 			const tail = (pane: TerminalTab) => JSON.stringify(pane.output().slice(-300));
 			// What Codex runs after a turn: the notify command, with its JSON appended (in the terminal Codex runs in).
-			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": "t1", "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
+			const thread = "0193b0c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d"; // Codex's thread ids are UUIDs (shorter ones are not taken as a conversation)
+			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": thread, "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
 			// Two turns, 4 s apart (with notify alone nothing comes between them): each is a notice.
 			const notify = [...argv, payload].map(quote).join(" ");
 			const noticesFrom = (pane: TerminalTab) => workspaces.notifications.notices.filter((each) => each.view === pane).length;
 			const earlier = noticesFrom(paneA); // the Claude Code checks above report from this terminal too
+			// The desktop pet (claude-pets) gets no file for Claude Code's reports above (the pet hears Claude Code itself).
+			const petEntries = async () => Object.entries((await api.smokePets()).files);
+			const petFiles = async () => (await petEntries()).map(([, file]) => file);
+			expect((await petFiles()).length === 0, `Claude Code's reports reached the pet: ${JSON.stringify(await petFiles())}`);
 			paneA.send(`${notify}; sleep 4; ${notify}; sleep 10\r`);
 			await until("pane A reports done", () => paneA.status?.agentState?.agent === "codex" && paneA.status.agentState.state === "done");
 			await sleep(500);
 			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
+			// ...but Codex's state, as a file of the pane's own.
+			const [petNameA, petA] = await until("pane A's state reaches the pet", async () => (await petEntries()).find(([, file]) => file.event === "verterm:codex:done"));
+			expect(petA.session_id === thread && petA.state === "done" && petA.then === "idle", `pet file for pane A: ${JSON.stringify(petA)}`);
+			const petNames = [petNameA];
 			await until("the user's own notify command ran", () => paneA.output().includes('PREV-NOTIFY[--from-codex {"type":"agent-turn-complete"'));
 			const attention = workspace.layout.attentionViews();
 			expect(attention.includes(paneA) && !attention.includes(paneB), "the reporting pane is not the only one marked");
@@ -3450,6 +3460,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				}
 			}
 			expect(paneA.status?.agentState?.state === "done", `pane A changed to ${JSON.stringify(paneA.status?.agentState)}`);
+			if (python === "yes") {
+				const [petNameB] = await until("pane B's wait reaches the pet as perm", async () => (await petEntries()).find(([, file]) => file.event === "verterm:codex:waiting" && file.state === "perm"));
+				expect(petNameB !== petNameA, "panes A and B share one pet file");
+				petNames.push(petNameB);
+			}
 			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
 			workspaces.notifications.forget((each) => each.owner === workspace);
 			workspaces.switchTo(workspace);
@@ -3459,11 +3474,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await shot("sidebar-codex");
 			workspaces.switchTo(first);
 			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
+			await until("the pet's files end with the agents", async () => {
+				const files = (await api.smokePets()).files;
+				return petNames.every((name) => files[name]?.state === "end" && files[name].then === null && files[name].session_id === (name === petNameA ? thread : files[name].session_id));
+			});
+			petChecked = `the pet got no file for Claude Code, done${python === "yes" ? " and perm, each pane in its own file," : " (perm and a second pane not checked: no python3)"} then end`;
 		} finally {
 			paneB.send("\x03exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
-		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}; ${petChecked}`;
 	});
 
 	await check("opencode-state", async () => {

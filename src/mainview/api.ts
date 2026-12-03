@@ -122,6 +122,8 @@ export const api = {
 	 * there; with `tidy`, after launch's tidy-up of it (src/bun/verterm-home.ts). `left`: what ~/.verterm holds.
 	 */
 	smokeAgentHook: (tidy = false) => request<{ home: string; script: string; left: string[] }>("/api/smoke/agent-hook", {}, post({ tidy })),
+	/** Smoke runs only: the desktop pet's state files verTerm wrote (file name -> contents; see src/bun/pets.ts). */
+	smokePets: () => request<{ files: Record<string, { session_id: string; state: string; work_kind: string | null; then: string | null; event: string }> }>("/api/smoke/pets", {}, post({})),
 	/** Smoke runs only (POSIX): the OpenCode plugin written into a temporary folder, and a script that plays OpenCode's part (see src/bun/server.ts). */
 	smokeOpencodePlugin: () => request<{ file: string; runner: string; home: string; registered: boolean; bun: string }>("/api/smoke/opencode-plugin", {}, post({})),
 	/** Smoke runs only: register the agent hook with the made-up $CODEX_HOME of scripts/smoke.mjs (`fresh`: a folder inside it that does not exist yet). */

@@ -39,6 +39,7 @@ import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+import type { PetMirror } from "./pets";
 import type { ControlHub } from "./control";
 import { PANE_ID } from "../shared/control";
 
@@ -57,6 +58,8 @@ export interface ServerOptions {
 	demo: boolean;
 	/** Smoke runs: a made-up home folder, where the real hook script is run (HOME=<it>). Null otherwise. */
 	smokeHome: string | null;
+	/** The desktop pet's state files (see pets.ts); smoke runs: in smokeHome. */
+	pets: PetMirror;
 	pickFolder: () => Promise<string | null>;
 	openExternal: (url: string) => void;
 	notify: (title: string, body: string) => void;
@@ -652,6 +655,17 @@ export function startServer(options: ServerOptions) {
 				return json({ home, script, left: (await readdir(dir)).sort() });
 			}
 
+			case "/api/smoke/pets": {
+				// The desktop pet's state files verTerm wrote, in the smoke run's made-up home (see pets.ts).
+				if (!isPost || !options.smoke || !options.smokeHome) return fail(404, "not found");
+				const dir = join(options.smokeHome, "claude-pets", "sessions");
+				const files: Record<string, unknown> = {};
+				for (const name of (await readdir(dir)).sort()) {
+					if (name.endsWith(".json") && !name.startsWith(".")) files[name] = JSON.parse(await Bun.file(join(dir, name)).text());
+				}
+				return json({ files });
+			}
+
 			case "/api/smoke/folder-layout": {
 				// A scratch folder in the smoke workspace (samples/smoke-layout), with `text` as its
 				// .verterm/layout.json (none when null), opened as a root; `remove` deletes it;
@@ -773,7 +787,7 @@ export function startServer(options: ServerOptions) {
 				...(pane ? { VERTERM_PANE_ID: pane } : {}),
 				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
 			};
-		}),
+		}, options.pets),
 	});
 
 	controlPort = server.port ?? 0;

@@ -13,6 +13,7 @@ import { type AgentState, type VertermConfig, type TerminalClientMessage, type T
 import { transcriptDetail } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
+import type { PetMirror } from "./pets";
 import { inspectShells, processInfoSupported } from "./process-info";
 import { defaultShell, spawnPty, type PtySession } from "./pty";
 import { tildePath, type RootRegistry } from "./roots";
@@ -55,6 +56,8 @@ interface Terminal {
 	sentStatus: string;
 	/** When the agent's hook last reported a state: a poll that began before it cannot say the agent is gone. */
 	agentStateAt: number;
+	/** This terminal's state file for the desktop pet (see pets.ts). */
+	petKey: string;
 }
 
 /** How often to look at the shells while something is happening in a terminal. */
@@ -141,6 +144,8 @@ export function terminalSocketHandler(
 	smoke: boolean,
 	/** More variables for the shell of the tab `pane` (the `verterm` command's, see src/bun/control.ts). */
 	extraEnv: (pane: string | null, env: Record<string, string | undefined>) => Record<string, string> = () => ({}),
+	/** Mirrors each terminal's agent state onto the desktop pet (claude-pets), if it is installed. */
+	pets: PetMirror | null = null,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -211,6 +216,7 @@ export function terminalSocketHandler(
 		if (serialized === terminal.sentStatus) return;
 		terminal.sentStatus = serialized;
 		send(terminal.socket, { type: "status", status: terminal.status });
+		pets?.mirror(terminal.petKey, terminal.status);
 	};
 
 	/** Add a line from the agent's transcript to the state it just reported, unless a newer report replaced it meanwhile. */
@@ -320,6 +326,7 @@ export function terminalSocketHandler(
 					status: { cwd: null, cwdPath: null, root: null, process: null, agent: null, busy: false, agentState: null, agentSession: null, ports: [] },
 					sentStatus: "",
 					agentStateAt: 0,
+					petKey: pets?.key(socket.data.pane) ?? "",
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -405,6 +412,8 @@ export function terminalSocketHandler(
 			socket.data.backlogBytes = 0;
 			socket.data.droppedBytes = 0;
 			socket.data.session?.kill();
+			const terminal = terminals.get(socket);
+			if (terminal) pets?.end(terminal.petKey);
 			untrack(socket);
 		},
 	};
