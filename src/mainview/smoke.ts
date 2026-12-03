@@ -3396,7 +3396,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const quote = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 			const tail = (pane: TerminalTab) => JSON.stringify(pane.output().slice(-300));
 			// What Codex runs after a turn: the notify command, with its JSON appended (in the terminal Codex runs in).
-			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": "t1", "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
+			const thread = "0193b0c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d"; // Codex's thread ids are UUIDs (shorter ones are not taken as a conversation)
+			const payload = JSON.stringify({ type: "agent-turn-complete", "thread-id": thread, "turn-id": "1", cwd: "/", "input-messages": ["テストして"], "last-assistant-message": "完了しました" });
 			// Two turns, 4 s apart (with notify alone nothing comes between them): each is a notice.
 			const notify = [...argv, payload].map(quote).join(" ");
 			const noticesFrom = (pane: TerminalTab) => workspaces.notifications.notices.filter((each) => each.view === pane).length;
@@ -3411,7 +3412,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
 			// ...but Codex's state, as a file of the pane's own.
 			const [petNameA, petA] = await until("pane A's state reaches the pet", async () => (await petEntries()).find(([, file]) => file.event === "verterm:codex:done"));
-			expect(petA.session_id === "t1" && petA.state === "done" && petA.then === "idle", `pet file for pane A: ${JSON.stringify(petA)}`);
+			expect(petA.session_id === thread && petA.state === "done" && petA.then === "idle", `pet file for pane A: ${JSON.stringify(petA)}`);
 			const petNames = [petNameA];
 			await until("the user's own notify command ran", () => paneA.output().includes('PREV-NOTIFY[--from-codex {"type":"agent-turn-complete"'));
 			const attention = workspace.layout.attentionViews();
@@ -3459,7 +3460,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
 			await until("the pet's files end with the agents", async () => {
 				const files = (await api.smokePets()).files;
-				return petNames.every((name) => files[name]?.state === "end" && files[name].then === null && files[name].session_id === (name === petNameA ? "t1" : files[name].session_id));
+				return petNames.every((name) => files[name]?.state === "end" && files[name].then === null && files[name].session_id === (name === petNameA ? thread : files[name].session_id));
 			});
 			petChecked = `the pet got no file for Claude Code, done${python === "yes" ? " and perm, each pane in its own file," : " (perm and a second pane not checked: no python3)"} then end`;
 		} finally {
