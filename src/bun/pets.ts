@@ -22,8 +22,19 @@ import type { AgentState, TerminalStatus } from "../shared/config";
 /** Agents whose state files claude-pets writes itself. */
 export const PET_COVERED_AGENTS = ["claude", "opencode"];
 
-/** File names of verTerm's own state files start with this. */
+/** File names of verTerm's own state files start with this, then the writing process's id. */
 const PREFIX = "verterm-";
+const OWN_FILE = /^verterm-(\d+)-.*\.json$/;
+
+/** True if a process `pid` runs (EPERM: it runs as another user). */
+function running(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
 
 /** The pet's folder, or null if nothing should be written. */
 export function petsBaseDir(env: Record<string, string | undefined> = process.env, platform = process.platform, home = homedir()): string | null {
@@ -69,18 +80,24 @@ export class PetMirror {
 		return this.baseDir ? join(this.baseDir, "sessions") : null;
 	}
 
-	/** A key for a terminal: its pane id when that can name a file, else a new random one. */
+	/** A key for a terminal: this process's id and its pane id when that can name a file, else a new random one. */
 	key(pane: string | null): string {
-		return PREFIX + (safeKey(pane ?? "") ?? crypto.randomUUID());
+		return `${PREFIX}${process.pid}-${safeKey(pane ?? "") ?? crypto.randomUUID()}`;
 	}
 
-	/** Remove verTerm's files: at launch, those an earlier run left; at quit, this run's (its terminals go with it). */
-	removeLeftovers() {
+	/**
+	 * Remove verTerm's files whose writer is gone: at launch, those an earlier run left
+	 * (another verTerm still running keeps its own); with `own`, at quit, this run's.
+	 */
+	removeLeftovers(own = false) {
 		const dir = this.sessionsDir;
 		if (!dir || !existsSync(dir)) return;
 		try {
 			for (const name of readdirSync(dir)) {
-				if (name.startsWith(PREFIX) && name.endsWith(".json")) rmSync(join(dir, name), { force: true });
+				if (!name.startsWith(PREFIX) || !name.endsWith(".json")) continue;
+				const pid = Number(OWN_FILE.exec(name)?.[1] ?? 0);
+				const gone = own ? pid === process.pid : pid !== process.pid && (pid === 0 || !running(pid));
+				if (gone) rmSync(join(dir, name), { force: true });
 			}
 		} catch (error) {
 			console.error("[verterm] could not tidy the pet's state files:", error);
@@ -107,7 +124,9 @@ export class PetMirror {
 		const previous = this.written.get(key);
 		if (previous === undefined || previous === "end") return;
 		this.write(key, { session_id: key, state: "end", work_kind: null, then: null, state_since: this.now(), event: `verterm:${why}`, cwd });
-		this.written.set(key, "end");
+		// A closed terminal writes no more: forget it, so opening and closing tabs does not grow the map.
+		if (why === "closed") this.written.delete(key);
+		else this.written.set(key, "end");
 	}
 
 	private write(key: string, fields: Omit<PetFile, "version" | "updated_at" | "pending_tools">): boolean {

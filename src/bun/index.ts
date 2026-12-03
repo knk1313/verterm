@@ -64,7 +64,7 @@ if (!smoke) void removeLeftovers();
 // The desktop pet's state files (see pets.ts). Smoke runs: in the made-up home, never the user's.
 const pets = new PetMirror(smokeHome ? smokePetsDir(smokeHome) : petsBaseDir());
 pets.removeLeftovers();
-process.on("exit", () => pets.removeLeftovers());
+process.on("exit", () => pets.removeLeftovers(true));
 if (smoke) {
 	process.on("exit", () => {
 		scrollback.clear();

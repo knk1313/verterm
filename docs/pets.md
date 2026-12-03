@@ -4,12 +4,12 @@ verTerm のターミナルで動くエージェントの状態を、デスクト
 
 ## 書き出す条件
 
-- ペットが入っているときだけ書きます。ペットのフォルダーの `sessions/` があることで判断します。フォルダーは、環境変数 `CLAUDE_PETS_STATE_DIR` があればその値、なければ macOS の `~/Library/Application Support/claude-pets` です。macOS 以外では、環境変数を設定したときだけ書きます
+- ペットが入っているときだけ書きます。ペットのフォルダーの `sessions/` があることで判断します。フォルダーは、環境変数 `CLAUDE_PETS_STATE_DIR` があればその値、なければ macOS の `~/Library/Application Support/claude-pets` です。macOS 以外では、環境変数を設定したときだけ書きます（[環境ごとの違い](platforms.md#環境ごとの違い)）
 - Claude Code と OpenCode（lca を含む）の状態は書きません。ペットがフックとプラグインで、道具ごとの細かい状態を自分で書くためです。同じ会話のファイルが2つあると、粗いほうの状態が選ばれることがあります
 
 ## ファイル
 
-ターミナルごとに `sessions/verterm-<ペインの ID>.json` を1つ書きます。形は claude-pets の `docs/state-contract.md`（版1）のとおりです。
+ターミナルごとに `sessions/verterm-<verTerm のプロセス ID>-<ペインの ID>.json` を1つ書きます。形は claude-pets の `docs/state-contract.md`（版1）のとおりです。
 
 | エージェントの状態 | ペットの状態 | 補足 |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ verTerm のターミナルで動くエージェントの状態を、デスクト
 
 - `session_id` は、Codex の会話の ID が分かればその ID、分からなければファイル名と同じ値です
 - `event` は `verterm:codex:done` のように、`verterm:` の後にエージェントと状態を続けます
-- verTerm を閉じるときと起動するときに、`verterm-` で始まるファイルを消します
+- verTerm を閉じるときに自分のファイルを消します。起動するときは、もう動いていない verTerm が残したファイルを消します。同時に動いている別の verTerm のファイルは残します
 
 ## 確かめ方
 
