@@ -108,8 +108,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
 	// How long to wait for the shell to answer in the terminal checks. Other builds and
-	// smoke runs on the same machine (or a busy CI runner) slowed it past 10 s. Kept
-	// below the raw readers' own limit (stty time 250: 25 s).
+	// smoke runs on the same machine (or a busy CI runner) slowed it past 10 s.
 	const TERMINAL_WAIT_MS = 20_000;
 	const files = first.files;
 	const layout = first.layout;
@@ -727,72 +726,76 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			terminal.send("\r");
 			await until("pasted command runs", () => terminal.output().includes("paste=42"), TERMINAL_WAIT_MS);
 		} else {
-			// A raw read that timed out: what the terminal shows and what it printed last.
-			const withScreen = (error: Error): never => {
-				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
+			// Each check runs a reader in raw mode that prints the bytes it gets as hex,
+			// between VERTERM_<tag>_RESULT_ and _END, then sends the input under test.
+			// The reader blocks until its bytes arrive (`min 1 time 0`), with no timer:
+			// on the macOS runner, a `min 0 time 150` and later `time 250` read sometimes
+			// ended with nothing at once (the result was empty, and the input then reached
+			// the prompt), long before its time was up. dd's own report (records, seconds,
+			// or an error) is printed after the result, so a failure shows how the read ended.
+			// If the input never comes, the check sends filler to end the read, so the
+			// shell is not left in raw mode for the checks after this one.
+			const hex = (text: string) => [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+			const rawRead = async (tag: string, what: string, sent: string, bracketed: boolean, act: () => void) => {
+				const count = new TextEncoder().encode(sent).length;
+				const id = Date.now().toString(36);
+				const ready = `VERTERM_${tag}_READY_${id}`;
+				const done = `VERTERM_${tag}_DONE_${id}`;
+				const result = `VERTERM_${tag}_RESULT_`;
+				const report = `"\${TMPDIR:-/tmp}/verterm-smoke-dd-${id}.txt"`;
+				const paste = (mode: "h" | "l") => (bracketed ? `printf '\\033[?2004${mode}'; ` : "");
+				terminal.send(
+					`stty raw -echo min 1 time 0; ${paste("h")}printf '${ready}\\r\\n'; printf '${result}'; dd bs=1 count=${count} 2>${report} | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; ${paste("l")}printf 'dd: '; tr '\\n' ' ' <${report}; rm -f ${report}; printf '\\r\\n${done}\\r\\n'\r`,
+				);
+				// The marker is printed after `stty sane`, where "\n" comes out as "\r\n",
+				// so only its leading CR is matched (the echoed command has a backslash there).
+				const restored = () => terminal.output().includes(`${done}\r`);
+				try {
+					// Inside the try: a reader that starts after this wait gave up is ended below too.
+					await until(`raw ${what} reader`, () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS);
+					act();
+					await until(`${what} reaches the PTY`, () => terminal.output().replace(/\s/g, "").includes(`${result}${hex(sent)}_END`), TERMINAL_WAIT_MS);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					const screen = JSON.stringify(terminal.screenText().trim().split("\n").slice(-6));
+					// End the read if it is still waiting, then clear whatever reached the prompt.
+					if (!restored()) terminal.send("x".repeat(count));
+					await until("the reader ended after the failure", restored, TERMINAL_WAIT_MS).catch(() => {});
+					terminal.send("\x15");
+					throw new Error(`${message}; the terminal showed: ${screen}; output ends ${JSON.stringify(terminal.output().slice(-400))}`);
+				}
+				await until(`terminal restored after the ${what} check`, restored, TERMINAL_WAIT_MS);
 			};
+
 			const pasted = "verterm-paste";
-			const byteCount = new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`).length;
-			// The reader gives up after 25 s without input (`time 250`; stty takes
-			// at most 255), longer than any wait below (TERMINAL_WAIT_MS), so a slow
-			// runner cannot leave it gone before the paste arrives; it still never
-			// hangs the shell.
-			const ready = `VERTERM_BRACKET_READY_${Date.now().toString(36)}`;
-			const done = `VERTERM_BRACKET_DONE_${Date.now().toString(36)}`;
-			terminal.send(
-				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${ready}\\r\\n'; dd bs=1 count=${byteCount} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; stty sane; printf '\\033[?2004l'; printf '${done}\\r\\n'\r`,
-			);
-			await until("raw paste reader", () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS).catch((error: Error) => {
-				throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}`);
+			await rawRead("BRACKET", "bracketed paste", `\x1b[200~${pasted}\x1b[201~`, true, () => {
+				clipboard.setData("text/plain", pasted);
+				const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+				input.dispatchEvent(paste);
+				expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
 			});
-			clipboard.setData("text/plain", pasted);
-			const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
-			input.dispatchEvent(paste);
-			expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
-			const expected = [...new TextEncoder().encode(`\x1b[200~${pasted}\x1b[201~`)]
-				.map((byte) => byte.toString(16).padStart(2, "0"))
-				.join("");
-			await until("bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(expected), TERMINAL_WAIT_MS).catch(withScreen);
-			// Send nothing more until the terminal is out of raw mode again. The
-			// marker is printed after `stty sane`, where "\n" comes out as "\r\n",
-			// so only its leading CR is matched (the echoed command has a backslash).
-			await until("terminal restored after the paste check", () => terminal.output().includes(`${done}\r`), TERMINAL_WAIT_MS);
 
 			// A screenshot on the clipboard has no text: the program gets an empty
 			// bracketed paste, Claude Code's cue to read the image itself.
-			const emptyPaste = "\x1b[200~\x1b[201~";
-			const imageReady = `VERTERM_IMAGE_READY_${Date.now().toString(36)}`;
-			const imageDone = `VERTERM_IMAGE_DONE_${Date.now().toString(36)}`;
-			terminal.send(
-				`stty raw -echo min 0 time 250; printf '\\033[?2004h'; printf '${imageReady}\\r\\n'; printf 'VERTERM_IMAGE_RESULT_'; dd bs=1 count=${emptyPaste.length} 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '\\033[?2004l'; printf '${imageDone}\\r\\n'\r`,
-			);
-			await until("raw image-paste reader", () => terminal.output().includes(`${imageReady}\r\n`), TERMINAL_WAIT_MS);
-			const image = new DataTransfer();
-			image.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" }));
-			const imagePaste = new ClipboardEvent("paste", { clipboardData: image, bubbles: true, cancelable: true });
-			input.dispatchEvent(imagePaste);
-			expect(imagePaste.defaultPrevented, "a paste without text was not handled");
-			const emptyHex = [...new TextEncoder().encode(emptyPaste)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-			await until("empty bracketed paste reaches the PTY", () => terminal.output().replace(/\s/g, "").includes(`VERTERM_IMAGE_RESULT_${emptyHex}_END`), TERMINAL_WAIT_MS).catch(withScreen);
-			await until("terminal restored after the image-paste check", () => terminal.output().includes(`${imageDone}\r`), TERMINAL_WAIT_MS);
+			await rawRead("IMAGE", "empty bracketed paste", "\x1b[200~\x1b[201~", true, () => {
+				const image = new DataTransfer();
+				image.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "screenshot.png", { type: "image/png" }));
+				const imagePaste = new ClipboardEvent("paste", { clipboardData: image, bubbles: true, cancelable: true });
+				input.dispatchEvent(imagePaste);
+				expect(imagePaste.defaultPrevented, "a paste without text was not handled");
+			});
 			if (isMac) {
-				const ctrlReady = `VERTERM_CTRL_READY_${Date.now().toString(36)}`;
-				const ctrlDone = `VERTERM_CTRL_DONE_${Date.now().toString(36)}`;
-				terminal.send(
-					`stty raw -echo min 0 time 250; printf '${ctrlReady}\\r\\n'; printf 'VERTERM_CTRL_RESULT_'; dd bs=1 count=1 2>/dev/null | od -An -v -tx1 | tr -d ' \\n'; printf '_END\\r\\n'; stty sane; printf '${ctrlDone}\\r\\n'\r`,
-				);
-				await until("raw Ctrl+V reader", () => terminal.output().includes(`${ctrlReady}\r\n`), TERMINAL_WAIT_MS);
-				const ctrlV = new KeyboardEvent("keydown", {
-					key: "v",
-					code: "KeyV",
-					ctrlKey: true,
-					bubbles: true,
-					cancelable: true,
+				await rawRead("CTRL", "Ctrl+V", "\x16", false, () => {
+					const ctrlV = new KeyboardEvent("keydown", {
+						key: "v",
+						code: "KeyV",
+						ctrlKey: true,
+						bubbles: true,
+						cancelable: true,
+					});
+					input.dispatchEvent(ctrlV);
+					expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
 				});
-				input.dispatchEvent(ctrlV);
-				expect(ctrlV.defaultPrevented, "macOS Ctrl+V was not forwarded to the running application");
-				await until("Ctrl+V reaches the raw application", () => terminal.output().replace(/\s/g, "").includes("VERTERM_CTRL_RESULT_16_END"), TERMINAL_WAIT_MS).catch(withScreen);
-				await until("terminal restored after the Ctrl+V check", () => terminal.output().includes(`${ctrlDone}\r`), TERMINAL_WAIT_MS);
 			}
 		}
 		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
