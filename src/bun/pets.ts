@@ -68,8 +68,8 @@ const safeKey = (key: string) => (/^[A-Za-z0-9_-]{1,100}$/.test(key) ? key : nul
 
 /** Keeps one state file per terminal in the pet's folder, mirroring the terminal's reported agent state. */
 export class PetMirror {
-	/** What each terminal's file says now (state and since), so unchanged statuses write nothing. */
-	private written = new Map<string, string>();
+	/** What each terminal's file says now (state and since), so unchanged statuses write nothing, and its session id. */
+	private written = new Map<string, { mark: string; session: string }>();
 
 	constructor(
 		private readonly baseDir: string | null,
@@ -112,22 +112,22 @@ export class PetMirror {
 			return;
 		}
 		const mark = `${reported.agent}:${reported.state}:${reported.since}`;
-		if (this.written.get(key) === mark) return;
+		if (this.written.get(key)?.mark === mark) return;
 		const session = status.agentSession?.agent === reported.agent ? status.agentSession.id : key;
 		if (this.write(key, { session_id: session, ...petState(reported.state), state_since: reported.since, event: `verterm:${reported.agent}:${reported.state}`, cwd: status.cwdPath })) {
-			this.written.set(key, mark);
+			this.written.set(key, { mark, session });
 		}
 	}
 
 	/** The terminal closed, or its agent is gone: an end clip, then the pet drops the file. */
 	end(key: string, why = "closed", cwd: string | null = null) {
 		const previous = this.written.get(key);
-		if (previous !== undefined && previous !== "end") {
-			this.write(key, { session_id: key, state: "end", work_kind: null, then: null, state_since: this.now(), event: `verterm:${why}`, cwd });
+		if (previous !== undefined && previous.mark !== "end") {
+			this.write(key, { session_id: previous.session, state: "end", work_kind: null, then: null, state_since: this.now(), event: `verterm:${why}`, cwd });
 		}
 		// A closed terminal writes no more: forget it, so opening and closing tabs does not grow the map.
 		if (why === "closed") this.written.delete(key);
-		else if (previous !== undefined) this.written.set(key, "end");
+		else if (previous !== undefined) this.written.set(key, { mark: "end", session: previous.session });
 	}
 
 	private write(key: string, fields: Omit<PetFile, "version" | "updated_at" | "pending_tools">): boolean {
