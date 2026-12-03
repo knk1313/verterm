@@ -856,19 +856,34 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		};
 		if (isWindows) {
 			// ConPTY turns the sequences into key events: PowerShell reads them as keys.
-			terminal.send(`1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
-			await sleep(800);
+			// The keys are sent once the command prints "kready42", not after a fixed
+			// time: once it runs, PSReadLine has given up the keyboard and the keys wait
+			// for ReadKey. Keys sent while PSReadLine may still be reading the command
+			// line (the runner was slow to show the prompt) can be taken by it, and
+			// ReadKey then waits for keys that never come (once in about 80 Windows runs).
+			// The computed numbers keep the echoed command line from matching.
+			terminal.send(`echo "kready$(6*7)"; 1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
 			let cancelled = false;
 			let read = false;
 			try {
+				await until("the key reader runs", () => terminal.output().includes("kready42"), TERMINAL_WAIT_MS);
 				cancelled = send(press("Tab", "Tab", { shiftKey: true })).defaultPrevented;
 				send(press("F2", "F2", { shiftKey: true }));
 				send(press("Home", "Home", { shiftKey: true }));
 				await until("the keys are read", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS);
 				read = true;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				const screen = JSON.stringify(terminal.screenText().trim().split("\n").slice(-6));
+				throw new Error(`${message}; the terminal showed: ${screen}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
 			} finally {
-				// Left waiting in ReadKey, PowerShell would take the next checks' keys.
+				// Left waiting in ReadKey, PowerShell would take the next checks' keys. Ctrl+C
+				// does not end ReadKey (PowerShell stops the pipeline only once it returns, so
+				// the next check's first key went to it and the rest of its command was lost),
+				// so give it keys until the loop is over, then clear what reached the prompt.
 				if (!read) {
+					terminal.send("xxx");
+					await until("the key reader ended after the failure", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS).catch(() => {});
 					terminal.send("\x03");
 					await sleep(200);
 				}
