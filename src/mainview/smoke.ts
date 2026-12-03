@@ -3388,6 +3388,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const paneB = await until("a second terminal", () => workspaces.terminals(workspace).find((view) => view !== paneA));
 		let row = "";
 		let setsidChecked = "a hook without a terminal (setsid) -> only pane B";
+		let petChecked = "";
 		try {
 			await withTimeout(paneB.whenReady, 30_000, "second pane ready");
 			workspaces.switchTo(first);
@@ -3404,6 +3405,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("pane A reports done", () => paneA.status?.agentState?.agent === "codex" && paneA.status.agentState.state === "done");
 			await sleep(500);
 			expect(paneB.status?.agentState === null, `pane B took pane A's report: ${JSON.stringify(paneB.status?.agentState)}`);
+			// The desktop pet (claude-pets) gets Codex's state as a file of its own; Claude Code's reports above write none.
+			const petEntries = async () => Object.entries((await api.smokePets()).files);
+			const petFiles = async () => (await petEntries()).map(([, file]) => file);
+			const [petNameA, petA] = await until("pane A's state reaches the pet", async () => (await petEntries()).find(([, file]) => file.event === "verterm:codex:done"));
+			expect(petA.session_id === "t1" && petA.state === "done" && petA.then === "idle", `pet file for pane A: ${JSON.stringify(petA)}`);
+			const petNames = [petNameA];
+			expect(!(await petFiles()).some((file) => file.event.startsWith("verterm:claude")), `Claude Code's report reached the pet: ${JSON.stringify(await petFiles())}`);
 			await until("the user's own notify command ran", () => paneA.output().includes('PREV-NOTIFY[--from-codex {"type":"agent-turn-complete"'));
 			const attention = workspace.layout.attentionViews();
 			expect(attention.includes(paneA) && !attention.includes(paneB), "the reporting pane is not the only one marked");
@@ -3434,6 +3442,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				}
 			}
 			expect(paneA.status?.agentState?.state === "done", `pane A changed to ${JSON.stringify(paneA.status?.agentState)}`);
+			if (python === "yes") {
+				const [petNameB] = await until("pane B's wait reaches the pet as perm", async () => (await petEntries()).find(([, file]) => file.event === "verterm:codex:waiting" && file.state === "perm"));
+				expect(petNameB !== petNameA, "panes A and B share one pet file");
+				petNames.push(petNameB);
+			}
 			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
 			workspaces.notifications.forget((each) => each.owner === workspace);
 			workspaces.switchTo(workspace);
@@ -3443,11 +3456,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await shot("sidebar-codex");
 			workspaces.switchTo(first);
 			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
+			await until("the pet's files end with the agents", async () => {
+				const files = (await api.smokePets()).files;
+				return petNames.every((name) => files[name]?.state === "end" && files[name].then === null);
+			});
+			petChecked = `the pet got done and ${python === "yes" ? "perm" : "no perm (no python3)"}, each pane in its own file, then end`;
 		} finally {
 			paneB.send("\x03exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
-		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}`;
+		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}; ${petChecked}`;
 	});
 
 	await check("opencode-state", async () => {

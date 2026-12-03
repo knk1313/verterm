@@ -58,5 +58,6 @@ VERTERM_WORKSPACE=~/dev/myproject npm run dev
 | [ショートカット](docs/shortcuts.md) | macOS と Windows のキーの一覧 |
 | [設定](docs/settings.md) | 設定画面の項目と `~/.verterm/config.json` |
 | [動作確認](docs/testing.md) | 自動テストの項目、CI、手動の確認 |
+| [ペットへの受け渡し](docs/pets.md) | エージェントの状態を claude-pets のペットに出す仕組み |
 | [環境ごとの違いと既知の制限](docs/platforms.md) | macOS と Windows の違い、できないこと |
 | [作りとファイル構成](docs/architecture.md) | 仕組みの概要と、ソースの場所 |

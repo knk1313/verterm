@@ -17,6 +17,7 @@ import { extendPath } from "./path-env";
 import { expectedBackend } from "./pty";
 import { installClaudeHook } from "./usage";
 import { startServer } from "./server";
+import { PetMirror, petsBaseDir, smokePetsDir } from "./pets";
 import { cliDir, ControlHub, installCli } from "./control";
 import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, saveSession, updateConfig, workspaceFromEnv } from "./settings";
 import { dlopen, FFIType } from "bun:ffi";
@@ -60,6 +61,10 @@ const scrollback = new ScrollbackStore(smoke ? mkdtempSync(join(tmpdir(), "verte
 // Smoke runs: a made-up home folder, so the real hook script can be run against it (HOME=<it>).
 const smokeHome = smoke ? mkdtempSync(join(tmpdir(), "verterm-smoke-home-")) : null;
 if (!smoke) void removeLeftovers();
+// The desktop pet's state files (see pets.ts). Smoke runs: in the made-up home, never the user's.
+const pets = new PetMirror(smokeHome ? smokePetsDir(smokeHome) : petsBaseDir());
+pets.removeLeftovers();
+process.on("exit", () => pets.removeLeftovers());
 if (smoke) {
 	process.on("exit", () => {
 		scrollback.clear();
@@ -88,6 +93,7 @@ const server = startServer({
 	smoke,
 	demo: smoke || process.env.VERTERM_DEMO === "1",
 	smokeHome,
+	pets,
 	pickFolder,
 	openExternal: (url) => void Utils.openExternal(url),
 	// Smoke runs must not pop real notifications on the developer's desktop.
