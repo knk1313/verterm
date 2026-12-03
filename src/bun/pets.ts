@@ -122,11 +122,12 @@ export class PetMirror {
 	/** The terminal closed, or its agent is gone: an end clip, then the pet drops the file. */
 	end(key: string, why = "closed", cwd: string | null = null) {
 		const previous = this.written.get(key);
-		if (previous === undefined || previous === "end") return;
-		this.write(key, { session_id: key, state: "end", work_kind: null, then: null, state_since: this.now(), event: `verterm:${why}`, cwd });
+		if (previous !== undefined && previous !== "end") {
+			this.write(key, { session_id: key, state: "end", work_kind: null, then: null, state_since: this.now(), event: `verterm:${why}`, cwd });
+		}
 		// A closed terminal writes no more: forget it, so opening and closing tabs does not grow the map.
 		if (why === "closed") this.written.delete(key);
-		else this.written.set(key, "end");
+		else if (previous !== undefined) this.written.set(key, "end");
 	}
 
 	private write(key: string, fields: Omit<PetFile, "version" | "updated_at" | "pending_tools">): boolean {
