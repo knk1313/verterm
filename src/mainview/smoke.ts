@@ -858,9 +858,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// ConPTY turns the sequences into key events: PowerShell reads them as keys.
 			// The keys are sent once the command prints "kready42", not after a fixed
 			// time: once it runs, PSReadLine has given up the keyboard and the keys wait
-			// for ReadKey. Keys sent while PSReadLine may still be reading the command
-			// line (the runner was slow to show the prompt) can be taken by it, and
-			// ReadKey then waits for keys that never come (once in about 80 Windows runs).
+			// for ReadKey. With a fixed 800 ms, ReadKey once waited for keys until the
+			// timeout (once in about 80 Windows runs); a guess, not confirmed: the prompt
+			// was late and PSReadLine, still reading the command line, took the keys.
 			// The computed numbers keep the echoed command line from matching.
 			terminal.send(`echo "kready$(6*7)"; 1..3 | % { $k = [Console]::ReadKey($true); "key=$($k.Key)+$($k.Modifiers)" }; echo "kend$(6*7)"\r`);
 			let cancelled = false;
@@ -878,9 +878,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				throw new Error(`${message}; the terminal showed: ${screen}; output ends ${JSON.stringify(terminal.output().slice(-300))}`);
 			} finally {
 				// Left waiting in ReadKey, PowerShell would take the next checks' keys. Ctrl+C
-				// does not end ReadKey (PowerShell stops the pipeline only once it returns, so
-				// the next check's first key went to it and the rest of its command was lost),
-				// so give it keys until the loop is over, then clear what reached the prompt.
+				// alone may not end it (PowerShell stops the pipeline only once ReadKey
+				// returns; the failed run's scroll-on-output looks as if its command lost its
+				// first key that way), so give it keys until the loop is over, then clear
+				// what reached the prompt.
 				if (!read) {
 					terminal.send("xxx");
 					await until("the key reader ended after the failure", () => terminal.output().includes("kend42"), TERMINAL_WAIT_MS).catch(() => {});
