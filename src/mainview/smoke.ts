@@ -750,10 +750,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				// The marker is printed after `stty sane`, where "\n" comes out as "\r\n",
 				// so only its leading CR is matched (the echoed command has a backslash there).
 				const restored = () => terminal.output().includes(`${done}\r`);
-				await until(`raw ${what} reader`, () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS).catch((error: Error) => {
-					throw new Error(`${error.message}; the terminal shows: ${JSON.stringify(terminal.screenText().trim().split("\n").slice(-6))}`);
-				});
 				try {
+					// Inside the try: a reader that starts after this wait gave up is ended below too.
+					await until(`raw ${what} reader`, () => terminal.output().includes(`${ready}\r\n`), TERMINAL_WAIT_MS);
 					act();
 					await until(`${what} reaches the PTY`, () => terminal.output().replace(/\s/g, "").includes(`${result}${hex(sent)}_END`), TERMINAL_WAIT_MS);
 				} catch (error) {
