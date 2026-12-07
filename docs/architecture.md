@@ -25,11 +25,13 @@ src/shared/themes.ts     テーマの定義
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
 src/shared/control.ts    verterm コマンドの要求と答えの型、要求の確かめ方
+src/shared/watchdog.ts   画面の生存の知らせ（heartbeat）の型と読み方
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
   settings.ts            設定とセッションの読み書き
   scrollback.ts          ターミナルの文字の保存（~/.verterm/scrollback、本人だけが読める権限）と削除
   log.ts                 ログのファイル（~/.verterm/logs/verterm.log）と、落ちたときの記録
+  watchdog.ts            画面が応答しなくなったのを見つけ、知らせて直前のキーを記録する
   verterm-home.ts        ~/.verterm の場所、そこに置くスクリプトの書き込み、使わなくなったファイルの片付け
   server.ts              HTTP のルーティング
   roots.ts               読めるフォルダーの管理、パスがフォルダーの中かの判定、ツリーの一覧
@@ -68,6 +70,7 @@ src/mainview/            画面（WebView）
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   control.ts             verterm コマンドの要求を実行して答える
+  watchdog.ts            本体に生存を知らせ、直前のキーの種類を添える
   usage.ts               使用量のパネル
   findbar.ts             検索欄（プレビュー用のファイル内検索と、ターミナル内の検索で共有）
   overlay.ts             トースト、右クリックメニュー

@@ -5,6 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
+import { readBeat } from "../shared/watchdog";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
 import { configOverrides, MAX_SCROLLBACK_LINES, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
@@ -33,6 +34,7 @@ import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
 import { inspectCanvas, type PdfTab } from "./viewers/pdf";
 import type { Workspace, WorkspaceManager } from "./workspaces";
+import { describeKey } from "./watchdog";
 import { textScale, zoomText } from "./zoom";
 
 export interface SmokeTargets {
@@ -161,6 +163,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Whether AppKit then shows it is checked by eye only.
 		expect(dockIcon, `the Dock icon was not asked for from ${icon}`);
 		return `view loaded, workspace=${boot.root.path}; Info.plist says why the microphone is used; Dock icon asked for`;
+	});
+
+	await check("watchdog", async () => {
+		// The heartbeat that lets the main process notice a frozen window (src/bun/watchdog.ts)
+		// keeps the kind of each key, never the text typed.
+		const key = (init: KeyboardEventInit) => describeKey(new KeyboardEvent("keydown", init));
+		const kinds = [key({ key: "a", code: "KeyA" }), key({ key: "あ", code: "KeyA", isComposing: true }), key({ key: "A", code: "KeyA", shiftKey: true }), key({ key: "p", code: "KeyP", metaKey: true, shiftKey: true }), key({ key: "Enter", code: "Enter" })];
+		expect(JSON.stringify(kinds) === JSON.stringify(["文字", "IME", "文字", "Shift+Cmd+P", "Enter"]), `keys were recorded as ${JSON.stringify(kinds)}`);
+		const read = readBeat({ at: 1, visible: true, focused: true, front: "terminal", keys: [{ at: 1, key: "Enter", target: "TEXTAREA", typed: "secret" }], extra: "x" });
+		expect(read && !JSON.stringify(read).includes("secret") && !JSON.stringify(read).includes("extra") && read.keys[0]?.key === "Enter", `a beat was read as ${JSON.stringify(read)}`);
+		expect(readBeat({ at: "1" }) === null, "a malformed beat was taken");
+		// The server takes a beat (whether it judges a freeze is not checked here).
+		expect((await api.heartbeat({ at: Date.now(), visible: true, focused: true, front: "terminal", keys: [] })).ok, "the server did not take a heartbeat");
+		return `keys kept by kind only (${kinds.join(", ")}); beats read strictly; the server takes them`;
 	});
 
 	await check("startup", async () => {
