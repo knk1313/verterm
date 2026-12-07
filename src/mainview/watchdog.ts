@@ -39,8 +39,16 @@ export function startWatchdog(front: () => string) {
 		},
 		true,
 	);
+	// Before the first workspace opens there is nothing in front (and asking throws): beat anyway.
+	const inFront = () => {
+		try {
+			return front();
+		} catch {
+			return "none";
+		}
+	};
 	const beat = () => {
-		const page: PageBeat = { at: Date.now(), visible: document.visibilityState === "visible", focused: document.hasFocus(), front: front(), keys: keys.slice() };
+		const page: PageBeat = { at: Date.now(), visible: document.visibilityState === "visible", focused: document.hasFocus(), front: inFront(), keys: keys.slice() };
 		api.heartbeat(page).catch(() => {});
 	};
 	// Hidden, a page's timers are slowed: say so at once, so the silence that follows is not taken for a freeze.
