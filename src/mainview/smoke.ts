@@ -174,7 +174,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const read = readBeat({ at: 1, visible: true, focused: true, front: "terminal", keys: [{ at: 1, key: "Enter", target: "TEXTAREA", typed: "secret" }], extra: "x" });
 		expect(read && !JSON.stringify(read).includes("secret") && !JSON.stringify(read).includes("extra") && read.keys[0]?.key === "Enter", `a beat was read as ${JSON.stringify(read)}`);
 		expect(readBeat({ at: "1" }) === null, "a malformed beat was taken");
-		// The page beats: the server has taken at least one by now.
+		// The server takes a beat (whether it judges a freeze is not checked here).
 		expect((await api.heartbeat({ at: Date.now(), visible: true, focused: true, front: "terminal", keys: [] })).ok, "the server did not take a heartbeat");
 		return `keys kept by kind only (${kinds.join(", ")}); beats read strictly; the server takes them`;
 	});
