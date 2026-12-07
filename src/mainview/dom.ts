@@ -32,6 +32,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 /**
+ * The content of a .banner: the message (it wraps) and its actions (.link buttons, never wrapped).
+ * The editor, the TeX build and the resume bar all show their notices with this.
+ */
+export function bannerParts(message: Child, actions: [string, () => void][] = []): HTMLElement[] {
+	return [h("span", null, message), ...actions.map(([label, run]) => h("button.link", { type: "button", onClick: run }, label))];
+}
+
+/**
  * The app's one icon button: a 24px square (see .icon-btn) with the icon as
  * its only content. `className` adds a variant (.tab-close is smaller); `attrs`
  * passes anything else, such as aria-label or data-focus-key.

@@ -10,7 +10,7 @@ import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 import { ConflictError } from "../api";
-import { h } from "../dom";
+import { bannerParts, h } from "../dom";
 import { toast } from "../overlay";
 import { baseName } from "../paths";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
@@ -67,7 +67,7 @@ export interface FileEditorHooks {
 
 export function createFileEditor(path: string, ctx: ViewerContext, onChange: () => void, hooks: FileEditorHooks = {}): FileEditor {
 	const host = h("div.editor-host");
-	const banner = h("div.editor-banner", { hidden: true, role: "alert" });
+	const banner = h("div.banner", { hidden: true, role: "alert" });
 	const el = h("div.editor", null, banner, host);
 	const language = new Compartment();
 	let view: EditorView | null = null;
@@ -91,10 +91,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	const showBanner = (message: string, actions: [string, () => void][]) => {
 		// The banner asks the user something: an auto save queued before it must not answer for them.
 		clearTimeout(autoSave);
-		banner.replaceChildren(
-			h("span", null, message),
-			...actions.map(([label, run]) => h("button.link", { onClick: run }, label)),
-		);
+		banner.replaceChildren(...bannerParts(message, actions));
 		banner.hidden = false;
 	};
 
