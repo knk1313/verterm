@@ -1,5 +1,6 @@
 // View entry point: load the bootstrap, build the UI, wire the pieces together.
 
+import { startWatchdog } from "./watchdog";
 import type { FolderLayoutInfo, KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
 import { columnWidth, fitColumns } from "./columns";
@@ -99,6 +100,8 @@ async function main() {
 	});
 	// The `verterm` command's requests (src/bun/control.ts).
 	serveControl(workspaces);
+	// Tell the main process this page still runs, so a frozen window is noticed (src/bun/watchdog.ts).
+	startWatchdog(() => workspaces.current.layout.activeView?.kind ?? "none");
 
 	const current = () => workspaces.current;
 	const layout = () => current().layout;

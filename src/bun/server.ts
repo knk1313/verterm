@@ -37,6 +37,7 @@ import { growingLogs } from "./usage/logs";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
+import { readBeat, type PageBeat } from "../shared/watchdog";
 import { capScrollback, isScrollbackId, scrollbackEnabled, tidyScrollback, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
 import type { PetMirror } from "./pets";
@@ -74,6 +75,8 @@ export interface ServerOptions {
 	saveSession: (session: SessionState) => void;
 	/** Titles of the tabs with unsaved edits (checked before quitting). */
 	setUnsaved: (titles: string[]) => void;
+	/** The page's heartbeat (src/bun/watchdog.ts). */
+	onHeartbeat: (beat: PageBeat) => void;
 	/** The native window's title, which other apps read through the accessibility API (the view keeps it on the focused terminal's folder). */
 	windowTitle: { get: () => string; set: (title: string) => void };
 	/** The panes and tabs last used in a folder, and the hook that records them. */
@@ -476,6 +479,14 @@ export function startServer(options: ServerOptions) {
 				if (!isPost) return fail(405, "method not allowed");
 				const body = (await request.json()) as { id?: unknown; reply?: unknown } | null;
 				return json({ taken: options.control.reply(body?.id, body?.reply) });
+			}
+
+			case "/api/heartbeat": {
+				if (!isPost) return fail(405, "method not allowed");
+				const beat = readBeat(await request.json().catch(() => null));
+				if (!beat) return fail(400, "bad beat");
+				options.onHeartbeat(beat);
+				return json({ ok: true });
 			}
 
 			case "/api/unsaved": {

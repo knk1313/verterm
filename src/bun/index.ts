@@ -9,6 +9,7 @@ import { version } from "../../package.json";
 import { installApplicationMenu } from "./menu";
 import { setDockIcon } from "./dock-icon";
 import { installQuitGuard, setUnsaved } from "./quit-guard";
+import { Watchdog } from "./watchdog";
 import { installAgentHook } from "./agent-hooks";
 import { initLog } from "./log";
 import { removeLeftovers, VERTERM_HOME } from "./verterm-home";
@@ -78,6 +79,11 @@ if (smoke) {
 	}
 }
 
+// Notices a frozen window (src/bun/watchdog.ts). Not in smoke runs: their window
+// is often behind others, where WebKit slows the page's timers.
+const watchdog = new Watchdog();
+if (!smoke) watchdog.start();
+
 const server = startServer({
 	config,
 	defaults: defaultConfig(),
@@ -115,6 +121,7 @@ const server = startServer({
 		if (!smoke && !workspaceFromEnv) saveSession(session);
 	},
 	setUnsaved,
+	onHeartbeat: (beat) => watchdog.beat(beat),
 	// Called only by the view, which mainWindow (created below) loads.
 	windowTitle: { get: () => mainWindow.title, set: (title) => mainWindow.setTitle(title) },
 	// Reached only through /api/smoke/window-size, which the server answers in smoke runs alone.

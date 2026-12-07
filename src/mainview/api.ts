@@ -1,3 +1,4 @@
+import type { PageBeat } from "../shared/watchdog";
 import type {
 	ClientBootstrap,
 	FileStat,
@@ -153,6 +154,8 @@ export const api = {
 	trustFolderLayout: async (rootId: string, hash: string) => (await request<{ trusted: boolean }>("/api/folder-layout/trust", {}, post({ root: rootId, hash }))).trusted,
 	saveFolderLayout: (rootId: string, target: FolderLayoutSource, layout: FolderLayoutSpec) =>
 		request<{ ok: true }>("/api/folder-layout/save", {}, post({ root: rootId, target, layout })),
+	/** The page's heartbeat (src/mainview/watchdog.ts). */
+	heartbeat: (beat: PageBeat) => request<{ ok: boolean }>("/api/heartbeat", {}, post(beat)),
 	/** The `verterm` command's next request (a long poll: null after a while without one). */
 	controlNext: () => request<{ id: number; request: ControlRequest } | null>("/api/control/next"),
 	controlReply: (id: number, reply: ControlReply) => request<{ taken: boolean }>("/api/control/reply", {}, post({ id, reply })),
