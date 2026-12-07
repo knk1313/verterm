@@ -60,7 +60,7 @@ export interface TexBuild {
 }
 
 export function createTexBuild(path: string, view: TabView, editor: FileEditor, ctx: ViewerContext): TexBuild {
-	const banner = h("div.editor-banner.tex-banner", { hidden: true, role: "status" });
+	const banner = h("div.banner.tex-banner", { hidden: true, role: "status" });
 	/** The PDF has been opened beside once already (if it is closed afterwards, it stays closed). */
 	let opened = false;
 	/** The warnings in the banner, so the same ones are not put up again after every save. */

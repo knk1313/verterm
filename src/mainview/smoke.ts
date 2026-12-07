@@ -1704,7 +1704,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Stand in for Claude Code (a shell function shadows the command), then resume.
 			view.send("claude() { echo \"RESUMED[$*]\"; }\r");
 			await sleep(500);
-			bar.querySelector<HTMLButtonElement>(".terminal-resume-go")!.click();
+			bar.querySelector<HTMLButtonElement>(".banner > .link")!.click();
 			await until("the resume command ran", () => (view.output().includes(`RESUMED[--resume ${id}]`) ? true : null));
 			expect(!barOf(view) && !savedTab(view).resume, "the bar or the saved session stayed after resuming");
 
@@ -1714,7 +1714,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await withTimeout(third.whenReady, 30_000, "third terminal ready");
 			const codexBar = await until("Codex's resume bar", () => barOf(third));
 			expect(codexBar.textContent?.includes("前回の Codex の会話"), `the bar says ${JSON.stringify(codexBar.textContent)}`);
-			codexBar.querySelector<HTMLButtonElement>(".terminal-resume-close")!.click();
+			codexBar.querySelector<HTMLButtonElement>(".terminal-resume .icon-btn")!.click();
 			expect(!barOf(third) && !savedTab(third).resume, "the bar or the saved session stayed after dismissing");
 			for (const bad of [{ agent: "claude", id: "x; rm -rf ~" }, { agent: "aider", id }]) {
 				const workspace = open(restoredWith(bad));
@@ -2174,7 +2174,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const readBack = async () => new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
 		const editorText = () => view.el.querySelector(".cm-content")?.textContent ?? "";
 		const notice = (words: string) => {
-			const el = view.el.querySelector<HTMLElement>(".editor-banner");
+			const el = view.el.querySelector<HTMLElement>(".banner");
 			return el && !el.hidden && el.textContent?.includes(words) ? el : null;
 		};
 		const stale = await files.writeText("smoke-edit.md", "x", 1).then(() => null, (error: unknown) => error);
@@ -2190,7 +2190,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await view.save?.();
 		expect(notice("保存できません"), "saving over an outside change did not ask first");
 		// The banner's buttons stay on one line however narrow the pane is: the message wraps instead.
-		// notice() returns the .editor-banner itself, so the width narrows the whole bar.
+		// notice() returns the .banner itself, so the width narrows the whole bar.
 		const conflictBanner = notice("保存できません")!;
 		conflictBanner.style.width = "280px";
 		const buttons = [...conflictBanner.querySelectorAll<HTMLButtonElement>("button")];
@@ -2207,7 +2207,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect((await readBack()) === `${text}outside\n`, "saving wrote over the outside change");
 		expect(view.dirty === true, "the refused save cleared the unsaved state");
 		const reloadButton = () =>
-			[...view.el.querySelectorAll<HTMLButtonElement>(".editor-banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
+			[...view.el.querySelectorAll<HTMLButtonElement>(".banner button")].find((button) => button.textContent === "ディスクの内容を読み込む");
 		reloadButton()?.click();
 		await until("reloaded from disk", () => view.dirty === false && editorText().includes("outside"), 15_000);
 		// A save that fails on a tab out of sight (its banner cannot be seen) also says so in a toast.
@@ -2263,7 +2263,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// also while the preview (which hides the editor) is showing.
 		await files.fs({ op: "move", path: "smoke-edit.md", to: "smoke-moved.md" });
 		const banner = await until("missing-file notice", () => {
-			const el = view.el.querySelector<HTMLElement>(".editor-banner");
+			const el = view.el.querySelector<HTMLElement>(".banner");
 			return el && !el.hidden ? el : null;
 		}, 15_000);
 		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);

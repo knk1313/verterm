@@ -10,7 +10,7 @@ import { init, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
-import { h } from "./dom";
+import { bannerParts, h, iconButton } from "./dom";
 import { terminalKey } from "./keys";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
@@ -432,14 +432,14 @@ export function createTerminalTab(
 						if (pendingResume && resumeMode === "auto") resume();
 						else if (pendingResume && !resumeBar) {
 							const session = pendingResume;
-							const button = h("button.primary.terminal-resume-go", { type: "button" }, "再開する");
-							const close = h("button.terminal-resume-close", { type: "button", "aria-label": "再開しない", title: "再開しない", html: icons.close });
-							button.addEventListener("click", resume);
-							close.addEventListener("click", () => {
+							const close = iconButton(icons.close, "再開しない", () => {
 								dropResume();
 								input?.focus();
-							});
-							resumeBar = h("div.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, h("span.terminal-resume-text", { title: resumeCommand(session) }, `前回の ${RESUME_NAMES[session.agent]} の会話`), button, close);
+							}, { attrs: { "aria-label": "再開しない" } });
+							const [text, ...actions] = bannerParts(`前回の ${RESUME_NAMES[session.agent]} の会話`, [["再開する", resume]]);
+							// The command shows on the message only, not on the buttons next to it.
+							text!.title = resumeCommand(session);
+							resumeBar = h("div.banner.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, text, ...actions, close);
 							el.append(resumeBar);
 						}
 						// The grid may have been resized while the socket was connecting.
