@@ -436,7 +436,10 @@ export function createTerminalTab(
 								dropResume();
 								input?.focus();
 							}, { attrs: { "aria-label": "再開しない" } });
-							resumeBar = h("div.banner.terminal-resume", { role: "group", "aria-label": "前回の会話の再開", title: resumeCommand(session) }, ...bannerParts(`前回の ${RESUME_NAMES[session.agent]} の会話`, [["再開する", resume]]), close);
+							const [text, ...actions] = bannerParts(`前回の ${RESUME_NAMES[session.agent]} の会話`, [["再開する", resume]]);
+							// The command shows on the message only, not on the buttons next to it.
+							text!.title = resumeCommand(session);
+							resumeBar = h("div.banner.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, text, ...actions, close);
 							el.append(resumeBar);
 						}
 						// The grid may have been resized while the socket was connecting.
