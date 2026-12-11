@@ -2827,7 +2827,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			return list.length > 0 ? list : null;
 		}, 10_000);
 		expect(commitRows[0]!.querySelector("svg.git-graph-rail"), "commit row has no graph rail");
-		// Find a commit that touched a file under samples/ (or expand the first one to check the UI).
+		// Refs parsed from --decorate=full never leak raw refs/ prefixes and keep slash-named local branches out of "remote".
+		const history = await files.gitLog(200, 0);
+		const allRefs = history.commits.flatMap((commit) => commit.refs);
+		expect(allRefs.every((ref) => !ref.name.startsWith("refs/")), `unstripped ref names: ${JSON.stringify(allRefs)}`);
+		// Expand the top commit (including merge commits on CI via --first-parent) and capture the graph UI.
 		const topHash = commitRows[0]!.dataset.commit!;
 		commitRows[0]!.click();
 		const expandedFiles = await until("commit expanded", () => {
@@ -2838,10 +2842,26 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await shot("git-graph");
 		const outsideCommitDiff = await files.gitCommitDiff(topHash, isWindows ? "C:\\Windows\\win.ini" : "/etc/hosts");
 		expect(outsideCommitDiff === "", `commit diff outside workspace returned ${outsideCommitDiff.length} chars`);
-		if (expandedFiles.length > 0) {
-			expandedFiles[0]!.click();
-			await until("commit diff tab opens", () => layout.activeView?.kind === "diff" && layout.activeView.title.includes("("), 10_000);
+		// Always verify opening a commit diff tab: prefer a text file so unified diff rows appear.
+		const textFile = expandedFiles.find((btn) => /\.(md|py|txt|ts|js|json|svg)$/i.test(btn.dataset.path ?? ""));
+		if (textFile) {
+			textFile.click();
+			await until("commit diff tab opens", () => layout.activeView?.kind === "diff" && layout.activeView.el.querySelectorAll(".diff-row").length > 0, 10_000);
 			closeFront();
+		} else {
+			let verifiedCommitDiff = false;
+			for (const commit of history.commits) {
+				const touched = await files.gitCommitFiles(commit.hash);
+				const pick = touched.find((file) => /\.(md|py|txt|ts|js|json|svg)$/i.test(file.path));
+				if (!pick) continue;
+				const openedCommit = workspaces.openCommitDiff(first, commit.hash, commit.shortHash, pick.path);
+				await withTimeout(openedCommit.loaded, 20_000, "commit diff");
+				expect(openedCommit.view.el.querySelectorAll(".diff-row").length > 0, `commit diff for ${commit.shortHash}:${pick.path} had no rows`);
+				closeFront();
+				verifiedCommitDiff = true;
+				break;
+			}
+			expect(verifiedCommitDiff, "could not find any commit touching a text file in samples/ to verify commit diff");
 		}
 		// Collapse back so the graph stays tidy for later checks.
 		document.querySelector<HTMLButtonElement>(`#panel-host .git-commit[data-commit="${topHash}"]`)?.click();

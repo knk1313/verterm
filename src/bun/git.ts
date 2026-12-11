@@ -137,7 +137,8 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
 
-function parseRefs(raw: string): GitRef[] {
+/** Parse git's `%D` output with `--decorate=full` so local branches containing "/" are never mistaken for remotes. */
+export function parseRefs(raw: string): GitRef[] {
 	if (!raw.trim()) return [];
 	const refs: GitRef[] = [];
 	for (const item of raw.split(",")) {
@@ -145,7 +146,7 @@ function parseRefs(raw: string): GitRef[] {
 		if (!token) continue;
 		const headArrow = /^HEAD -> (.+)$/.exec(token);
 		if (headArrow) {
-			refs.push({ name: headArrow[1]!, kind: "head" });
+			refs.push({ name: headArrow[1]!.replace(/^refs\/heads\//, ""), kind: "head" });
 			continue;
 		}
 		if (token === "HEAD") {
@@ -153,18 +154,30 @@ function parseRefs(raw: string): GitRef[] {
 			continue;
 		}
 		if (token.startsWith("tag: ")) {
-			refs.push({ name: token.slice(5), kind: "tag" });
+			refs.push({ name: token.slice(5).replace(/^refs\/tags\//, ""), kind: "tag" });
 			continue;
 		}
-		// Skip symbolic remote HEAD pointers such as "origin/HEAD".
-		if (/\/HEAD$/.test(token)) continue;
-		if (token.includes("/")) refs.push({ name: token, kind: "remote" });
-		else refs.push({ name: token, kind: "branch" });
+		if (token.startsWith("refs/heads/")) {
+			refs.push({ name: token.slice("refs/heads/".length), kind: "branch" });
+			continue;
+		}
+		if (token.startsWith("refs/remotes/")) {
+			const name = token.slice("refs/remotes/".length);
+			// Skip symbolic remote HEAD pointers such as "origin/HEAD".
+			if (/^[^/]+\/HEAD$/.test(name)) continue;
+			refs.push({ name, kind: "remote" });
+			continue;
+		}
+		if (token.startsWith("refs/tags/")) {
+			refs.push({ name: token.slice("refs/tags/".length), kind: "tag" });
+			continue;
+		}
+		if (!/\/HEAD$/.test(token)) refs.push({ name: token, kind: "branch" });
 	}
 	return refs;
 }
 
-/** Commit history across branches, in topological order for a commit graph. */
+/** Commit history across branches, in date order for a commit graph. */
 export async function gitLog(root: string, limit = 50, skip = 0): Promise<GitHistory> {
 	if (!findGitRepo(root)) return { repo: false, commits: [], hasMore: false };
 	const safeLimit = Math.min(200, Math.max(1, Math.floor(limit) || 50));
@@ -173,7 +186,7 @@ export async function gitLog(root: string, limit = 50, skip = 0): Promise<GitHis
 		"log",
 		"--all",
 		"--date-order",
-		"--decorate=short",
+		"--decorate=full",
 		"--max-count",
 		String(safeLimit + 1),
 		"--skip",
@@ -208,11 +221,11 @@ function mapTreeStatus(code: string): GitFileStatus["status"] {
 	return "M";
 }
 
-/** Files changed by a single commit (handles root commits and renames). */
+/** Files changed by a single commit (handles root commits, merges via first-parent, and renames). */
 export async function gitCommitFiles(root: string, commit: string): Promise<GitCommitFile[]> {
 	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return [];
 	const [tree, prefixOut] = await Promise.all([
-		runGit(root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--root", "-M", commit]),
+		runGit(root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--root", "-m", "--first-parent", "-M", commit]),
 		runGit(root, ["rev-parse", "--show-prefix"]),
 	]);
 	if (!tree.ok) return [];
@@ -242,12 +255,12 @@ export async function gitCommitFiles(root: string, commit: string): Promise<GitC
 	return files;
 }
 
-/** Unified diff of one file as changed by a specific commit. */
+/** Unified diff of one file as changed by a specific commit (first-parent diff for merges). */
 export async function gitCommitDiff(root: string, commit: string, path: string): Promise<string> {
 	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return "";
 	const full = resolve(root, path);
 	if (full === root || !isInside(root, full)) return "";
-	return (await runGit(root, ["show", "--format=", "--no-color", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
+	return (await runGit(root, ["show", "--format=", "--no-color", "-m", "--first-parent", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
 }
 
 const PR_TTL_MS = 60_000;

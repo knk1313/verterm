@@ -208,7 +208,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		if (next === "git") {
 			git.render(manager.current.git, manager.current.gitFailed, manager.current.files); // what we know now; the refresh redraws it
 			void manager.refreshGit(manager.current);
-			void git.refreshHistory(false, manager.current.files);
+			void git.refreshHistory(true, manager.current.files);
 		}
 	};
 	for (const [name, id, icon, title] of tabs) {

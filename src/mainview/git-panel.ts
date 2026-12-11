@@ -1,7 +1,7 @@
 // Sidebar panel: uncommitted changes against HEAD and a collapsible commit
 // graph (Graph) whose commits expand to show their changed files and diffs.
 
-import { type GitCommit, type GitCommitFile, type GitStatus, gitStatusLabel } from "../shared/config";
+import { type GitCommit, type GitCommitFile, type GitStatus, gitStatusLabel, sameJson } from "../shared/config";
 import type { RootApi } from "./api";
 import { h, iconButton } from "./dom";
 import { computeGraphLayout, renderContinuationRail, renderGraphRail } from "./git-graph";
@@ -51,6 +51,7 @@ export class GitPanel {
 
 	private files: RootApi | null = null;
 	private historyRootId: string | null = null;
+	private lastStatusKey = "";
 	private commits: GitCommit[] = [];
 	private hasMore = false;
 	private loadingHistory = false;
@@ -130,8 +131,11 @@ export class GitPanel {
 		if (focusedPath !== undefined) {
 			[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
 		}
-		if (status?.repo && this.graphOpen && !this.historyLoaded && !this.loadingHistory && this.files) {
-			void this.refreshHistory(false);
+		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
+		const statusChanged = statusKey !== this.lastStatusKey;
+		this.lastStatusKey = statusKey;
+		if (status?.repo && this.graphOpen && this.files && (!this.historyLoaded || statusChanged)) {
+			void this.refreshHistory(statusChanged);
 		}
 	}
 
@@ -144,33 +148,41 @@ export class GitPanel {
 			this.resetHistory(target.id);
 		}
 		if (!force && (this.loadingHistory || this.historyLoaded)) return;
+		if (this.loadingHistory) return;
 		const token = ++this.loadToken;
 		this.loadingHistory = true;
 		this.historyFailed = false;
 		this.graphRefreshBtn.classList.add("busy");
+		const hadLoaded = this.historyLoaded;
+		const limit = Math.max(LOG_PAGE, Math.min(200, this.commits.length));
 		if (this.commits.length === 0) this.drawGraph();
+		let changed = !hadLoaded;
 		try {
-			const history = await target.gitLog(LOG_PAGE, 0);
+			const history = await target.gitLog(limit, 0);
 			if (token !== this.loadToken) return;
-			this.commits = history.commits;
-			this.hasMore = history.hasMore;
+			if (!hadLoaded || history.hasMore !== this.hasMore || !sameJson(history.commits, this.commits)) {
+				this.commits = history.commits;
+				this.hasMore = history.hasMore;
+				changed = true;
+				// Drop cached file lists for commits no longer in view after a reset/rebase.
+				const present = new Set(this.commits.map((commit) => commit.hash));
+				for (const hash of [...this.expanded]) {
+					if (!present.has(hash)) this.expanded.delete(hash);
+				}
+				for (const hash of [...this.commitFiles.keys()]) {
+					if (!present.has(hash)) this.commitFiles.delete(hash);
+				}
+			}
 			this.historyLoaded = true;
-			// Drop cached file lists for commits no longer in view after a reset/rebase.
-			const present = new Set(this.commits.map((commit) => commit.hash));
-			for (const hash of [...this.expanded]) {
-				if (!present.has(hash)) this.expanded.delete(hash);
-			}
-			for (const hash of [...this.commitFiles.keys()]) {
-				if (!present.has(hash)) this.commitFiles.delete(hash);
-			}
 		} catch {
 			if (token !== this.loadToken) return;
 			this.historyFailed = true;
+			changed = true;
 		} finally {
 			if (token === this.loadToken) {
 				this.loadingHistory = false;
 				this.graphRefreshBtn.classList.remove("busy");
-				this.drawGraph();
+				if (changed) this.drawGraph();
 			}
 		}
 	}
@@ -229,6 +241,7 @@ export class GitPanel {
 	private resetHistory(rootId: string) {
 		this.loadToken++;
 		this.historyRootId = rootId;
+		this.lastStatusKey = "";
 		this.commits = [];
 		this.hasMore = false;
 		this.loadingHistory = false;
