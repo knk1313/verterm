@@ -15,6 +15,27 @@ export interface GitHost {
 }
 
 const LOG_PAGE = 50;
+const SPLIT_STORAGE_KEY = "verterm.gitSplitRatio";
+const MIN_SPLIT_RATIO = 0.15;
+const MAX_SPLIT_RATIO = 0.85;
+
+function loadSplitRatio(): number {
+	try {
+		const saved = Number(localStorage.getItem(SPLIT_STORAGE_KEY));
+		if (Number.isFinite(saved) && saved >= MIN_SPLIT_RATIO && saved <= MAX_SPLIT_RATIO) return saved;
+	} catch {
+		// ignore storage errors
+	}
+	return 0.5;
+}
+
+function saveSplitRatio(ratio: number) {
+	try {
+		localStorage.setItem(SPLIT_STORAGE_KEY, ratio.toFixed(3));
+	} catch {
+		// ignore storage errors
+	}
+}
 
 function formatCommitDate(timestamp: number): string {
 	if (!timestamp) return "";
@@ -42,12 +63,14 @@ export class GitPanel {
 	private changesSection: HTMLElement;
 	private changesCount = h("span.badge");
 	private changesBody = h("div.git-section-body");
+	private splitResizer: HTMLElement;
 	private graphSection: HTMLElement;
 	private graphBody = h("div.git-section-body");
 	private graphRefreshBtn: HTMLButtonElement;
 
 	private changesOpen = true;
 	private graphOpen = true;
+	private splitRatio = loadSplitRatio();
 
 	private files: RootApi | null = null;
 	private historyRootId: string | null = null;
@@ -58,6 +81,8 @@ export class GitPanel {
 	private pendingHistoryRefresh = false;
 	private historyFailed = false;
 	private historyLoaded = false;
+	/** Incremented only when switching workspace roots so background refreshes never discard expanded file loads. */
+	private rootGen = 0;
 	private loadToken = 0;
 
 	private expanded = new Set<string>();
@@ -75,13 +100,23 @@ export class GitPanel {
 					this.changesOpen = !this.changesOpen;
 					this.changesSection.classList.toggle("collapsed", !this.changesOpen);
 					changesToggle.setAttribute("aria-expanded", String(this.changesOpen));
+					this.applySplit();
 				},
 			},
 			changesChevron,
 			h("span.git-section-title", null, "変更"),
 			this.changesCount,
 		);
-		this.changesSection = h("div.git-section", null, h("div.git-section-head", null, changesToggle), this.changesBody);
+		this.changesSection = h("div.git-section.git-changes-section", null, h("div.git-section-head", null, changesToggle), this.changesBody);
+
+		this.splitResizer = h("div.resizer.horizontal.git-split-resizer", {
+			role: "separator",
+			tabindex: "0",
+			"aria-orientation": "horizontal",
+			"aria-label": "変更とGraphの高さ",
+			title: "ドラッグで高さを調整（ダブルクリックで50/50に戻す）",
+		});
+		this.attachSplitResize();
 
 		const graphChevron = h("span.git-section-chevron", { html: icons.chevron, "aria-hidden": "true" });
 		const graphToggle = h(
@@ -93,6 +128,7 @@ export class GitPanel {
 					this.graphOpen = !this.graphOpen;
 					this.graphSection.classList.toggle("collapsed", !this.graphOpen);
 					graphToggle.setAttribute("aria-expanded", String(this.graphOpen));
+					this.applySplit();
 					if (this.graphOpen && !this.historyLoaded && this.files) void this.refreshHistory(true);
 				},
 			},
@@ -102,10 +138,12 @@ export class GitPanel {
 		this.graphRefreshBtn = iconButton(icons.refresh, "履歴を更新", () => void this.refreshHistory(true));
 		this.graphSection = h("div.git-section.git-graph-section", null, h("div.git-section-head", null, graphToggle, this.graphRefreshBtn), this.graphBody);
 
-		this.el.append(this.emptyEl, this.changesSection, this.graphSection);
+		this.el.append(this.emptyEl, this.changesSection, this.splitResizer, this.graphSection);
 		this.emptyEl.hidden = true;
 		this.changesSection.hidden = true;
+		this.splitResizer.hidden = true;
 		this.graphSection.hidden = true;
+		this.applySplit();
 
 		// ArrowUp / ArrowDown walk every visible row across both sections.
 		this.el.addEventListener("keydown", (event) => {
@@ -196,14 +234,75 @@ export class GitPanel {
 		}
 	}
 
+	private attachSplitResize() {
+		const resizer = this.splitResizer;
+		resizer.addEventListener("dblclick", () => {
+			this.splitRatio = 0.5;
+			saveSplitRatio(this.splitRatio);
+			this.applySplit();
+		});
+		resizer.addEventListener("keydown", (event) => {
+			if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+			event.preventDefault();
+			const step = event.shiftKey ? 0.1 : 0.05;
+			this.splitRatio = Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, this.splitRatio + (event.key === "ArrowDown" ? step : -step)));
+			saveSplitRatio(this.splitRatio);
+			this.applySplit();
+		});
+		resizer.addEventListener("mousedown", (down) => {
+			if (down.button !== 0 || !this.changesOpen || !this.graphOpen) return;
+			down.preventDefault();
+			const rect = this.el.getBoundingClientRect();
+			if (rect.height <= 0) return;
+			resizer.classList.add("dragging");
+			document.body.style.cursor = "row-resize";
+			document.body.style.userSelect = "none";
+			const onMove = (move: MouseEvent) => {
+				const raw = (move.clientY - rect.top) / rect.height;
+				this.splitRatio = Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, raw));
+				this.applySplit();
+			};
+			const onUp = () => {
+				resizer.classList.remove("dragging");
+				document.body.style.cursor = "";
+				document.body.style.userSelect = "";
+				saveSplitRatio(this.splitRatio);
+				window.removeEventListener("mousemove", onMove);
+				window.removeEventListener("mouseup", onUp);
+			};
+			window.addEventListener("mousemove", onMove);
+			window.addEventListener("mouseup", onUp);
+		});
+	}
+
+	private applySplit() {
+		const bothVisible = !this.changesSection.hidden && !this.graphSection.hidden;
+		const bothOpen = bothVisible && this.changesOpen && this.graphOpen;
+		this.splitResizer.hidden = !bothOpen;
+		this.splitResizer.setAttribute("aria-valuenow", String(Math.round(this.splitRatio * 100)));
+		if (bothOpen) {
+			this.changesSection.style.flex = `0 0 calc(${(this.splitRatio * 100).toFixed(2)}% - 1px)`;
+			this.graphSection.style.flex = "1 1 0";
+		} else if (this.changesOpen) {
+			this.changesSection.style.flex = "1 1 0";
+			this.graphSection.style.flex = "0 0 auto";
+		} else if (this.graphOpen) {
+			this.changesSection.style.flex = "0 0 auto";
+			this.graphSection.style.flex = "1 1 0";
+		} else {
+			this.changesSection.style.flex = "0 0 auto";
+			this.graphSection.style.flex = "0 0 auto";
+		}
+	}
+
 	private async loadMore() {
 		if (!this.files || this.loadingHistory || !this.hasMore) return;
-		const token = this.loadToken;
+		const gen = this.rootGen;
 		this.loadingHistory = true;
 		this.drawGraph();
 		try {
 			const next = await this.files.gitLog(LOG_PAGE, this.commits.length);
-			if (token !== this.loadToken) return;
+			if (gen !== this.rootGen) return;
 			const seen = new Set(this.commits.map((commit) => commit.hash));
 			for (const commit of next.commits) {
 				if (!seen.has(commit.hash)) this.commits.push(commit);
@@ -212,7 +311,7 @@ export class GitPanel {
 		} catch {
 			// Keep already loaded commits visible.
 		} finally {
-			if (token === this.loadToken) {
+			if (gen === this.rootGen) {
 				this.loadingHistory = false;
 				this.drawGraph();
 				if (this.pendingHistoryRefresh) {
@@ -232,19 +331,19 @@ export class GitPanel {
 		}
 		this.expanded.add(hash);
 		if (!this.commitFiles.has(hash) && this.files && !this.loadingCommit.has(hash)) {
-			const token = this.loadToken;
+			const gen = this.rootGen;
 			this.loadingCommit.add(hash);
 			this.drawGraph(hash);
 			try {
 				const list = await this.files.gitCommitFiles(hash);
-				if (token !== this.loadToken) return;
+				if (gen !== this.rootGen) return;
 				this.commitFiles.set(hash, list);
 			} catch {
-				if (token !== this.loadToken) return;
+				if (gen !== this.rootGen) return;
 				this.commitFiles.set(hash, []);
 			} finally {
 				this.loadingCommit.delete(hash);
-				if (token === this.loadToken) this.drawGraph(hash);
+				if (gen === this.rootGen) this.drawGraph(hash);
 			}
 			return;
 		}
@@ -252,6 +351,7 @@ export class GitPanel {
 	}
 
 	private resetHistory(rootId: string) {
+		this.rootGen++;
 		this.loadToken++;
 		this.historyRootId = rootId;
 		this.lastStatusKey = "";
@@ -273,6 +373,7 @@ export class GitPanel {
 			this.emptyEl.hidden = false;
 			this.changesSection.hidden = true;
 			this.graphSection.hidden = true;
+			this.applySplit();
 			return;
 		}
 		if (!status.repo) {
@@ -280,11 +381,13 @@ export class GitPanel {
 			this.emptyEl.hidden = false;
 			this.changesSection.hidden = true;
 			this.graphSection.hidden = true;
+			this.applySplit();
 			return;
 		}
 		this.emptyEl.hidden = true;
 		this.changesSection.hidden = false;
 		this.graphSection.hidden = false;
+		this.applySplit();
 		this.changesCount.textContent = String(status.files.length);
 		this.changesCount.hidden = status.files.length === 0;
 
@@ -348,20 +451,27 @@ export class GitPanel {
 			const remoteRefs = commit.refs.filter((ref) => ref.kind === "remote");
 			const tagRefs = commit.refs.filter((ref) => ref.kind === "tag");
 
-			// Collapse matching remote branch (e.g. origin/main next to main) into a compact cloud pill.
+			const laneClass = `git-lane-${graphRow.color}`;
+			// Collapse matching remote branch (e.g. origin/main next to main) into a compact cloud chip.
 			const localNames = new Set([headRef?.name, ...localBranches.map((ref) => ref.name)].filter(Boolean));
 			const badges: HTMLElement[] = [];
-			if (headRef) badges.push(h("span.git-ref.head", { title: `HEAD -> ${headRef.name}` }, headRef.name));
-			for (const ref of localBranches) badges.push(h("span.git-ref.branch", { title: ref.name }, ref.name));
+			if (headRef) {
+				badges.push(h(`span.git-ref.head.${laneClass}`, { title: `HEAD -> ${headRef.name}` }, h("span.git-ref-check", null, "✓"), h("span.git-ref-label", null, headRef.name)));
+			}
+			for (const ref of localBranches) {
+				badges.push(h(`span.git-ref.branch.${laneClass}`, { title: ref.name }, h("span.git-ref-label", null, ref.name)));
+			}
 			for (const ref of remoteRefs) {
 				const short = ref.name.slice(ref.name.indexOf("/") + 1);
 				if (localNames.has(short)) {
-					badges.push(h("span.git-ref.remote.icon-only", { title: ref.name, html: icons.cloud }));
+					badges.push(h(`span.git-ref.remote.icon-only.${laneClass}`, { title: ref.name, html: icons.cloud }));
 				} else {
-					badges.push(h("span.git-ref.remote", { title: ref.name }, h("span.git-ref-icon", { html: icons.cloud }), ref.name));
+					badges.push(h(`span.git-ref.remote.${laneClass}`, { title: ref.name }, h("span.git-ref-icon", { html: icons.cloud }), h("span.git-ref-label", null, ref.name)));
 				}
 			}
-			for (const ref of tagRefs) badges.push(h("span.git-ref.tag", { title: `tag: ${ref.name}` }, ref.name));
+			for (const ref of tagRefs) {
+				badges.push(h("span.git-ref.tag", { title: `tag: ${ref.name}` }, h("span.git-ref-label", null, ref.name)));
+			}
 
 			const rowEl = h(
 				`button.git-commit${isHead ? ".head" : ""}${isExpanded ? ".expanded" : ""}`,
@@ -371,9 +481,9 @@ export class GitPanel {
 					"aria-expanded": String(isExpanded),
 					title: tooltip,
 				},
-				renderGraphRail(graphRow, layout.maxCols, isHead),
-				h("span.git-commit-subject", null, commit.subject || commit.shortHash),
+				renderGraphRail(graphRow, isHead),
 				badges.length > 0 ? h("span.git-refs", null, ...badges) : null,
+				h("span.git-commit-subject", null, commit.subject || commit.shortHash),
 			);
 			rowEl.addEventListener("click", () => void this.toggleCommit(commit));
 			nodes.push(rowEl);
@@ -384,7 +494,7 @@ export class GitPanel {
 						h(
 							"div.git-commit-meta",
 							null,
-							renderContinuationRail(graphRow, layout.maxCols),
+							renderContinuationRail(graphRow),
 							h("span.git-commit-note", null, "読み込み中…"),
 						),
 					);
@@ -395,7 +505,7 @@ export class GitPanel {
 							h(
 								"div.git-commit-meta",
 								null,
-								renderContinuationRail(graphRow, layout.maxCols),
+								renderContinuationRail(graphRow),
 								h("span.git-commit-note", null, "変更されたファイルはありません"),
 							),
 						);
@@ -409,7 +519,7 @@ export class GitPanel {
 									"data-path": file.path,
 									title: `${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} — ${gitStatusLabel(file.status)} (${commit.shortHash})`,
 								},
-								renderContinuationRail(graphRow, layout.maxCols),
+								renderContinuationRail(graphRow),
 								h("span.tree-icon", { html: iconFor(file.path) }),
 								h("span.git-name", null, baseName(file.path)),
 								h("span.git-dir", null, dirName(file.path)),

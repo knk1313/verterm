@@ -325,11 +325,15 @@ body.mac .titlebar { height: 38px; }
 .search-text mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--text-strong); border-radius: var(--radius-sm); }
 .git-row { cursor: pointer; }
 .git-status { flex: none; width: 14px; text-align: center; font: 600 var(--font-xs) var(--mono); text-decoration: none !important; }
-.git-panel { display: flex; flex-direction: column; }
-.git-section { display: flex; flex-direction: column; }
-.git-section + .git-section { border-top: 1px solid var(--border); }
+.git-panel { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; min-height: 0; }
+.git-panel[hidden], .git-section[hidden], .git-split-resizer[hidden] { display: none; }
+.git-section { display: flex; flex-direction: column; min-height: 54px; overflow: hidden; }
+.git-section.collapsed { min-height: 0; }
 .git-section.collapsed .git-section-body { display: none; }
-.git-section-head { display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 6px 0 8px; color: var(--text-muted); font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.git-section-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: var(--space-2); }
+.git-section-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 26px; padding: 0 6px 0 8px; color: var(--text-muted); font-size: var(--font-xs); font-weight: 600; letter-spacing: 0.04em; background: var(--surface); border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.git-section.collapsed .git-section-head { border-bottom-color: transparent; }
+.git-section + .git-section { border-top: 1px solid var(--border); }
 .git-section-head .icon-btn { width: 20px; height: 20px; }
 .git-section-head .icon-btn.busy svg { animation: spin 0.8s linear infinite; }
 .git-section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; height: 100%; padding: 0 2px; border: 0; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
@@ -339,32 +343,33 @@ body.mac .titlebar { height: 38px; }
 .git-section.collapsed .git-section-chevron { transform: none; }
 .git-section-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-empty-inline { padding: 6px 12px 10px; font-size: var(--font-sm); color: var(--text-muted); }
-.git-commit, .git-commit-file { width: 100%; margin: 0; border: 0; background: transparent; text-align: left; display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 6px; white-space: nowrap; cursor: pointer; color: var(--text); }
+.git-commit, .git-commit-file { width: 100%; margin: 0; border: 0; background: transparent; text-align: left; display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px 0 4px; white-space: nowrap; cursor: pointer; color: var(--text); overflow: hidden; }
 .git-commit:hover, .git-commit-file:hover { background: var(--hover); }
 .git-commit.expanded { background: color-mix(in srgb, var(--hover) 70%, transparent); }
 .git-commit.head .git-commit-subject { color: var(--text-strong); font-weight: 600; }
-.git-commit-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-sm); }
-.git-commit-meta { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 6px; }
+.git-commit-subject { flex: 1 1 60px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-sm); color: var(--text-soft); }
+.git-commit:hover .git-commit-subject { color: var(--text); }
+.git-commit-meta { display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px 0 4px; }
 .git-commit-note { font-size: var(--font-xs); color: var(--text-muted); }
 .git-graph-rail { flex: none; display: block; overflow: visible; }
-.git-graph-rail line, .git-graph-rail path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
-.git-graph-rail .git-lane-0 { color: #58a6ff; }
-.git-graph-rail .git-lane-1 { color: #bc8cff; }
-.git-graph-rail .git-lane-2 { color: #3fb950; }
-.git-graph-rail .git-lane-3 { color: #d29922; }
-.git-graph-rail .git-lane-4 { color: #39c5cf; }
-.git-graph-rail .git-lane-5 { color: #ff7b72; }
-.git-graph-rail .git-dot { stroke: currentColor; fill: currentColor; stroke-width: 1.8; }
+.git-graph-rail line, .git-graph-rail path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.git-lane-0 { color: #58a6ff; }
+.git-lane-1 { color: #e3b341; }
+.git-lane-2 { color: #3fb950; }
+.git-lane-3 { color: #bc8cff; }
+.git-lane-4 { color: #ff6b6b; }
+.git-lane-5 { color: #39c5cf; }
+.git-graph-rail .git-dot { stroke: currentColor; fill: currentColor; stroke-width: 1.7; }
 .git-graph-rail .git-dot.head { fill: var(--surface); stroke-width: 2; }
-.git-refs { flex: none; display: flex; align-items: center; gap: 3px; max-width: 48%; overflow: hidden; }
-.git-ref { display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 6px; border-radius: var(--radius-pill); font: 600 var(--font-xs)/1 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
-.git-ref.head { background: var(--accent); color: var(--on-accent); }
-.git-ref.branch { background: color-mix(in srgb, var(--accent) 20%, var(--surface-raised)); color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
-.git-ref.remote { background: color-mix(in srgb, #bc8cff 24%, var(--surface-raised)); color: var(--text); border: 1px solid color-mix(in srgb, #bc8cff 48%, transparent); }
-.git-ref.remote.icon-only { padding: 0 4px; width: 20px; justify-content: center; }
-.git-ref.remote svg { width: 11px; height: 11px; flex: none; }
-.git-ref-icon { display: inline-flex; align-items: center; }
-.git-ref.tag { background: color-mix(in srgb, var(--warning) 22%, var(--surface-raised)); color: var(--warning); }
+.git-refs { flex: 0 1 auto; min-width: 0; max-width: 72%; display: flex; align-items: center; gap: 3px; overflow: hidden; }
+.git-ref { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 5px; border-radius: 3px; font: 600 11px/1 var(--sans); white-space: nowrap; min-width: 0; max-width: 150px; border: 1px solid color-mix(in srgb, currentColor 62%, transparent); background: color-mix(in srgb, currentColor 16%, var(--surface)); }
+.git-ref-label { color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.git-ref.head { background: color-mix(in srgb, currentColor 28%, var(--surface)); border-color: color-mix(in srgb, currentColor 85%, transparent); }
+.git-ref-check { color: currentColor; font-size: 10px; line-height: 1; flex: none; }
+.git-ref.remote.icon-only { padding: 0 4px; width: 18px; justify-content: center; flex: none; }
+.git-ref.remote svg { width: 11px; height: 11px; flex: none; color: currentColor; }
+.git-ref-icon { display: inline-flex; align-items: center; flex: none; }
+.git-ref.tag { color: var(--warning); }
 .git-load-more { width: calc(100% - 16px); margin: 6px 8px 10px; height: 24px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font-size: var(--font-xs); cursor: pointer; }
 .git-load-more:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .git-load-more:disabled { opacity: 0.6; cursor: default; }

@@ -29,6 +29,8 @@ export interface GraphRow {
 	hasParent: boolean;
 	/** True when an upper lane connects straight into this commit's dot. */
 	hasChild: boolean;
+	/** Number of columns active on this row (so text hugs this row's active lanes with no wasted gap). */
+	rowCols: number;
 }
 
 export interface GraphLayout {
@@ -37,8 +39,8 @@ export interface GraphLayout {
 }
 
 const LANE_COLORS = 6;
-const LANE_WIDTH = 12;
-const ROW_HEIGHT = 24;
+const LANE_WIDTH = 10;
+const ROW_HEIGHT = 22;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 interface ActiveSlot {
@@ -133,7 +135,14 @@ export function computeGraphLayout(commits: GitCommit[]): GraphLayout {
 			if (slots[i]) outLanes.push({ col: i, color: slots[i]!.color });
 		}
 
-		maxCols = Math.max(maxCols, col + 1, slots.length);
+		let rowMaxCol = col;
+		for (const lane of inLanes) if (lane.col > rowMaxCol) rowMaxCol = lane.col;
+		for (const lane of outLanes) if (lane.col > rowMaxCol) rowMaxCol = lane.col;
+		for (const edge of mergeIn) rowMaxCol = Math.max(rowMaxCol, edge.from, edge.to);
+		for (const edge of branchOut) rowMaxCol = Math.max(rowMaxCol, edge.from, edge.to);
+		const rowCols = rowMaxCol + 1;
+
+		maxCols = Math.max(maxCols, rowCols);
 		rows.push({
 			commit,
 			col,
@@ -144,6 +153,7 @@ export function computeGraphLayout(commits: GitCommit[]): GraphLayout {
 			branchOut,
 			hasParent: Boolean(firstParent && slots[col]?.hash === firstParent),
 			hasChild,
+			rowCols,
 		});
 	}
 
@@ -159,8 +169,8 @@ function el(tag: string, attrs: Record<string, string | number>): SVGElement {
 const laneX = (col: number) => Math.round(col * LANE_WIDTH + LANE_WIDTH / 2 + 2);
 
 /** SVG commit-graph cell for one commit row (hollow ring for HEAD, filled dot for others). */
-export function renderGraphRail(row: GraphRow, maxCols: number, isHead: boolean): SVGSVGElement {
-	const width = Math.max(1, maxCols) * LANE_WIDTH + 6;
+export function renderGraphRail(row: GraphRow, isHead: boolean): SVGSVGElement {
+	const width = Math.max(1, row.rowCols) * LANE_WIDTH + 4;
 	const midY = ROW_HEIGHT / 2;
 	const svg = el("svg", {
 		class: "git-graph-rail",
@@ -182,14 +192,14 @@ export function renderGraphRail(row: GraphRow, maxCols: number, isHead: boolean)
 	for (const edge of row.mergeIn) {
 		const x1 = laneX(edge.from);
 		const x2 = laneX(edge.to);
-		svg.append(el("path", { class: `git-lane-${edge.color}`, d: `M ${x1} 0 C ${x1} ${midY * 0.7}, ${x2} ${midY * 0.3}, ${x2} ${midY}` }));
+		svg.append(el("path", { class: `git-lane-${edge.color}`, d: `M ${x1} 0 C ${x1} ${midY * 0.72}, ${x2} ${midY * 0.28}, ${x2} ${midY}` }));
 	}
 
 	// Outgoing branches to parents below.
 	for (const edge of row.branchOut) {
 		const x1 = laneX(edge.from);
 		const x2 = laneX(edge.to);
-		svg.append(el("path", { class: `git-lane-${edge.color}`, d: `M ${x1} ${midY} C ${x1} ${midY + midY * 0.7}, ${x2} ${midY + midY * 0.3}, ${x2} ${ROW_HEIGHT}` }));
+		svg.append(el("path", { class: `git-lane-${edge.color}`, d: `M ${x1} ${midY} C ${x1} ${midY + midY * 0.72}, ${x2} ${midY + midY * 0.28}, ${x2} ${ROW_HEIGHT}` }));
 	}
 
 	const cx = laneX(row.col);
@@ -201,15 +211,17 @@ export function renderGraphRail(row: GraphRow, maxCols: number, isHead: boolean)
 			class: `git-dot git-lane-${row.color}${isHead ? " head" : ""}`,
 			cx,
 			cy: midY,
-			r: isHead ? 4 : 3.2,
+			r: isHead ? 3.5 : 2.8,
 		}),
 	);
 	return svg;
 }
 
 /** Vertical continuation rails drawn beside expanded commit file rows. */
-export function renderContinuationRail(row: GraphRow, maxCols: number): SVGSVGElement {
-	const width = Math.max(1, maxCols) * LANE_WIDTH + 6;
+export function renderContinuationRail(row: GraphRow): SVGSVGElement {
+	let cols = 1;
+	for (const lane of row.outLanes) if (lane.col + 1 > cols) cols = lane.col + 1;
+	const width = cols * LANE_WIDTH + 4;
 	const svg = el("svg", {
 		class: "git-graph-rail",
 		viewBox: `0 0 ${width} ${ROW_HEIGHT}`,

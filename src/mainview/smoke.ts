@@ -2851,12 +2851,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(outside === "", `diff of a file outside the workspace returned ${outside.length} chars`);
 		sidebar.show("git");
 		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
-		// Commit graph: commits load with SVG rails, expand to show changed files, and open commit diffs.
+		// Commit graph: commits load with compact per-row SVG rails, 50/50 resizable vertical split, expand to show changed files, and open commit diffs.
 		const commitRows = await until("commit graph", () => {
 			const list = [...document.querySelectorAll<HTMLButtonElement>("#panel-host .git-commit")];
 			return list.length > 0 ? list : null;
 		}, 10_000);
-		expect(commitRows[0]!.querySelector("svg.git-graph-rail"), "commit row has no graph rail");
+		const firstRail = commitRows[0]!.querySelector("svg.git-graph-rail");
+		expect(firstRail, "commit row has no graph rail");
+		expect(firstRail.getBoundingClientRect().width <= 24, `top linear commit rail too wide (${firstRail.getBoundingClientRect().width}px)`);
+		const splitBar = document.querySelector<HTMLElement>("#panel-host .git-split-resizer");
+		const changesBox = document.querySelector<HTMLElement>("#panel-host .git-changes-section");
+		const graphBox = document.querySelector<HTMLElement>("#panel-host .git-graph-section");
+		expect(splitBar && !splitBar.hidden && changesBox && graphBox, "git split resizer is missing");
+		const beforeH = changesBox.getBoundingClientRect().height;
+		splitBar.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+		const grownH = changesBox.getBoundingClientRect().height;
+		expect(grownH > beforeH + 10, `resizer ArrowDown did not grow changes section (${beforeH} -> ${grownH})`);
+		splitBar.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
 		// Refs parsed from --decorate=full keep slash-named local branches out of "remote" and drop unknown namespaces.
 		const sampleRefs = parseGitRefs(
 			"HEAD -> refs/heads/feat/perf-agy, refs/heads/fix/slash-branch, refs/remotes/origin/feat/perf-agy, refs/remotes/origin/HEAD, tag: refs/tags/v1.0.0, refs/stash, refs/pull/1/head",
