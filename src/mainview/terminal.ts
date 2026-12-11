@@ -25,6 +25,29 @@ import { debounce, throttle } from "./settle";
 import { onTextScale, textScale } from "./zoom";
 
 let wasmReady: Promise<void> | null = null;
+let measureCanvas: CanvasRenderingContext2D | null = null;
+
+/**
+ * Estimate initial cols/rows before creating ghostty-web's Terminal, matching
+ * its own font metric formula so the canvas opens at the target size instead of
+ * flashing 80x24 first.
+ */
+function estimateGrid(host: HTMLElement, fontFamily: string, fontSize: number): { cols: number; rows: number } | null {
+	if (host.clientWidth <= 0 || host.clientHeight <= 0) return null;
+	measureCanvas ??= document.createElement("canvas").getContext("2d");
+	if (!measureCanvas) return null;
+	measureCanvas.font = `${fontSize}px ${fontFamily}`;
+	const m = measureCanvas.measureText("M");
+	const charWidth = Math.ceil(m.width);
+	const ascent = m.actualBoundingBoxAscent || fontSize * 0.8;
+	const descent = m.actualBoundingBoxDescent || fontSize * 0.2;
+	const charHeight = Math.ceil(ascent + descent) + 2;
+	if (charWidth <= 0 || charHeight <= 0) return null;
+	return {
+		cols: Math.max(2, Math.floor(host.clientWidth / charWidth)),
+		rows: Math.max(1, Math.floor(host.clientHeight / charHeight)),
+	};
+}
 
 /** How often a terminal with new output keeps its text (session.restoreScrollback). */
 const SCROLLBACK_SAVE_MS = 5000;
@@ -32,6 +55,10 @@ const SCROLLBACK_SAVE_MS = 5000;
 const REFIT_MS = 50;
 /** The PTY is told the new size once it has not changed for this long. */
 export const PTY_RESIZE_MS = 100;
+/** Batch incoming WebSocket bursts into one WASM write per frame (timers, not rAF: see settle.ts). */
+const OUTPUT_BATCH_MS = 16;
+/** Flush batched WebSocket output immediately once this many bytes accumulate in one window. */
+const OUTPUT_BATCH_MAX_BYTES = 256 * 1024;
 /**
  * ghostty-web's `scrollback` is not a line count but a size in bytes (Ghostty's
  * scrollback-limit): the default 10000 kept only about 1100 lines at 80
@@ -237,6 +264,59 @@ export function createTerminalTab(
 	/** Output arrived since the text was last kept. */
 	let unsavedOutput = false;
 	let saveTimer: ReturnType<typeof setInterval> | null = null;
+	// Batch incoming binary PTY chunks so rapid output bursts become a single
+	// WASM write per frame instead of flooding the WebView main thread. Uses
+	// timers rather than requestAnimationFrame because macOS stops producing
+	// animation frames while the window is covered (see settle.ts).
+	let pendingChunks: Uint8Array[] = [];
+	let pendingBytes = 0;
+	let lastFlushAt = -Infinity;
+	let flushTimeout: ReturnType<typeof setTimeout> | null = null;
+	const cancelScheduledFlush = () => {
+		if (flushTimeout !== null) {
+			clearTimeout(flushTimeout);
+			flushTimeout = null;
+		}
+	};
+	const flushOutput = () => {
+		cancelScheduledFlush();
+		if (pendingChunks.length === 0) return;
+		let bytes: Uint8Array;
+		if (pendingChunks.length === 1) {
+			bytes = pendingChunks[0]!;
+		} else {
+			bytes = new Uint8Array(pendingBytes);
+			let offset = 0;
+			for (const chunk of pendingChunks) {
+				bytes.set(chunk, offset);
+				offset += chunk.length;
+			}
+		}
+		pendingChunks = [];
+		pendingBytes = 0;
+		lastFlushAt = performance.now();
+		if (term && !disposed) {
+			// ghostty-web answers the program's queries (cursor position, status)
+			// through onData while it writes: those answers are not typing.
+			answering = true;
+			try {
+				writeKeepingView(term, bytes);
+			} finally {
+				answering = false;
+			}
+		}
+		written++;
+		renderer?.poke();
+		unsavedOutput = true;
+		// Only the smoke checks read it: building the string for every chunk cost time while output streamed.
+		if (boot.smoke) log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
+	};
+	const scheduleFlush = () => {
+		if (flushTimeout !== null || disposed) return;
+		const wait = lastFlushAt + OUTPUT_BATCH_MS - performance.now();
+		if (wait <= 0) flushOutput();
+		else flushTimeout = setTimeout(flushOutput, wait);
+	};
 	const decoder = new TextDecoder();
 	let resolveReady!: (backend: string) => void;
 	let rejectReady!: (error: Error) => void;
@@ -251,6 +331,7 @@ export function createTerminalTab(
 	};
 	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
 	const typeIn = (data: string) => {
+		flushOutput();
 		term?.scrollToBottom();
 		send({ type: "input", data });
 	};
@@ -292,8 +373,13 @@ export function createTerminalTab(
 	const gridTimes: number[] = [];
 	let ptyResizes = 0;
 	const ptyTimes: number[] = [];
+	let sentCols = 0;
+	let sentRows = 0;
 	const sendSize = debounce(() => {
 		if (!term) return;
+		if (term.cols === sentCols && term.rows === sentRows) return;
+		sentCols = term.cols;
+		sentRows = term.rows;
 		ptyResizes++;
 		ptyTimes.push(performance.now());
 		if (ptyTimes.length > 64) ptyTimes.shift();
@@ -340,52 +426,66 @@ export function createTerminalTab(
 		wasmReady ??= init();
 		await wasmReady;
 		if (disposed) return;
+		const fontSize = Math.round(options.fontSize * textScale());
+		const initial = estimateGrid(host, options.fontFamily, fontSize);
 		term = new Terminal({
+			...(initial ? { cols: initial.cols, rows: initial.rows } : {}),
 			fontFamily: options.fontFamily,
-			fontSize: Math.round(options.fontSize * textScale()),
+			fontSize,
 			scrollback: scrollbackBytes(options.scrollback),
 			cursorBlink: false,
 			theme: colors(),
 		});
 		created = colors() as Record<string, string>;
-		term.open(host);
-		glyphsCentred = centreWideGlyphs(term);
-		input = attachTerminalInput(term, host, () => ({ background: theme.background, text: options.foreground ?? theme.text, accent: theme.accent }), boot.platform === "darwin", (ending) => {
-			compositionEndings.push(ending);
-			if (compositionEndings.length > 20) compositionEndings.shift();
-			// Into verterm.log, to find what ends a composition left alone (#89).
-			api.reportComposition(ending).catch(() => {});
-		});
-		input.setCursorBlink(options.cursorBlink);
-		input.setFocused(paneFocused);
-		// Shift+Enter starts a new line instead of submitting (Claude Code and
-		// other agent prompts). ghostty-web sends it as a plain CR; send ESC CR,
-		// the bytes Claude Code's /terminal-setup configures in other terminals.
-		// zsh inserts a newline for it as well.
-		// Keys ghostty-web gets wrong (Shift+Enter, Shift+Tab, Option, ...): see keys.ts.
-		term.attachCustomKeyEventHandler((event) => {
-			const sequence = terminalKey(event, {
-				isMac: boot.platform === "darwin",
-				isWindows: boot.platform === "win32",
-				optionAsAlt: options.optionAsAlt,
+		// Hide the host while ghostty-web opens, installs patches and refits so
+		// neither an unpatched 80x24 frame nor transient DOM state can flash.
+		host.style.visibility = "hidden";
+		try {
+			term.open(host);
+			// ghostty-web 0.4.0 recycles unzeroed WASM allocator pages from previously
+			// disposed terminals; wipe the screen and scrollback so stale text never
+			// flashes or leaks into a newly opened or split pane.
+			term.write("\x1b[2J\x1b[3J\x1b[H");
+			glyphsCentred = centreWideGlyphs(term);
+			input = attachTerminalInput(term, host, () => ({ background: theme.background, text: options.foreground ?? theme.text, accent: theme.accent }), boot.platform === "darwin", (ending) => {
+				compositionEndings.push(ending);
+				if (compositionEndings.length > 20) compositionEndings.shift();
+				// Into verterm.log, to find what ends a composition left alone (#89).
+				api.reportComposition(ending).catch(() => {});
 			});
-			if (sequence === null) return false;
-			// ghostty-web 0.4.0 cancels the key too when this returns true; done here
-			// as well, so neither the WebView's focus move (Tab) nor its text input
-			// (Option's character) also happens if that changes.
-			event.preventDefault();
-			typeIn(sequence);
-			return true;
-		});
-		const stopWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
-		const stopButtons = attachMouseButtonReporting(term, host, (data) => send({ type: "input", data }), () => input?.focus());
-		stopMouseWheel = () => {
-			stopWheel();
-			stopButtons();
-		};
-		renderer = driveRendering(term, host);
-		refit();
-		observer.observe(host);
+			input.setCursorBlink(options.cursorBlink);
+			input.setFocused(paneFocused);
+			// Shift+Enter starts a new line instead of submitting (Claude Code and
+			// other agent prompts). ghostty-web sends it as a plain CR; send ESC CR,
+			// the bytes Claude Code's /terminal-setup configures in other terminals.
+			// zsh inserts a newline for it as well.
+			// Keys ghostty-web gets wrong (Shift+Enter, Shift+Tab, Option, ...): see keys.ts.
+			term.attachCustomKeyEventHandler((event) => {
+				const sequence = terminalKey(event, {
+					isMac: boot.platform === "darwin",
+					isWindows: boot.platform === "win32",
+					optionAsAlt: options.optionAsAlt,
+				});
+				if (sequence === null) return false;
+				// ghostty-web 0.4.0 cancels the key too when this returns true; done here
+				// as well, so neither the WebView's focus move (Tab) nor its text input
+				// (Option's character) also happens if that changes.
+				event.preventDefault();
+				typeIn(sequence);
+				return true;
+			});
+			const stopWheel = attachMouseWheelReporting(term, host, (data) => send({ type: "input", data }));
+			const stopButtons = attachMouseButtonReporting(term, host, (data) => send({ type: "input", data }), () => input?.focus());
+			stopMouseWheel = () => {
+				stopWheel();
+				stopButtons();
+			};
+			renderer = driveRendering(term, host);
+			refit();
+			observer.observe(host);
+		} finally {
+			host.style.visibility = "";
+		}
 
 		registerPathLinks(term, {
 			resolve: (text) => hooks.resolvePath(view, text),
@@ -409,7 +509,9 @@ export function createTerminalTab(
 			if (unsavedOutput) void view.saveScrollback();
 		}, SCROLLBACK_SAVE_MS);
 
-		socket = files.ptySocket(term.cols, term.rows, startDirectory, scrollbackId);
+		sentCols = term.cols;
+		sentRows = term.rows;
+		socket = files.ptySocket(sentCols, sentRows, startDirectory, scrollbackId);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
 				const message = JSON.parse(event.data) as TerminalServerMessage;
@@ -442,17 +544,24 @@ export function createTerminalTab(
 							resumeBar = h("div.banner.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, text, ...actions, close);
 							el.append(resumeBar);
 						}
-						// The grid may have been resized while the socket was connecting.
+						// Only tell the PTY if the grid actually resized while the socket was connecting:
+						// an unnecessary SIGWINCH on startup makes zsh redraw/garble its initial prompt.
 						sendSize.cancel();
-						if (term) send({ type: "resize", cols: term.cols, rows: term.rows });
+						if (term && (term.cols !== sentCols || term.rows !== sentRows)) {
+							sentCols = term.cols;
+							sentRows = term.rows;
+							send({ type: "resize", cols: term.cols, rows: term.rows });
+						}
 						break;
 					case "exit":
+						flushOutput();
 						exited = true;
 						dropResume();
 						hooks.onExit(view, message.code);
 						break;
 					case "dropped": {
 						// The server dropped output this view did not read in time (#83): say where the gap is.
+						flushOutput();
 						droppedReports.push(message.bytes);
 						const size = message.bytes >= 1024 * 1024 ? `${(message.bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(message.bytes / 1024))} KB`;
 						const notice = `\r\n\x1b[33m[verTerm] 表示が追いつかず、出力のうち ${size} を捨てました。\x1b[0m\r\n`;
@@ -463,6 +572,7 @@ export function createTerminalTab(
 						break;
 					}
 					case "error":
+						flushOutput();
 						term?.write(`\r\n\x1b[31m[verTerm] ターミナルを起動できません: ${message.message}\x1b[0m\r\n`);
 						rejectReady(new Error(message.message));
 						break;
@@ -470,24 +580,14 @@ export function createTerminalTab(
 				return;
 			}
 			const bytes = new Uint8Array(event.data as ArrayBuffer);
-			if (term) {
-				// ghostty-web answers the program's queries (cursor position, status)
-				// through onData while it writes: those answers are not typing.
-				answering = true;
-				try {
-					writeKeepingView(term, bytes);
-				} finally {
-					answering = false;
-				}
-			}
-			written++;
-			renderer?.poke();
-			unsavedOutput = true;
-			// Only the smoke checks read it: building the string for every chunk cost time while output streamed.
-			if (boot.smoke) log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
+			pendingChunks.push(bytes);
+			pendingBytes += bytes.length;
+			if (pendingBytes >= OUTPUT_BATCH_MAX_BYTES) flushOutput();
+			else scheduleFlush();
 		});
 		socket.addEventListener("error", () => rejectReady(new Error("websocket error")));
 		socket.addEventListener("close", () => {
+			flushOutput();
 			rejectReady(new Error("websocket closed before ready"));
 			// Not a normal `exit` (that closes the tab): the backend went away.
 			if (!exited && !disposed) {
@@ -542,6 +642,7 @@ export function createTerminalTab(
 		scrollbackId,
 		startCommand,
 		async saveScrollback(keepalive = false) {
+			flushOutput();
 			if (!term || exited || disposed || !scrollbackOn()) return false;
 			const text = readNormalScreen(term, Math.min(MAX_SCROLLBACK_LINES, boot.config.session.scrollbackLines));
 			// The alternate screen is up: keep what was saved and try again later.
@@ -554,12 +655,18 @@ export function createTerminalTab(
 				return false;
 			}
 		},
-		historyText: () => (term ? readNormalScreen(term, MAX_SCROLLBACK_LINES) : null),
+		historyText: () => {
+			flushOutput();
+			return term ? readNormalScreen(term, MAX_SCROLLBACK_LINES) : null;
+		},
 		// Closing the tab ends whatever runs in the foreground (an agent, a dev
 		// server). Windows reports no foreground command, so it never asks there.
 		closeWarning: () =>
 			!exited && view.status?.process ? `「${view.title}」で ${view.status.process} が実行中です。もう一度閉じると終了します。` : null,
-		output: () => log,
+		output: () => {
+			flushOutput();
+			return log;
+		},
 		send: typeIn,
 		paste: (text) => term?.paste(text),
 		inputElement: () => term?.textarea ?? null,
@@ -589,6 +696,7 @@ export function createTerminalTab(
 			return drawn?.selectionBackground && drawn.selectionForeground ? { background: drawn.selectionBackground, foreground: drawn.selectionForeground } : null;
 		},
 		screenText() {
+			flushOutput();
 			if (!term) return "";
 			const buffer = term.buffer.active;
 			const rows: string[] = [];
@@ -617,6 +725,7 @@ export function createTerminalTab(
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
 		clear() {
+			flushOutput();
 			term?.clear();
 			written++;
 			renderer?.poke();
@@ -644,14 +753,23 @@ export function createTerminalTab(
 			// Still on screen and still drawn: only a new size (the pane was split or
 			// grew) needs every cell painted again, at once, since resizing the
 			// canvas cleared it and the window may be covered (then nothing else draws).
-			if (refit()) renderer?.redraw();
-			else renderer?.poke();
+			// Flush the PTY resize straight away for discrete split/close layout changes
+			// so full-screen programs do not print at the stale width for 100 ms.
+			if (refit()) {
+				sendSize.flush();
+				renderer?.redraw();
+			} else {
+				renderer?.poke();
+			}
 		},
 		focus() {
 			input?.focus();
 		},
 		dispose() {
 			disposed = true;
+			cancelScheduledFlush();
+			pendingChunks = [];
+			pendingBytes = 0;
 			// A closed tab's text is not kept: it would never be shown again.
 			if (liveTerminals.get(scrollbackId) === view) liveTerminals.delete(scrollbackId);
 			if (saveTimer) clearInterval(saveTimer);
@@ -664,6 +782,12 @@ export function createTerminalTab(
 			socket?.close();
 			input?.dispose();
 			renderer?.dispose();
+			// Clear the buffer before freeing so recycled WASM pages do not retain old text.
+			try {
+				term?.write("\x1b[2J\x1b[3J\x1b[H");
+			} catch {
+				// ignore if already closed
+			}
 			term?.dispose();
 		},
 	};

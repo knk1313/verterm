@@ -35,6 +35,10 @@ export interface TerminalSocketData {
 	backlogLimit: number;
 	/** Smoke runs only: treat the socket as full, as if the view had stopped reading. */
 	held: boolean;
+	/** Outgoing PTY chunks waiting for the current coalescing window to flush. */
+	pendingOutput: Uint8Array[];
+	pendingOutputBytes: number;
+	coalesceTimer: ReturnType<typeof setTimeout> | null;
 }
 
 type Socket = ServerWebSocket<TerminalSocketData>;
@@ -81,6 +85,10 @@ const BUSY_WINDOW_MS = 2500;
 const TRANSCRIPT_READS_MS = [250, 1000, 2500];
 /** Most output kept back for a view that is not reading (on top of Bun's own send buffer). */
 const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
+/** Leading-edge coalescing window for PTY bursts (ms); first chunk after idle goes out at once. */
+const COALESCE_MS = 8;
+/** Flush coalesced PTY output immediately once buffered bytes reach this size. */
+const COALESCE_MAX_BYTES = 64 * 1024;
 
 const clamp = (value: number, min: number, max: number, fallback: number) =>
 	Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback;
@@ -88,7 +96,7 @@ const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
 export function terminalSocketData(cwd: string, cols: unknown, rows: unknown, pane: string | null = null): TerminalSocketData {
-	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false };
+	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false, pendingOutput: [], pendingOutputBytes: 0, coalesceTimer: null };
 }
 
 function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -201,7 +209,54 @@ export function terminalSocketHandler(
 		flush(socket);
 	};
 
-	const send = (socket: Socket, message: TerminalServerMessage) => deliver(socket, JSON.stringify(message));
+	const mergeChunks = (chunks: Uint8Array[], totalBytes: number): Uint8Array => {
+		if (chunks.length === 1) return chunks[0]!;
+		const merged = new Uint8Array(totalBytes);
+		let offset = 0;
+		for (const part of chunks) {
+			merged.set(part, offset);
+			offset += part.length;
+		}
+		return merged;
+	};
+	const flushPendingOutput = (socket: Socket) => {
+		const { data } = socket;
+		if (data.pendingOutput.length === 0) return;
+		const frame = mergeChunks(data.pendingOutput, data.pendingOutputBytes);
+		data.pendingOutput = [];
+		data.pendingOutputBytes = 0;
+		deliver(socket, frame);
+	};
+	const armCoalesce = (socket: Socket) => {
+		const { data } = socket;
+		if (data.coalesceTimer !== null || data.closed) return;
+		data.coalesceTimer = setTimeout(() => {
+			data.coalesceTimer = null;
+			if (data.closed || data.pendingOutput.length === 0) return;
+			flushPendingOutput(socket);
+			// Keep coalescing while a burst continues; return to leading-edge mode once quiet.
+			armCoalesce(socket);
+		}, COALESCE_MS);
+	};
+	const enqueueOutput = (socket: Socket, chunk: Uint8Array) => {
+		const { data } = socket;
+		if (data.closed) return;
+		// While held (smoke backlog test) or idle, deliver immediately so keystroke echo has zero added latency.
+		if (data.held || (data.coalesceTimer === null && data.pendingOutput.length === 0)) {
+			deliver(socket, chunk);
+			if (!data.held) armCoalesce(socket);
+			return;
+		}
+		data.pendingOutput.push(chunk);
+		data.pendingOutputBytes += chunk.length;
+		if (data.pendingOutputBytes >= COALESCE_MAX_BYTES) flushPendingOutput(socket);
+		else armCoalesce(socket);
+	};
+
+	const send = (socket: Socket, message: TerminalServerMessage) => {
+		flushPendingOutput(socket);
+		deliver(socket, JSON.stringify(message));
+	};
 
 	const setCwd = (terminal: Terminal, path: string | null) => {
 		if (!path) return;
@@ -339,7 +394,7 @@ export function terminalSocketHandler(
 					// Never send half of a multi-byte character (see Utf8Chunker).
 					const chunk = whole.push(raw);
 					if (chunk.length === 0) return;
-					deliver(socket, chunk);
+					enqueueOutput(socket, chunk);
 					terminal.lastOutputAt = Date.now();
 					lastActivityAt = terminal.lastOutputAt;
 					for (const event of terminal.scanner.feed(chunk)) {
@@ -398,6 +453,7 @@ export function terminalSocketHandler(
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
 			} else if (parsed.type === "smoke-backlog" && smoke) {
 				// Smoke runs: stand in for a view that stopped reading, with a small limit.
+				flushPendingOutput(socket);
 				socket.data.held = parsed.hold === true;
 				socket.data.backlogLimit = parsed.hold === true && typeof parsed.limit === "number" ? Math.max(0, parsed.limit) : MAX_BACKLOG_BYTES;
 				flush(socket);
@@ -408,6 +464,12 @@ export function terminalSocketHandler(
 		},
 		close(socket) {
 			socket.data.closed = true;
+			if (socket.data.coalesceTimer !== null) {
+				clearTimeout(socket.data.coalesceTimer);
+				socket.data.coalesceTimer = null;
+			}
+			socket.data.pendingOutput = [];
+			socket.data.pendingOutputBytes = 0;
 			socket.data.backlog = [];
 			socket.data.backlogBytes = 0;
 			socket.data.droppedBytes = 0;

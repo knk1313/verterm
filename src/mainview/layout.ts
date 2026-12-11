@@ -81,6 +81,7 @@ interface Pane {
 	tabsEl: HTMLElement;
 	bodyEl: HTMLElement;
 	emptyEl: HTMLElement;
+	tabsObserver: ResizeObserver;
 	tabs: Tab[];
 	active: Tab | null;
 }
@@ -546,6 +547,8 @@ export class PaneLayout {
 		}
 
 		const pane = this.createPane();
+		// A split immediately fills the new pane: keep the empty-pane placeholder hidden so it never flashes.
+		pane.emptyEl.hidden = true;
 		const split: Split = {
 			type: "split",
 			parent: target.parent,
@@ -651,6 +654,7 @@ export class PaneLayout {
 
 	dispose() {
 		for (const pane of this.panes()) {
+			pane.tabsObserver.disconnect();
 			for (const tab of pane.tabs) tab.view.dispose?.();
 		}
 		this.el.remove();
@@ -691,6 +695,7 @@ export class PaneLayout {
 			h("button.primary", { onClick: () => this.newTerminal() }, "新しいターミナル"),
 		);
 		bodyEl.append(emptyEl);
+		const tabsObserver = new ResizeObserver(() => this.markOverflow(pane));
 		const pane: Pane = {
 			type: "pane",
 			parent: null,
@@ -698,6 +703,7 @@ export class PaneLayout {
 			tabsEl,
 			bodyEl,
 			emptyEl,
+			tabsObserver,
 			tabs: [],
 			active: null,
 		};
@@ -718,7 +724,7 @@ export class PaneLayout {
 		pane.el.append(h("header.pane-head", null, tabsEl, info, actions), bodyEl);
 		// A strip with more tabs than fit scrolls; its cut-off ends fade out.
 		tabsEl.addEventListener("scroll", () => this.markOverflow(pane), { passive: true });
-		new ResizeObserver(() => this.markOverflow(pane)).observe(tabsEl);
+		tabsObserver.observe(tabsEl);
 		// A vertical wheel moves along the strip too.
 		tabsEl.addEventListener(
 			"wheel",
@@ -829,6 +835,7 @@ export class PaneLayout {
 			return;
 		}
 		const sibling = parent.a === pane ? parent.b : parent.a;
+		pane.tabsObserver.disconnect();
 		this.replace(parent, sibling);
 		if (this.focused === pane) this.focused = this.panes(sibling)[0]!;
 		this.render();

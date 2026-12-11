@@ -207,13 +207,19 @@ export function attachTerminalInput(
 		const boxWidth = Math.max(cellWidth, term.cols * cellWidth);
 		const boxHeight = rows * height;
 		const ratio = window.devicePixelRatio || 1;
-		canvas.width = Math.ceil(boxWidth * ratio);
-		canvas.height = Math.ceil(boxHeight * ratio);
-		canvas.style.width = `${boxWidth}px`;
-		canvas.style.height = `${boxHeight}px`;
+		const pixelWidth = Math.ceil(boxWidth * ratio);
+		const pixelHeight = Math.ceil(boxHeight * ratio);
+		// Only reallocate the canvas backing store when its dimensions actually change.
+		if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+			canvas.width = pixelWidth;
+			canvas.height = pixelHeight;
+			canvas.style.width = `${boxWidth}px`;
+			canvas.style.height = `${boxHeight}px`;
+		}
 		const ctx = canvas.getContext("2d");
 		if (ctx) {
-			ctx.scale(ratio, ratio);
+			ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+			ctx.clearRect(0, 0, boxWidth, boxHeight);
 			const { background, text, accent } = colors();
 			// Paint only the cells the composition covers; the rest of the box
 			// is transparent, so the text around it stays visible.
@@ -282,7 +288,10 @@ export function attachTerminalInput(
 			display: visible ? "block" : "none",
 			zIndex: visible ? "4" : "",
 		});
-		if (!visible) canvas.width = 0;
+		if (!visible && (canvas.width !== 0 || canvas.height !== 0)) {
+			canvas.width = 0;
+			canvas.height = 0;
+		}
 	};
 
 	const onStart = () => {
@@ -474,6 +483,8 @@ export function attachTerminalInput(
 			host.removeEventListener("scroll", onScroll);
 			host.removeEventListener("copy", onCopy);
 			host.removeEventListener("cut", onCopy);
+			canvas.width = 0;
+			canvas.height = 0;
 			composition.remove();
 		},
 	};
