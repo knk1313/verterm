@@ -420,6 +420,53 @@ export interface GitRef {
 	kind: "head" | "branch" | "remote" | "tag";
 }
 
+/**
+ * Parse git's `%D` decoration list produced with `--decorate=full`.
+ * Distinguishes slash-named local branches (`refs/heads/feat/x`) from remotes
+ * (`refs/remotes/origin/x`) and drops non-branch namespaces like `refs/stash`
+ * or `refs/pull/1/head`.
+ */
+export function parseGitRefs(raw: string): GitRef[] {
+	if (!raw.trim()) return [];
+	const refs: GitRef[] = [];
+	for (const item of raw.split(",")) {
+		const token = item.trim();
+		if (!token) continue;
+		const headArrow = /^HEAD -> (.+)$/.exec(token);
+		if (headArrow) {
+			refs.push({ name: headArrow[1]!.replace(/^refs\/heads\//, ""), kind: "head" });
+			continue;
+		}
+		if (token === "HEAD") {
+			refs.push({ name: "HEAD", kind: "head" });
+			continue;
+		}
+		if (token.startsWith("tag: ")) {
+			refs.push({ name: token.slice(5).replace(/^refs\/tags\//, ""), kind: "tag" });
+			continue;
+		}
+		if (token.startsWith("refs/heads/")) {
+			refs.push({ name: token.slice("refs/heads/".length), kind: "branch" });
+			continue;
+		}
+		if (token.startsWith("refs/remotes/")) {
+			const name = token.slice("refs/remotes/".length);
+			// Skip symbolic remote HEAD pointers such as "origin/HEAD".
+			if (/^[^/]+\/HEAD$/.test(name)) continue;
+			refs.push({ name, kind: "remote" });
+			continue;
+		}
+		if (token.startsWith("refs/tags/")) {
+			refs.push({ name: token.slice("refs/tags/".length), kind: "tag" });
+			continue;
+		}
+		// Ignore any other ref namespace (refs/stash, refs/pull/*/head, refs/notes/*, ...).
+		if (token.startsWith("refs/")) continue;
+		if (!/\/HEAD$/.test(token)) refs.push({ name: token, kind: "branch" });
+	}
+	return refs;
+}
+
 /** One entry in the repository's commit history (git log). */
 export interface GitCommit {
 	hash: string;

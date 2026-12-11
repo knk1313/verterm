@@ -6,10 +6,10 @@
 // starting with "smoke-" and removed at the end.
 
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
-import { init, Terminal } from "ghostty-web";
+import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError } from "./api";
 import { type Columns, columnMin, columnWidth } from "./columns";
@@ -22,6 +22,7 @@ import type { TabView } from "./layout";
 import type { Sidebar } from "./sidebar";
 import { PTY_RESIZE_MS, type TerminalTab, writeKeepingView } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
+import { resizeWithCursorRepair } from "./terminal-render";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
@@ -364,6 +365,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(still >= PTY_RESIZE_MS * 0.9, `the PTY was told a size ${Math.round(still)} ms after the grid last changed (expected at least ${PTY_RESIZE_MS} ms of stillness first)`);
 			}
 			expect(pty >= 1 && pty <= 1 + pauses, `the PTY was told ${pty} sizes for one drag with ${pauses} pauses over ${PTY_RESIZE_MS} ms (expected at most ${1 + pauses}: the last, and one per pause)`);
+			// Verify narrowing reflow cursor repair on a fresh Ghostty instance (ghostty-web 0.4.0 bug).
+			const iso = await Ghostty.load();
+			const probe = iso.createTerminal(100, 15, {});
+			try {
+				probe.write("安全性を保ちながらビルドやテストを都度確認なしでテンポよく回せます。\r\n> https://github.com/knk1313/verterm/pull/110");
+				resizeWithCursorRepair(probe as unknown as Parameters<typeof resizeWithCursorRepair>[0], 40, 15);
+				probe.update();
+				const cur = probe.getCursor();
+				expect(cur.x === 5 && cur.y === 3, `narrow-reflow cursor landed at (${cur.x},${cur.y}), expected (5,3)`);
+			} finally {
+				probe.free();
+			}
 			return `throttle and debounce keep the last call; ${steps} widths in ${Math.round(dragged)} ms: grid resized ${grid} times, PTY told ${pty === 1 ? "once" : `${pty} times`} (${pauses} pauses over ${PTY_RESIZE_MS} ms; ${after.cols}x${after.rows})`;
 		} catch (error) {
 			failed = true;
@@ -2827,7 +2840,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			return list.length > 0 ? list : null;
 		}, 10_000);
 		expect(commitRows[0]!.querySelector("svg.git-graph-rail"), "commit row has no graph rail");
-		// Refs parsed from --decorate=full never leak raw refs/ prefixes and keep slash-named local branches out of "remote".
+		// Refs parsed from --decorate=full keep slash-named local branches out of "remote" and drop unknown namespaces.
+		const sampleRefs = parseGitRefs(
+			"HEAD -> refs/heads/feat/perf-agy, refs/heads/fix/slash-branch, refs/remotes/origin/feat/perf-agy, refs/remotes/origin/HEAD, tag: refs/tags/v1.0.0, refs/stash, refs/pull/1/head",
+		);
+		expect(
+			JSON.stringify(sampleRefs) ===
+				JSON.stringify([
+					{ name: "feat/perf-agy", kind: "head" },
+					{ name: "fix/slash-branch", kind: "branch" },
+					{ name: "origin/feat/perf-agy", kind: "remote" },
+					{ name: "v1.0.0", kind: "tag" },
+				]),
+			`parseGitRefs misclassified refs: ${JSON.stringify(sampleRefs)}`,
+		);
 		const history = await files.gitLog(200, 0);
 		const allRefs = history.commits.flatMap((commit) => commit.refs);
 		expect(allRefs.every((ref) => !ref.name.startsWith("refs/")), `unstripped ref names: ${JSON.stringify(allRefs)}`);
@@ -2842,6 +2868,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await shot("git-graph");
 		const outsideCommitDiff = await files.gitCommitDiff(topHash, isWindows ? "C:\\Windows\\win.ini" : "/etc/hosts");
 		expect(outsideCommitDiff === "", `commit diff outside workspace returned ${outsideCommitDiff.length} chars`);
+		const magicPathspecDiff = await files.gitCommitDiff(topHash, ":(top)README.md");
+		expect(magicPathspecDiff === "", `magic pathspec :(top)README.md returned ${magicPathspecDiff.length} chars`);
 		// Always verify opening a commit diff tab: prefer a text file so unified diff rows appear.
 		const textFile = expandedFiles.find((btn) => /\.(md|py|txt|ts|js|json|svg)$/i.test(btn.dataset.path ?? ""));
 		if (textFile) {

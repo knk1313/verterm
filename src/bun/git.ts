@@ -3,7 +3,7 @@
 
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { GitCommit, GitCommitFile, GitFileStatus, GitHistory, GitRef, GitStatus, PullRequest } from "../shared/config";
+import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitStatus, parseGitRefs, type PullRequest } from "../shared/config";
 import { findGitRepo, gitBranch } from "./git-repo";
 import { isInside } from "./roots";
 import { runCommand } from "./run";
@@ -71,7 +71,7 @@ export async function runGit(cwd: string, args: string[]) {
 	const pairs = [...SAFE_CONFIG, ...(await filterOverrides(cwd))];
 	// -c as well, for a git older than GIT_CONFIG_COUNT.
 	const flags = SAFE_CONFIG.flatMap(([key, value]) => ["-c", `${key}=${value}`]);
-	return run(["git", "-c", "core.quotepath=off", ...flags, ...args], cwd, pairs);
+	return run(["git", "--literal-pathspecs", "-c", "core.quotepath=off", ...flags, ...args], cwd, pairs);
 }
 
 function classify(index: string, worktree: string): GitFileStatus["status"] {
@@ -137,54 +137,20 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
 
-/** Parse git's `%D` output with `--decorate=full` so local branches containing "/" are never mistaken for remotes. */
-export function parseRefs(raw: string): GitRef[] {
-	if (!raw.trim()) return [];
-	const refs: GitRef[] = [];
-	for (const item of raw.split(",")) {
-		const token = item.trim();
-		if (!token) continue;
-		const headArrow = /^HEAD -> (.+)$/.exec(token);
-		if (headArrow) {
-			refs.push({ name: headArrow[1]!.replace(/^refs\/heads\//, ""), kind: "head" });
-			continue;
-		}
-		if (token === "HEAD") {
-			refs.push({ name: "HEAD", kind: "head" });
-			continue;
-		}
-		if (token.startsWith("tag: ")) {
-			refs.push({ name: token.slice(5).replace(/^refs\/tags\//, ""), kind: "tag" });
-			continue;
-		}
-		if (token.startsWith("refs/heads/")) {
-			refs.push({ name: token.slice("refs/heads/".length), kind: "branch" });
-			continue;
-		}
-		if (token.startsWith("refs/remotes/")) {
-			const name = token.slice("refs/remotes/".length);
-			// Skip symbolic remote HEAD pointers such as "origin/HEAD".
-			if (/^[^/]+\/HEAD$/.test(name)) continue;
-			refs.push({ name, kind: "remote" });
-			continue;
-		}
-		if (token.startsWith("refs/tags/")) {
-			refs.push({ name: token.slice("refs/tags/".length), kind: "tag" });
-			continue;
-		}
-		if (!/\/HEAD$/.test(token)) refs.push({ name: token, kind: "branch" });
-	}
-	return refs;
-}
+/** Re-exported from shared/config so tests and callers share one parser. */
+export const parseRefs = parseGitRefs;
 
-/** Commit history across branches, in date order for a commit graph. */
+/** Commit history across branches, tags, remotes and HEAD, in date order for a commit graph. */
 export async function gitLog(root: string, limit = 50, skip = 0): Promise<GitHistory> {
 	if (!findGitRepo(root)) return { repo: false, commits: [], hasMore: false };
 	const safeLimit = Math.min(200, Math.max(1, Math.floor(limit) || 50));
 	const safeSkip = Math.max(0, Math.floor(skip) || 0);
 	const result = await runGit(root, [
 		"log",
-		"--all",
+		"--branches",
+		"--tags",
+		"--remotes",
+		"HEAD",
 		"--date-order",
 		"--decorate=full",
 		"--max-count",

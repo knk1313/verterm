@@ -55,6 +55,7 @@ export class GitPanel {
 	private commits: GitCommit[] = [];
 	private hasMore = false;
 	private loadingHistory = false;
+	private pendingHistoryRefresh = false;
 	private historyFailed = false;
 	private historyLoaded = false;
 	private loadToken = 0;
@@ -148,9 +149,13 @@ export class GitPanel {
 			this.resetHistory(target.id);
 		}
 		if (!force && (this.loadingHistory || this.historyLoaded)) return;
-		if (this.loadingHistory) return;
+		if (this.loadingHistory) {
+			this.pendingHistoryRefresh = true;
+			return;
+		}
 		const token = ++this.loadToken;
 		this.loadingHistory = true;
+		this.pendingHistoryRefresh = false;
 		this.historyFailed = false;
 		this.graphRefreshBtn.classList.add("busy");
 		const hadLoaded = this.historyLoaded;
@@ -183,6 +188,10 @@ export class GitPanel {
 				this.loadingHistory = false;
 				this.graphRefreshBtn.classList.remove("busy");
 				if (changed) this.drawGraph();
+				if (this.pendingHistoryRefresh) {
+					this.pendingHistoryRefresh = false;
+					void this.refreshHistory(true);
+				}
 			}
 		}
 	}
@@ -206,6 +215,10 @@ export class GitPanel {
 			if (token === this.loadToken) {
 				this.loadingHistory = false;
 				this.drawGraph();
+				if (this.pendingHistoryRefresh) {
+					this.pendingHistoryRefresh = false;
+					void this.refreshHistory(true);
+				}
 			}
 		}
 	}
@@ -245,6 +258,7 @@ export class GitPanel {
 		this.commits = [];
 		this.hasMore = false;
 		this.loadingHistory = false;
+		this.pendingHistoryRefresh = false;
 		this.historyFailed = false;
 		this.historyLoaded = false;
 		this.expanded.clear();

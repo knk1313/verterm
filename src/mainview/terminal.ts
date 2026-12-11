@@ -6,7 +6,7 @@
 // Windows. ghostty-web uses the same Ghostty terminal-emulation core, so escape
 // sequence handling matches Ghostty, but drawing is done on a 2D canvas.
 
-import { init, Terminal } from "ghostty-web";
+import { Ghostty, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
@@ -24,7 +24,6 @@ import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
 import { debounce, throttle } from "./settle";
 import { onTextScale, textScale } from "./zoom";
 
-let wasmReady: Promise<void> | null = null;
 let measureCanvas: CanvasRenderingContext2D | null = null;
 
 /**
@@ -376,7 +375,7 @@ export function createTerminalTab(
 	let sentCols = 0;
 	let sentRows = 0;
 	const sendSize = debounce(() => {
-		if (!term) return;
+		if (!term || socket?.readyState !== WebSocket.OPEN) return;
 		if (term.cols === sentCols && term.rows === sentRows) return;
 		sentCols = term.cols;
 		sentRows = term.rows;
@@ -423,12 +422,16 @@ export function createTerminalTab(
 	};
 
 	const start = async () => {
-		wasmReady ??= init();
-		await wasmReady;
+		// Give each terminal its own WASM instance (~2 ms) instead of sharing the
+		// global singleton: ghostty-web 0.4.0 recycles unzeroed pages across freed
+		// terminals (leaking stale/garbage characters on open and widen-resize),
+		// and a per-tab WebAssembly.Memory is actually reclaimed when the tab closes.
+		const ghostty = await Ghostty.load();
 		if (disposed) return;
 		const fontSize = Math.round(options.fontSize * textScale());
 		const initial = estimateGrid(host, options.fontFamily, fontSize);
 		term = new Terminal({
+			ghostty,
 			...(initial ? { cols: initial.cols, rows: initial.rows } : {}),
 			fontFamily: options.fontFamily,
 			fontSize,
@@ -750,14 +753,13 @@ export function createTerminalTab(
 			}
 		},
 		onRelayout() {
-			// Still on screen and still drawn: only a new size (the pane was split or
-			// grew) needs every cell painted again, at once, since resizing the
-			// canvas cleared it and the window may be covered (then nothing else draws).
 			// Flush the PTY resize straight away for discrete split/close layout changes
 			// so full-screen programs do not print at the stale width for 100 ms.
+			// When Terminal.resize() is hooked by driveRendering it already paints once
+			// at the right DPR; only force a separate redraw on the unhooked fallback.
 			if (refit()) {
 				sendSize.flush();
-				renderer?.redraw();
+				if (!renderer?.resizeHooked) renderer?.redraw();
 			} else {
 				renderer?.poke();
 			}
