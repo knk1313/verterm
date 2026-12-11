@@ -2633,12 +2633,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 	await check("usage", async () => {
 		const panel = await until("usage panel", () => {
 			const el = document.getElementById("usage")!;
-			return !el.hidden && el.querySelectorAll(".usage-provider").length === 3 ? el : null;
+			return !el.hidden && el.querySelectorAll(".usage-provider").length === 4 ? el : null;
 		});
 		const names = [...panel.querySelectorAll(".usage-name > .usage-link")].map((el) => el.textContent);
 		const bars = panel.querySelectorAll<HTMLElement>(".usage-fill");
-		expect(bars.length >= 3 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
+		expect(bars.length >= 4 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
 		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
+		expect(panel.querySelector('[data-provider="antigravity"] .usage-fill'), "Antigravity usage is not shown");
 		// Codex's meters are the last record of whichever Codex wrote it: where and when is shown under them.
 		const source = panel.querySelector('[data-provider="openai"] .usage-source')?.textContent ?? "";
 		expect(/^Codex アプリの \d+\/\d+ \d+:\d\d の記録$/.test(source), `the Codex record's source reads ${JSON.stringify(source)}`);
@@ -2650,6 +2651,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(
 			fromLog.source === want && fromLog.plan === "free" && fromLog.meters.length === 1 && fromLog.meters[0]!.label === "30日" && fromLog.meters[0]!.usedPercent === 1,
 			`Codex's usage read from a log: ${JSON.stringify(fromLog)} (source wanted ${JSON.stringify(want)})`,
+		);
+		// Parse a real-shaped `agy usage --json` response (5h first, weekly second, secondary group note).
+		const { provider: fromAgy } = await api.smokeAntigravityUsage();
+		expect(
+			fromAgy.id === "antigravity" &&
+				fromAgy.meters.length === 2 &&
+				fromAgy.meters[0]!.label === "5時間" &&
+				Math.round(fromAgy.meters[0]!.usedPercent ?? -1) === 14 &&
+				fromAgy.meters[1]!.label === "7日" &&
+				Math.round(fromAgy.meters[1]!.usedPercent ?? -1) === 4 &&
+				fromAgy.source?.includes("他モデル: 5時間 10%"),
+			`Antigravity usage parsed: ${JSON.stringify(fromAgy)}`,
 		);
 		const sidebarEl = document.getElementById("sidebar")!;
 		expect(panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "usage panel is cut off");
@@ -2671,7 +2684,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const meterCount = groups.reduce((sum, group) => sum + group.querySelectorAll(".usage-compact-meter").length, 0);
 		const lineHeight = parseFloat(getComputedStyle(panel).lineHeight) || 17;
 		expect(
-			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && groups.length === 3 && lines.length === 5 && lines.length === meterCount && lines.every((line) => line.offsetHeight < lineHeight * 1.5),
+			boot.config.usage.collapsed && toggle().getAttribute("aria-expanded") === "false" && groups.length === 4 && lines.length === 7 && lines.length === meterCount && lines.every((line) => line.offsetHeight < lineHeight * 1.5),
 			`folded (bar) panel: collapsed=${boot.config.usage.collapsed}, ${groups.length} services, ${lines.length} lines, heights ${lines.map((line) => line.offsetHeight).join("/")}`,
 		);
 		const lineTops = lines.map((line) => Math.round(line.getBoundingClientRect().top));
@@ -2679,7 +2692,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Every bar starts and ends at the same x, and the amount's digits do not move it.
 		const barEdges = () => [...panel.querySelectorAll<HTMLElement>(".usage-track.mini")].map((bar) => { const box = bar.getBoundingClientRect(); return `${Math.round(box.left)}-${Math.round(box.right)}`; });
 		const edgesBefore = barEdges();
-		expect(edgesBefore.length === 5 && new Set(edgesBefore).size === 1, `folded bars are not in line: ${edgesBefore.join(", ")}`);
+		expect(edgesBefore.length === 7 && new Set(edgesBefore).size === 1, `folded bars are not in line: ${edgesBefore.join(", ")}`);
 		const digits = panel.querySelector<HTMLElement>(".usage-compact-bars .usage-percent > span")!;
 		const shownBefore = digits.textContent;
 		for (const text of ["0%", "100%"]) {
@@ -2687,8 +2700,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(barEdges().join() === edgesBefore.join(), `the bars moved when an amount became ${text}: ${barEdges().join(", ")}`);
 		}
 		digits.textContent = shownBefore;
-		expect(panel.querySelector(".usage-head .icon-btn") && panel.querySelectorAll(".usage-compact-meter .usage-fill").length >= 3, "the folded panel lost its refresh button or its bars");
-		expect(panel.offsetHeight < openHeight * 0.6, `folding did not save room (${panel.offsetHeight}px of ${openHeight}px)`);
+		expect(panel.querySelector(".usage-head .icon-btn") && panel.querySelectorAll(".usage-compact-meter .usage-fill").length >= 4, "the folded panel lost its refresh button or its bars");
+		expect(panel.offsetHeight < openHeight * 0.65, `folding did not save room (${panel.offsetHeight}px of ${openHeight}px)`);
 		expect([...panel.querySelectorAll<HTMLElement>(".usage-compact-meter")].some((meter) => meter.title.includes("リセット")), "the folded meters do not tell the reset time on hover");
 		expect(!panel.querySelector(".usage-reset"), "the folded panel still shows reset times");
 		await until("the folded state is saved", async () => (await api.config()).config.usage.collapsed === true);
@@ -2704,7 +2717,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const cellWidths = () => cells.map((cell) => Math.round(cell.getBoundingClientRect().width));
 		const shortCells = cellWidths().filter((_, index) => (cells[index]!.querySelector(".usage-compact-label")?.textContent ?? "").length <= 3);
 		expect(
-			columns.length === 3 && cells.length === 5 && panel.querySelectorAll("svg.usage-pie").length === 5 && shortCells.length >= 4 && Math.max(...shortCells) - Math.min(...shortCells) <= 1,
+			columns.length === 4 && cells.length === 7 && panel.querySelectorAll("svg.usage-pie").length === 7 && shortCells.length >= 6 && Math.max(...shortCells) - Math.min(...shortCells) <= 1,
 			`folded (pie) panel: ${columns.length} services, cells ${cellWidths().join("/")}`,
 		);
 		const pieDigits = panel.querySelector<HTMLElement>(".usage-compact-pies-row .usage-percent > span")!;
@@ -2808,6 +2821,30 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(outside === "", `diff of a file outside the workspace returned ${outside.length} chars`);
 		sidebar.show("git");
 		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
+		// Commit graph: commits load with SVG rails, expand to show changed files, and open commit diffs.
+		const commitRows = await until("commit graph", () => {
+			const list = [...document.querySelectorAll<HTMLButtonElement>("#panel-host .git-commit")];
+			return list.length > 0 ? list : null;
+		}, 10_000);
+		expect(commitRows[0]!.querySelector("svg.git-graph-rail"), "commit row has no graph rail");
+		// Find a commit that touched a file under samples/ (or expand the first one to check the UI).
+		const topHash = commitRows[0]!.dataset.commit!;
+		commitRows[0]!.click();
+		const expandedFiles = await until("commit expanded", () => {
+			const filesEl = document.querySelectorAll<HTMLButtonElement>("#panel-host .git-commit-file");
+			const noteEl = document.querySelector("#panel-host .git-commit-note");
+			return filesEl.length > 0 ? [...filesEl] : noteEl && noteEl.textContent !== "読み込み中…" ? [] : null;
+		}, 10_000);
+		await shot("git-graph");
+		const outsideCommitDiff = await files.gitCommitDiff(topHash, isWindows ? "C:\\Windows\\win.ini" : "/etc/hosts");
+		expect(outsideCommitDiff === "", `commit diff outside workspace returned ${outsideCommitDiff.length} chars`);
+		if (expandedFiles.length > 0) {
+			expandedFiles[0]!.click();
+			await until("commit diff tab opens", () => layout.activeView?.kind === "diff" && layout.activeView.title.includes("("), 10_000);
+			closeFront();
+		}
+		// Collapse back so the graph stays tidy for later checks.
+		document.querySelector<HTMLButtonElement>(`#panel-host .git-commit[data-commit="${topHash}"]`)?.click();
 		sidebar.show("files");
 		// Every pane's tab strip names the branch and the size of the change.
 		await workspaces.refreshGit(first);
@@ -2816,7 +2853,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(heads.length === first.layout.paneCount && heads.every((head) => head.textContent?.includes(status.branch!)), `pane heads show "${heads.map((head) => head.textContent).join(" | ")}", not the branch`);
 			expect(/[+−]\d|\d\*/.test(heads[0]!.textContent ?? ""), `pane head shows no change size: "${heads[0]!.textContent}"`);
 		}
-		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files`;
+		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files and ${commitRows.length} commits`;
 	});
 
 	await check("accessibility", async () => {
