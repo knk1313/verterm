@@ -24,7 +24,13 @@ const HOOK_SCRIPT = `#!/bin/sh
 input=$(cat)
 dir="$HOME/.verterm"
 mkdir -p "$dir"
-printf '%s' "$input" > "$dir/claude-status.json.tmp" && mv "$dir/claude-status.json.tmp" "$dir/claude-status.json"
+# Fresh Claude Code sessions emit an initial payload before any API turn without
+# rate_limits; keep the last rate_limits snapshot instead of overwriting it.
+case "$input" in
+	*'"rate_limits"'*'"five_hour"'*|*'"rate_limits"'*'"seven_day"'*)
+		printf '%s' "$input" > "$dir/claude-status.json.$$.tmp" && mv "$dir/claude-status.json.$$.tmp" "$dir/claude-status.json"
+		;;
+esac
 if [ "$#" -gt 0 ]; then
 	printf '%s' "$input" | "$@"
 	exit
