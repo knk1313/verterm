@@ -85,15 +85,16 @@ function classify(index: string, worktree: string): GitFileStatus["status"] {
 
 /** Changed files under `root` (paths relative to it), from `git status --porcelain`. */
 export async function gitStatus(root: string): Promise<GitStatus> {
-	if (!findGitRepo(root)) return { repo: false, branch: null, files: [], insertions: 0, deletions: 0 };
-	const [status, prefixOut, stat] = await Promise.all([
+	if (!findGitRepo(root)) return { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
+	const [status, prefixOut, stat, headOut] = await Promise.all([
 		runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
 		runGit(root, ["rev-parse", "--show-prefix"]),
 		// " 3 files changed, 12 insertions(+), 4 deletions(-)"; fails (and counts 0) before the first commit.
 		runGit(root, ["diff", ...NO_DIFF_PROGRAMS, "--shortstat", "HEAD", "--", "."]),
+		runGit(root, ["rev-parse", "--short", "HEAD"]),
 	]);
 	const count = (word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(stat.stdout)?.[1] ?? 0);
-	if (!status.ok) return { repo: false, branch: null, files: [], insertions: 0, deletions: 0 };
+	if (!status.ok) return { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
 
 	// Paths are relative to the repository top; `root` may be a subfolder of it.
 	const prefix = prefixOut.stdout.trim();
@@ -110,7 +111,8 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 		files.push({ path: path.slice(prefix.length), status: classify(x, y), staged: x !== " " && x !== "?" });
 	}
 	files.sort((a, b) => a.path.localeCompare(b.path));
-	return { repo: true, branch: gitBranch(root), files, insertions: count("insertion"), deletions: count("deletion") };
+	const head = headOut.ok ? headOut.stdout.trim() || null : null;
+	return { repo: true, branch: gitBranch(root), head, files, insertions: count("insertion"), deletions: count("deletion") };
 }
 
 /** Unified diff of one file against HEAD (whole file as additions when untracked). */
@@ -235,7 +237,7 @@ const prCache = new Map<string, { at: number; pr: PullRequest | null }>();
 /** Pull request of the current branch via the GitHub CLI; null if none or `gh` is unavailable. */
 export async function pullRequest(root: string): Promise<PullRequest | null> {
 	const branch = gitBranch(root);
-	if (!branch || !Bun.which("gh")) return null;
+	if (!branch || !Bun.which("gh", { PATH: process.env.PATH })) return null;
 	const key = `${root}\0${branch}`;
 	const cached = prCache.get(key);
 	if (cached && Date.now() - cached.at < PR_TTL_MS) return cached.pr;

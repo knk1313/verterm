@@ -408,6 +408,8 @@ export function gitStatusLabel(status: GitFileStatus["status"]): string {
 export interface GitStatus {
 	repo: boolean;
 	branch: string | null;
+	/** Short HEAD commit hash, if the repository has commits (lets the Graph detect clean-tree HEAD moves). */
+	head?: string | null;
 	files: GitFileStatus[];
 	/** Lines added / removed against HEAD in tracked files. */
 	insertions: number;

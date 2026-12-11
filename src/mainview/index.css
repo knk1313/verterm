@@ -347,14 +347,14 @@ body.mac .titlebar { height: 38px; }
 .git-commit-meta { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 6px; }
 .git-commit-note { font-size: var(--font-xs); color: var(--text-muted); }
 .git-graph-rail { flex: none; display: block; overflow: visible; }
-.git-graph-rail line, .git-graph-rail path { fill: none; stroke-width: 1.6; stroke-linecap: round; }
-.git-graph-rail .git-lane-0 { stroke: #58a6ff; fill: #58a6ff; }
-.git-graph-rail .git-lane-1 { stroke: #bc8cff; fill: #bc8cff; }
-.git-graph-rail .git-lane-2 { stroke: #3fb950; fill: #3fb950; }
-.git-graph-rail .git-lane-3 { stroke: #d29922; fill: #d29922; }
-.git-graph-rail .git-lane-4 { stroke: #39c5cf; fill: #39c5cf; }
-.git-graph-rail .git-lane-5 { stroke: #ff7b72; fill: #ff7b72; }
-.git-graph-rail .git-dot { stroke-width: 1.8; }
+.git-graph-rail line, .git-graph-rail path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.git-graph-rail .git-lane-0 { color: #58a6ff; }
+.git-graph-rail .git-lane-1 { color: #bc8cff; }
+.git-graph-rail .git-lane-2 { color: #3fb950; }
+.git-graph-rail .git-lane-3 { color: #d29922; }
+.git-graph-rail .git-lane-4 { color: #39c5cf; }
+.git-graph-rail .git-lane-5 { color: #ff7b72; }
+.git-graph-rail .git-dot { stroke: currentColor; fill: currentColor; stroke-width: 1.8; }
 .git-graph-rail .git-dot.head { fill: var(--surface); stroke-width: 2; }
 .git-refs { flex: none; display: flex; align-items: center; gap: 3px; max-width: 48%; overflow: hidden; }
 .git-ref { display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 6px; border-radius: var(--radius-pill); font: 600 var(--font-xs)/1 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }

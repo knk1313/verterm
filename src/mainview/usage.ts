@@ -152,7 +152,6 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 			provider.plan ? h("span.usage-plan", null, provider.plan) : null,
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
-		provider.meters.length > 0 && provider.source ? h("div.usage-note.usage-source", null, provider.source) : null,
 		provider.canEnableLimits
 			? h(
 					"button.usage-enable",

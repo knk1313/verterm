@@ -2653,9 +2653,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(bars.length >= 4 && [...bars].every((bar) => bar.offsetWidth > 0), "usage bars are not drawn");
 		expect(panel.querySelector('[data-provider="openai"] .usage-reset')?.textContent?.startsWith("あと"), "the reset time is not shown");
 		expect(panel.querySelector('[data-provider="antigravity"] .usage-fill'), "Antigravity usage is not shown");
-		// Codex's meters are the last record of whichever Codex wrote it: where and when is shown under them.
-		const source = panel.querySelector('[data-provider="openai"] .usage-source')?.textContent ?? "";
-		expect(/^Codex アプリの \d+\/\d+ \d+:\d\d の記録$/.test(source), `the Codex record's source reads ${JSON.stringify(source)}`);
+		// Codex's meters keep their source in the hover tooltip rather than cluttering the panel with an extra line.
+		expect(!panel.querySelector('[data-provider="openai"] .usage-source'), "usage source line should not be shown inline");
+		const source = panel.querySelector<HTMLElement>('[data-provider="openai"]')?.title ?? "";
+		expect(/^Codex アプリの \d+\/\d+ \d+:\d\d の記録$/.test(source), `the Codex record's tooltip reads ${JSON.stringify(source)}`);
 		await shot("usage-open");
 		// Read from a real-shaped log: the desktop app's session (originator), the record's time, its 30-day window.
 		const { provider: fromLog, at } = await api.smokeCodexUsage();

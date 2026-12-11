@@ -30,7 +30,9 @@ export async function runCommand(
 			stdout: "pipe",
 			stderr: "ignore",
 			stdin: "ignore",
-			env: options.env ? (options.replaceEnv ? options.env : { ...process.env, ...options.env }) : undefined,
+			// Pass process.env explicitly so Bun picks up runtime PATH additions
+			// made by extendPath() (omitting env falls back to the initial C environ).
+			env: options.env ? (options.replaceEnv ? options.env : { ...process.env, ...options.env }) : { ...process.env },
 		});
 	} catch {
 		return { ok: false, code: NOT_FOUND, stdout: "" };
