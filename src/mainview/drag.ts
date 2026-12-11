@@ -37,17 +37,34 @@ export function dragHandle(handle: HTMLElement, axis: "x" | "y", start: () => (d
 		const classes = ["resizing", axis === "x" ? "resizing-col" : "resizing-row"];
 		document.body.classList.add(...classes);
 		handle.classList.add("dragging");
+		let rafId = 0;
+		let pendingDelta: number | null = null;
+		const flush = () => {
+			rafId = 0;
+			if (pendingDelta === null) return;
+			const delta = pendingDelta;
+			pendingDelta = null;
+			onMove(delta);
+		};
 		const move = (event: MouseEvent) => {
 			// Released outside the window, where its mouseup never arrives: stop where it is.
 			if ((event.buttons & 1) === 0) return up();
-			onMove(axis === "x" ? event.clientX - down.clientX : event.clientY - down.clientY);
+			pendingDelta = axis === "x" ? event.clientX - down.clientX : event.clientY - down.clientY;
+			if (!rafId) rafId = requestAnimationFrame(flush);
 		};
 		const up = () => {
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+			flush();
 			document.body.classList.remove(...classes);
 			handle.classList.remove("dragging");
 			window.removeEventListener("mousemove", move);
 			window.removeEventListener("mouseup", up);
 			window.removeEventListener("blur", up);
+			// Notify deferred ResizeObservers (terminals) to refit once at the settled size.
+			window.dispatchEvent(new Event("verterm-resize-end"));
 		};
 		window.addEventListener("mousemove", move);
 		window.addEventListener("mouseup", up);

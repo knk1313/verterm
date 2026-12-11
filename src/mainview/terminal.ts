@@ -362,7 +362,21 @@ export function createTerminalTab(
 	// this uses timers and not requestAnimationFrame). Direct refit() calls
 	// (shown again, zoom, settings) still run straight away.
 	const observedRefit = throttle(refit, REFIT_MS);
-	const observer = new ResizeObserver(() => observedRefit());
+	const observer = new ResizeObserver(() => {
+		// While dragging a pane or column divider inside the window, defer heavy
+		// WASM scrollback reflow and Retina GPU IOSurface canvas reallocations
+		// until mouseup (verterm-resize-end) so dragging stays smooth and cannot
+		// stall WebKit's GPU IPC queue.
+		if (document.body.classList.contains("resizing")) return;
+		observedRefit();
+	});
+	const onResizeEnd = () => {
+		observedRefit.cancel();
+		if (refit()) {
+			sendSize.flush();
+			if (!renderer?.resizeHooked) renderer?.redraw();
+		}
+	};
 	// The PTY hears the size once it has settled: a full-screen program
 	// (Claude Code, vim) redraws on every SIGWINCH, and the in-between sizes of
 	// a drag only made it flicker.
@@ -486,6 +500,7 @@ export function createTerminalTab(
 			renderer = driveRendering(term, host);
 			refit();
 			observer.observe(host);
+			window.addEventListener("verterm-resize-end", onResizeEnd);
 		} finally {
 			host.style.visibility = "";
 		}
@@ -777,6 +792,7 @@ export function createTerminalTab(
 			if (saveTimer) clearInterval(saveTimer);
 			void api.deleteScrollback(scrollbackId).catch(() => {});
 			observer.disconnect();
+			window.removeEventListener("verterm-resize-end", onResizeEnd);
 			observedRefit.cancel();
 			sendSize.cancel();
 			stopZoom();

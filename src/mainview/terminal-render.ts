@@ -228,6 +228,13 @@ export function resizeWithCursorRepair(
 		}
 	}
 
+	const oldRows = screen.rows;
+	if (newCols !== oldCols && newRows !== oldRows) {
+		// Guard against libghostty's simultaneous multi-axis shrink integer underflow
+		// (#12905: self.rows - cursor.y - 1 when cursor.y >= newRows): clamp rows
+		// first so cursor.y is inside newRows before resizeCols reflows columns.
+		screen.resize?.(oldCols, newRows);
+	}
 	screen.resize?.(newCols, newRows);
 
 	if (repair && typeof handle === "number" && typeof isRowWrappedFn === "function" && typeof screen.write === "function") {

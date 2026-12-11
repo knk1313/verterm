@@ -220,16 +220,18 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 
 	dragHandle($("sidebar-resizer"), "x", () => {
 		const start = sidebar.getBoundingClientRect().width;
+		const minWidth = columnMin("sidebar");
 		return (delta) => {
-			sidebar.style.width = `${Math.min(640, Math.max(columnMin("sidebar"), start + delta))}px`;
+			sidebar.style.width = `${Math.min(640, Math.max(minWidth, start + delta))}px`;
 		};
 	});
 	const filePanel = $("filepanel");
 	dragHandle($("panel-resizer"), "x", () => {
 		const start = filePanel.getBoundingClientRect().width;
+		const minWidth = columnMin("filepanel");
 		// The handle is on the panel's left edge: dragging left makes it wider.
 		return (delta) => {
-			filePanel.style.width = `${Math.min(720, Math.max(columnMin("filepanel"), start - delta))}px`;
+			filePanel.style.width = `${Math.min(720, Math.max(minWidth, start - delta))}px`;
 		};
 	});
 

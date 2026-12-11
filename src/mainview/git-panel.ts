@@ -257,21 +257,38 @@ export class GitPanel {
 			resizer.classList.add("dragging");
 			document.body.style.cursor = "row-resize";
 			document.body.style.userSelect = "none";
-			const onMove = (move: MouseEvent) => {
-				const raw = (move.clientY - rect.top) / rect.height;
+			let rafId = 0;
+			let pendingY: number | null = null;
+			const flush = () => {
+				rafId = 0;
+				if (pendingY === null) return;
+				const raw = (pendingY - rect.top) / rect.height;
+				pendingY = null;
 				this.splitRatio = Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, raw));
 				this.applySplit();
 			};
+			const onMove = (move: MouseEvent) => {
+				if ((move.buttons & 1) === 0) return onUp();
+				pendingY = move.clientY;
+				if (!rafId) rafId = requestAnimationFrame(flush);
+			};
 			const onUp = () => {
+				if (rafId) {
+					cancelAnimationFrame(rafId);
+					rafId = 0;
+				}
+				flush();
 				resizer.classList.remove("dragging");
 				document.body.style.cursor = "";
 				document.body.style.userSelect = "";
 				saveSplitRatio(this.splitRatio);
 				window.removeEventListener("mousemove", onMove);
 				window.removeEventListener("mouseup", onUp);
+				window.removeEventListener("blur", onUp);
 			};
 			window.addEventListener("mousemove", onMove);
 			window.addEventListener("mouseup", onUp);
+			window.addEventListener("blur", onUp);
 		});
 	}
 

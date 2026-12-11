@@ -31,14 +31,33 @@ export function describeTarget(target: EventTarget | null): string {
 /** Start beating; `front` names what is in front (a terminal, a Markdown preview, ...). */
 export function startWatchdog(front: () => string) {
 	const keys: PageBeat["keys"] = [];
+	const record = (key: string, target: string) => {
+		keys.push({ at: Date.now(), key, target });
+		if (keys.length > KEPT) keys.shift();
+	};
 	window.addEventListener(
 		"keydown",
 		(event) => {
-			keys.push({ at: Date.now(), key: describeKey(event), target: describeTarget(event.target) });
-			if (keys.length > KEPT) keys.shift();
+			record(describeKey(event), describeTarget(event.target));
 		},
 		true,
 	);
+	window.addEventListener(
+		"mousedown",
+		(event) => {
+			const resizer = event.target instanceof Element ? event.target.closest(".resizer") : null;
+			if (resizer) record("resize-drag", resizer.id ? `#${resizer.id}` : describeTarget(resizer));
+		},
+		true,
+	);
+	window.addEventListener("verterm-resize-end", () => record("resize-end", "window"));
+	let lastWindowResize = 0;
+	window.addEventListener("resize", () => {
+		const now = Date.now();
+		if (now - lastWindowResize < 500) return;
+		lastWindowResize = now;
+		record("window-resize", `${window.innerWidth}x${window.innerHeight}`);
+	});
 	// Before the first workspace opens there is nothing in front (and asking throws): beat anyway.
 	const inFront = () => {
 		try {
