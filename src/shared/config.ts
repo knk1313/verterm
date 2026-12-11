@@ -302,9 +302,9 @@ export interface ClientBootstrap {
 /** The agents whose hooks verTerm can register from its settings (see src/bun/agent-hooks.ts). */
 export type HookAgent = "claude" | "codex" | "opencode";
 
-/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "lca". */
+/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "Antigravity", "lca". */
 export function agentTitle(agent: string): string {
-	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca" };
+	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca", agy: "Antigravity", antigravity: "Antigravity" };
 	return known[agent] ?? agent.replace(/^./, (first) => first.toUpperCase());
 }
 
@@ -408,10 +408,90 @@ export function gitStatusLabel(status: GitFileStatus["status"]): string {
 export interface GitStatus {
 	repo: boolean;
 	branch: string | null;
+	/** Short HEAD commit hash, if the repository has commits (lets the Graph detect clean-tree HEAD moves). */
+	head?: string | null;
 	files: GitFileStatus[];
 	/** Lines added / removed against HEAD in tracked files. */
 	insertions: number;
 	deletions: number;
+}
+
+/** A branch, remote branch, tag or HEAD ref decorating a commit. */
+export interface GitRef {
+	name: string;
+	kind: "head" | "branch" | "remote" | "tag";
+}
+
+/**
+ * Parse git's `%D` decoration list produced with `--decorate=full`.
+ * Distinguishes slash-named local branches (`refs/heads/feat/x`) from remotes
+ * (`refs/remotes/origin/x`) and drops non-branch namespaces like `refs/stash`
+ * or `refs/pull/1/head`.
+ */
+export function parseGitRefs(raw: string): GitRef[] {
+	if (!raw.trim()) return [];
+	const refs: GitRef[] = [];
+	for (const item of raw.split(",")) {
+		const token = item.trim();
+		if (!token) continue;
+		const headArrow = /^HEAD -> (.+)$/.exec(token);
+		if (headArrow) {
+			refs.push({ name: headArrow[1]!.replace(/^refs\/heads\//, ""), kind: "head" });
+			continue;
+		}
+		if (token === "HEAD") {
+			refs.push({ name: "HEAD", kind: "head" });
+			continue;
+		}
+		if (token.startsWith("tag: ")) {
+			refs.push({ name: token.slice(5).replace(/^refs\/tags\//, ""), kind: "tag" });
+			continue;
+		}
+		if (token.startsWith("refs/heads/")) {
+			refs.push({ name: token.slice("refs/heads/".length), kind: "branch" });
+			continue;
+		}
+		if (token.startsWith("refs/remotes/")) {
+			const name = token.slice("refs/remotes/".length);
+			// Skip symbolic remote HEAD pointers such as "origin/HEAD".
+			if (/^[^/]+\/HEAD$/.test(name)) continue;
+			refs.push({ name, kind: "remote" });
+			continue;
+		}
+		if (token.startsWith("refs/tags/")) {
+			refs.push({ name: token.slice("refs/tags/".length), kind: "tag" });
+			continue;
+		}
+		// Ignore any other ref namespace (refs/stash, refs/pull/*/head, refs/notes/*, ...).
+		if (token.startsWith("refs/")) continue;
+		if (!/\/HEAD$/.test(token)) refs.push({ name: token, kind: "branch" });
+	}
+	return refs;
+}
+
+/** One entry in the repository's commit history (git log). */
+export interface GitCommit {
+	hash: string;
+	shortHash: string;
+	parents: string[];
+	subject: string;
+	author: string;
+	/** Commit timestamp in milliseconds since epoch. */
+	timestamp: number;
+	refs: GitRef[];
+}
+
+/** One file changed by a specific commit. */
+export interface GitCommitFile {
+	path: string;
+	status: GitFileStatus["status"];
+	oldPath?: string;
+}
+
+export interface GitHistory {
+	repo: boolean;
+	commits: GitCommit[];
+	hasMore: boolean;
 }
 
 export interface PullRequest {
@@ -473,7 +553,7 @@ export interface UsageMeter {
 }
 
 export interface UsageProvider {
-	id: "claude" | "openai" | "copilot";
+	id: "claude" | "openai" | "copilot" | "antigravity";
 	name: string;
 	plan: string | null;
 	meters: UsageMeter[];

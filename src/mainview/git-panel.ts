@@ -1,24 +1,116 @@
-// Sidebar panel: files changed against HEAD. Click a file (or Enter) to see
-// its diff; double-click (or Shift+Enter) opens the file itself.
+// Sidebar panel: uncommitted changes against HEAD and a collapsible commit
+// graph (Graph) whose commits expand to show their changed files and diffs.
 
-import { type GitStatus, gitStatusLabel } from "../shared/config";
-import { h } from "./dom";
-import { iconFor } from "./icons";
+import { type GitCommit, type GitCommitFile, type GitStatus, gitStatusLabel, sameJson } from "../shared/config";
+import type { RootApi } from "./api";
+import { h, iconButton } from "./dom";
+import { computeGraphLayout, renderContinuationRail, renderGraphRail } from "./git-graph";
+import { iconFor, icons } from "./icons";
 import { baseName, dirName } from "./paths";
 
 export interface GitHost {
 	openDiff(path: string): void;
+	openCommitDiff(commit: string, shortHash: string, path: string): void;
 	openFile(path: string): void;
 }
 
+const LOG_PAGE = 50;
+
+function formatCommitDate(timestamp: number): string {
+	if (!timestamp) return "";
+	return new Date(timestamp).toLocaleString("ja-JP", {
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+function statusLetter(status: GitCommitFile["status"]): string {
+	return status === "?" ? "U" : status === "U" ? "!" : status;
+}
+
+function statusClass(status: GitCommitFile["status"]): string {
+	return `git-${status === "?" ? "untracked" : status}`;
+}
+
 export class GitPanel {
-	readonly el = h("section.side-panel");
+	readonly el = h("section.side-panel.git-panel");
+
+	private emptyEl = h("div.tree-empty");
+	private changesSection: HTMLElement;
+	private changesCount = h("span.badge");
+	private changesBody = h("div.git-section-body");
+	private graphSection: HTMLElement;
+	private graphBody = h("div.git-section-body");
+	private graphRefreshBtn: HTMLButtonElement;
+
+	private changesOpen = true;
+	private graphOpen = true;
+
+	private files: RootApi | null = null;
+	private historyRootId: string | null = null;
+	private lastStatusKey = "";
+	private commits: GitCommit[] = [];
+	private hasMore = false;
+	private loadingHistory = false;
+	private pendingHistoryRefresh = false;
+	private historyFailed = false;
+	private historyLoaded = false;
+	private loadToken = 0;
+
+	private expanded = new Set<string>();
+	private commitFiles = new Map<string, GitCommitFile[]>();
+	private loadingCommit = new Set<string>();
 
 	constructor(private host: GitHost) {
-		// Up and down walk the list.
+		const changesChevron = h("span.git-section-chevron", { html: icons.chevron, "aria-hidden": "true" });
+		const changesToggle = h(
+			"button.git-section-toggle",
+			{
+				type: "button",
+				"aria-expanded": "true",
+				onClick: () => {
+					this.changesOpen = !this.changesOpen;
+					this.changesSection.classList.toggle("collapsed", !this.changesOpen);
+					changesToggle.setAttribute("aria-expanded", String(this.changesOpen));
+				},
+			},
+			changesChevron,
+			h("span.git-section-title", null, "変更"),
+			this.changesCount,
+		);
+		this.changesSection = h("div.git-section", null, h("div.git-section-head", null, changesToggle), this.changesBody);
+
+		const graphChevron = h("span.git-section-chevron", { html: icons.chevron, "aria-hidden": "true" });
+		const graphToggle = h(
+			"button.git-section-toggle",
+			{
+				type: "button",
+				"aria-expanded": "true",
+				onClick: () => {
+					this.graphOpen = !this.graphOpen;
+					this.graphSection.classList.toggle("collapsed", !this.graphOpen);
+					graphToggle.setAttribute("aria-expanded", String(this.graphOpen));
+					if (this.graphOpen && !this.historyLoaded && this.files) void this.refreshHistory(true);
+				},
+			},
+			graphChevron,
+			h("span.git-section-title", null, "Graph"),
+		);
+		this.graphRefreshBtn = iconButton(icons.refresh, "履歴を更新", () => void this.refreshHistory(true));
+		this.graphSection = h("div.git-section.git-graph-section", null, h("div.git-section-head", null, graphToggle, this.graphRefreshBtn), this.graphBody);
+
+		this.el.append(this.emptyEl, this.changesSection, this.graphSection);
+		this.emptyEl.hidden = true;
+		this.changesSection.hidden = true;
+		this.graphSection.hidden = true;
+
+		// ArrowUp / ArrowDown walk every visible row across both sections.
 		this.el.addEventListener("keydown", (event) => {
 			if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-			const rows = [...this.el.querySelectorAll<HTMLElement>(".git-row")];
+			const rows = [...this.el.querySelectorAll<HTMLElement>(".git-row, .git-commit, .git-commit-file")].filter((row) => row.offsetHeight > 0);
 			const at = rows.indexOf(document.activeElement as HTMLElement);
 			if (at < 0) return;
 			event.preventDefault();
@@ -27,28 +119,180 @@ export class GitPanel {
 	}
 
 	/** `failed`: the last read of the status failed (as opposed to not having finished yet). */
-	render(status: GitStatus | null, failed = false) {
-		// The panel is redrawn on every refresh: keep the keyboard on the same file.
-		const focused = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
-		this.draw(status, failed);
-		if (focused !== undefined) [...this.el.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focused)?.focus();
+	render(status: GitStatus | null, failed = false, files?: RootApi) {
+		if (files && files.id !== this.historyRootId) {
+			this.files = files;
+			this.resetHistory(files.id);
+		} else if (files) {
+			this.files = files;
+		}
+		// Keep keyboard focus on the same change row across periodic refreshes.
+		const focusedPath = this.changesBody.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
+		this.drawChanges(status, failed);
+		if (focusedPath !== undefined) {
+			[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
+		}
+		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.head ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
+		const statusChanged = statusKey !== this.lastStatusKey;
+		this.lastStatusKey = statusKey;
+		if (status?.repo && this.graphOpen && this.files && (!this.historyLoaded || statusChanged)) {
+			void this.refreshHistory(statusChanged);
+		}
 	}
 
-	private draw(status: GitStatus | null, failed: boolean) {
+	/** Reload the commit graph for `files` (or the current root). */
+	async refreshHistory(force = false, files?: RootApi) {
+		const target = files ?? this.files;
+		if (!target) return;
+		if (target.id !== this.historyRootId) {
+			this.files = target;
+			this.resetHistory(target.id);
+		}
+		if (!force && (this.loadingHistory || this.historyLoaded)) return;
+		if (this.loadingHistory) {
+			this.pendingHistoryRefresh = true;
+			return;
+		}
+		const token = ++this.loadToken;
+		this.loadingHistory = true;
+		this.pendingHistoryRefresh = false;
+		this.historyFailed = false;
+		this.graphRefreshBtn.classList.add("busy");
+		const hadLoaded = this.historyLoaded;
+		const limit = Math.max(LOG_PAGE, Math.min(200, this.commits.length));
+		if (this.commits.length === 0) this.drawGraph();
+		let changed = !hadLoaded;
+		try {
+			const history = await target.gitLog(limit, 0);
+			if (token !== this.loadToken) return;
+			if (!hadLoaded || history.hasMore !== this.hasMore || !sameJson(history.commits, this.commits)) {
+				this.commits = history.commits;
+				this.hasMore = history.hasMore;
+				changed = true;
+				// Drop cached file lists for commits no longer in view after a reset/rebase.
+				const present = new Set(this.commits.map((commit) => commit.hash));
+				for (const hash of [...this.expanded]) {
+					if (!present.has(hash)) this.expanded.delete(hash);
+				}
+				for (const hash of [...this.commitFiles.keys()]) {
+					if (!present.has(hash)) this.commitFiles.delete(hash);
+				}
+			}
+			this.historyLoaded = true;
+		} catch {
+			if (token !== this.loadToken) return;
+			this.historyFailed = true;
+			changed = true;
+		} finally {
+			if (token === this.loadToken) {
+				this.loadingHistory = false;
+				this.graphRefreshBtn.classList.remove("busy");
+				if (changed) this.drawGraph();
+				if (this.pendingHistoryRefresh) {
+					this.pendingHistoryRefresh = false;
+					void this.refreshHistory(true);
+				}
+			}
+		}
+	}
+
+	private async loadMore() {
+		if (!this.files || this.loadingHistory || !this.hasMore) return;
+		const token = this.loadToken;
+		this.loadingHistory = true;
+		this.drawGraph();
+		try {
+			const next = await this.files.gitLog(LOG_PAGE, this.commits.length);
+			if (token !== this.loadToken) return;
+			const seen = new Set(this.commits.map((commit) => commit.hash));
+			for (const commit of next.commits) {
+				if (!seen.has(commit.hash)) this.commits.push(commit);
+			}
+			this.hasMore = next.hasMore;
+		} catch {
+			// Keep already loaded commits visible.
+		} finally {
+			if (token === this.loadToken) {
+				this.loadingHistory = false;
+				this.drawGraph();
+				if (this.pendingHistoryRefresh) {
+					this.pendingHistoryRefresh = false;
+					void this.refreshHistory(true);
+				}
+			}
+		}
+	}
+
+	private async toggleCommit(commit: GitCommit) {
+		const { hash } = commit;
+		if (this.expanded.has(hash)) {
+			this.expanded.delete(hash);
+			this.drawGraph(hash);
+			return;
+		}
+		this.expanded.add(hash);
+		if (!this.commitFiles.has(hash) && this.files && !this.loadingCommit.has(hash)) {
+			const token = this.loadToken;
+			this.loadingCommit.add(hash);
+			this.drawGraph(hash);
+			try {
+				const list = await this.files.gitCommitFiles(hash);
+				if (token !== this.loadToken) return;
+				this.commitFiles.set(hash, list);
+			} catch {
+				if (token !== this.loadToken) return;
+				this.commitFiles.set(hash, []);
+			} finally {
+				this.loadingCommit.delete(hash);
+				if (token === this.loadToken) this.drawGraph(hash);
+			}
+			return;
+		}
+		this.drawGraph(hash);
+	}
+
+	private resetHistory(rootId: string) {
+		this.loadToken++;
+		this.historyRootId = rootId;
+		this.lastStatusKey = "";
+		this.commits = [];
+		this.hasMore = false;
+		this.loadingHistory = false;
+		this.pendingHistoryRefresh = false;
+		this.historyFailed = false;
+		this.historyLoaded = false;
+		this.expanded.clear();
+		this.commitFiles.clear();
+		this.loadingCommit.clear();
+		this.graphRefreshBtn.classList.remove("busy");
+	}
+
+	private drawChanges(status: GitStatus | null, failed: boolean) {
 		if (!status) {
-			this.el.replaceChildren(h("div.tree-empty", null, failed ? "変更を読み込めませんでした。しばらくすると読み直します" : "読み込み中…"));
+			this.emptyEl.textContent = failed ? "変更を読み込めませんでした。しばらくすると読み直します" : "読み込み中…";
+			this.emptyEl.hidden = false;
+			this.changesSection.hidden = true;
+			this.graphSection.hidden = true;
 			return;
 		}
 		if (!status.repo) {
-			this.el.replaceChildren(h("div.tree-empty", null, "git リポジトリではありません"));
+			this.emptyEl.textContent = "git リポジトリではありません";
+			this.emptyEl.hidden = false;
+			this.changesSection.hidden = true;
+			this.graphSection.hidden = true;
 			return;
 		}
+		this.emptyEl.hidden = true;
+		this.changesSection.hidden = false;
+		this.graphSection.hidden = false;
+		this.changesCount.textContent = String(status.files.length);
+		this.changesCount.hidden = status.files.length === 0;
+
 		if (status.files.length === 0) {
-			this.el.replaceChildren(h("div.tree-empty", null, "変更はありません"));
+			this.changesBody.replaceChildren(h("div.git-empty-inline", null, "変更はありません"));
 			return;
 		}
-		this.el.replaceChildren(
-			h("div.search-summary", null, `${status.files.length} 件の変更`),
+		this.changesBody.replaceChildren(
 			...status.files.map((file) => {
 				const row = h(
 					"button.git-row",
@@ -57,7 +301,7 @@ export class GitPanel {
 					h("span.git-name", null, baseName(file.path)),
 					h("span.git-dir", null, dirName(file.path)),
 					// Untracked shows as "U" (as in VS Code), so a conflict ("U" in git) shows as "!".
-					h(`span.git-status.git-${file.status === "?" ? "untracked" : file.status}`, null, file.status === "?" ? "U" : file.status === "U" ? "!" : file.status),
+					h(`span.git-status.${statusClass(file.status)}`, null, statusLetter(file.status)),
 				);
 				// A deleted file has no content to open, only a diff.
 				row.addEventListener("click", () => this.host.openDiff(file.path));
@@ -73,5 +317,137 @@ export class GitPanel {
 				return row;
 			}),
 		);
+	}
+
+	private drawGraph(focusCommit?: string) {
+		const active = this.graphBody.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+		const keepCommit = focusCommit ?? active?.dataset.commit;
+		const keepPath = focusCommit ? undefined : active?.dataset.path;
+
+		if (this.commits.length === 0) {
+			const message = this.loadingHistory
+				? "読み込み中…"
+				: this.historyFailed
+					? "履歴を読み込めませんでした"
+					: "コミット履歴がありません";
+			this.graphBody.replaceChildren(h("div.git-empty-inline", null, message));
+			return;
+		}
+
+		const layout = computeGraphLayout(this.commits);
+		const nodes: HTMLElement[] = [];
+
+		for (const graphRow of layout.rows) {
+			const { commit } = graphRow;
+			const isHead = commit.refs.some((ref) => ref.kind === "head");
+			const isExpanded = this.expanded.has(commit.hash);
+			const tooltip = `${commit.subject}\n${commit.shortHash} — ${commit.author}${commit.timestamp ? ` (${formatCommitDate(commit.timestamp)})` : ""}`;
+
+			const headRef = commit.refs.find((ref) => ref.kind === "head");
+			const localBranches = commit.refs.filter((ref) => ref.kind === "branch");
+			const remoteRefs = commit.refs.filter((ref) => ref.kind === "remote");
+			const tagRefs = commit.refs.filter((ref) => ref.kind === "tag");
+
+			// Collapse matching remote branch (e.g. origin/main next to main) into a compact cloud pill.
+			const localNames = new Set([headRef?.name, ...localBranches.map((ref) => ref.name)].filter(Boolean));
+			const badges: HTMLElement[] = [];
+			if (headRef) badges.push(h("span.git-ref.head", { title: `HEAD -> ${headRef.name}` }, headRef.name));
+			for (const ref of localBranches) badges.push(h("span.git-ref.branch", { title: ref.name }, ref.name));
+			for (const ref of remoteRefs) {
+				const short = ref.name.slice(ref.name.indexOf("/") + 1);
+				if (localNames.has(short)) {
+					badges.push(h("span.git-ref.remote.icon-only", { title: ref.name, html: icons.cloud }));
+				} else {
+					badges.push(h("span.git-ref.remote", { title: ref.name }, h("span.git-ref-icon", { html: icons.cloud }), ref.name));
+				}
+			}
+			for (const ref of tagRefs) badges.push(h("span.git-ref.tag", { title: `tag: ${ref.name}` }, ref.name));
+
+			const rowEl = h(
+				`button.git-commit${isHead ? ".head" : ""}${isExpanded ? ".expanded" : ""}`,
+				{
+					type: "button",
+					"data-commit": commit.hash,
+					"aria-expanded": String(isExpanded),
+					title: tooltip,
+				},
+				renderGraphRail(graphRow, layout.maxCols, isHead),
+				h("span.git-commit-subject", null, commit.subject || commit.shortHash),
+				badges.length > 0 ? h("span.git-refs", null, ...badges) : null,
+			);
+			rowEl.addEventListener("click", () => void this.toggleCommit(commit));
+			nodes.push(rowEl);
+
+			if (isExpanded) {
+				if (this.loadingCommit.has(commit.hash)) {
+					nodes.push(
+						h(
+							"div.git-commit-meta",
+							null,
+							renderContinuationRail(graphRow, layout.maxCols),
+							h("span.git-commit-note", null, "読み込み中…"),
+						),
+					);
+				} else {
+					const files = this.commitFiles.get(commit.hash) ?? [];
+					if (files.length === 0) {
+						nodes.push(
+							h(
+								"div.git-commit-meta",
+								null,
+								renderContinuationRail(graphRow, layout.maxCols),
+								h("span.git-commit-note", null, "変更されたファイルはありません"),
+							),
+						);
+					} else {
+						for (const file of files) {
+							const fileRow = h(
+								"button.git-commit-file",
+								{
+									type: "button",
+									"data-commit": commit.hash,
+									"data-path": file.path,
+									title: `${file.oldPath ? `${file.oldPath} → ` : ""}${file.path} — ${gitStatusLabel(file.status)} (${commit.shortHash})`,
+								},
+								renderContinuationRail(graphRow, layout.maxCols),
+								h("span.tree-icon", { html: iconFor(file.path) }),
+								h("span.git-name", null, baseName(file.path)),
+								h("span.git-dir", null, dirName(file.path)),
+								h(`span.git-status.${statusClass(file.status)}`, null, statusLetter(file.status)),
+							);
+							fileRow.addEventListener("click", () => this.host.openCommitDiff(commit.hash, commit.shortHash, file.path));
+							const openFile = () => {
+								if (file.status !== "D") this.host.openFile(file.path);
+							};
+							fileRow.addEventListener("dblclick", openFile);
+							fileRow.addEventListener("keydown", (event) => {
+								if (event.key !== "Enter" || !event.shiftKey) return;
+								event.preventDefault();
+								openFile();
+							});
+							nodes.push(fileRow);
+						}
+					}
+				}
+			}
+		}
+
+		if (this.hasMore) {
+			const more = h(
+				"button.git-load-more",
+				{ type: "button", disabled: this.loadingHistory, onClick: () => void this.loadMore() },
+				this.loadingHistory ? "読み込み中…" : "さらに読み込む",
+			);
+			nodes.push(more);
+		}
+
+		this.graphBody.replaceChildren(...nodes);
+
+		if (keepCommit) {
+			const target = keepPath
+				? [...this.graphBody.querySelectorAll<HTMLElement>(".git-commit-file")].find((el) => el.dataset.commit === keepCommit && el.dataset.path === keepPath)
+				: [...this.graphBody.querySelectorAll<HTMLElement>(".git-commit")].find((el) => el.dataset.commit === keepCommit);
+			target?.focus();
+		}
 	}
 }

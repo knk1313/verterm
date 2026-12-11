@@ -2,10 +2,41 @@
 // composition, so text looks the same before and after it is committed.
 import type { Terminal } from "ghostty-web";
 
+/**
+ * Measured glyph widths per canvas font string. Canvas measureText() invokes
+ * CoreText synchronously on macOS WebKit, so caching avoids measuring every
+ * wide character on every repainted frame.
+ */
+const MAX_CACHED_FONTS = 16;
+const MAX_GLYPHS_PER_FONT = 4096;
+const widthCache = new Map<string, Map<string, number>>();
+
+function measuredWidth(ctx: CanvasRenderingContext2D, text: string): number {
+	const font = ctx.font;
+	let byText = widthCache.get(font);
+	if (!byText) {
+		if (widthCache.size >= MAX_CACHED_FONTS) {
+			const oldest = widthCache.keys().next().value;
+			if (oldest !== undefined) widthCache.delete(oldest);
+		}
+		byText = new Map<string, number>();
+		widthCache.set(font, byText);
+	}
+	const cached = byText.get(text);
+	if (cached !== undefined) return cached;
+	const width = ctx.measureText(text).width;
+	if (byText.size >= MAX_GLYPHS_PER_FONT) {
+		const oldest = byText.keys().next().value;
+		if (oldest !== undefined) byText.delete(oldest);
+	}
+	byText.set(text, width);
+	return width;
+}
+
 /** The x at which to draw `text` so it sits centred in a span of `span` px (wide glyphs only). */
 export function glyphX(ctx: CanvasRenderingContext2D, text: string, x: number, span: number): number {
 	if (!span) return x;
-	const width = ctx.measureText(text).width;
+	const width = measuredWidth(ctx, text);
 	return width < span ? x + (span - width) / 2 : x;
 }
 

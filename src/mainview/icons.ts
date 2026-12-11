@@ -39,6 +39,7 @@ export const icons = {
 	refresh: svg('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/>'),
 	minus: svg('<path d="M3 8h10"/>'),
 	fit: svg('<path d="M2 8h12M2 8l2.5-2.5M2 8l2.5 2.5M14 8l-2.5-2.5M14 8l-2.5 2.5"/>'),
+	cloud: svg('<path d="M4.5 12h7.2a2.8 2.8 0 0 0 .4-5.6A4 4 0 0 0 4.4 5.5a2.6 2.6 0 0 0 .1 6.5z"/>'),
 };
 
 export function iconFor(path: string): string {

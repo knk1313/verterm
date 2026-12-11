@@ -14,6 +14,7 @@ const PAGES: Record<UsageProvider["id"], string> = {
 	claude: "https://claude.ai/settings/usage",
 	openai: "https://chatgpt.com/codex/settings/usage",
 	copilot: "https://github.com/settings/copilot/features",
+	antigravity: "https://antigravity.google",
 };
 
 /** "あと 2時間" / "あと 4日" until `at`. */
@@ -48,8 +49,8 @@ function meterRow(meter: UsageMeter, now: number): HTMLElement {
 const providerLink = (provider: UsageProvider, label = provider.name) =>
 	h("button.usage-link", { title: `${provider.name} の使用量のページを開く`, onClick: () => void window.open(PAGES[provider.id]) }, label);
 
-/** The short name for the pie layout, where three services share the sidebar's width. */
-const SHORT_NAMES: Record<UsageProvider["id"], string> = { claude: "Claude", openai: "Codex", copilot: "Copilot" };
+/** The short name for the pie layout, where services share the sidebar's width. */
+const SHORT_NAMES: Record<UsageProvider["id"], string> = { claude: "Claude", openai: "Codex", copilot: "Copilot", antigravity: "AGY" };
 
 /**
  * What a folded meter says: the percentage, or the count when there is no
@@ -151,7 +152,6 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 			provider.plan ? h("span.usage-plan", null, provider.plan) : null,
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
-		provider.meters.length > 0 && provider.source ? h("div.usage-note.usage-source", null, provider.source) : null,
 		provider.canEnableLimits
 			? h(
 					"button.usage-enable",

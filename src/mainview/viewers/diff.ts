@@ -1,4 +1,4 @@
-// Read-only unified diff of one file against HEAD.
+// Read-only unified diff of one file: against HEAD, or within a specific commit.
 
 import { h } from "../dom";
 import { icons } from "../icons";
@@ -8,6 +8,7 @@ import { baseName } from "../paths";
 import { errorBox, type ViewerContext } from "./shared";
 
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
+export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
 
 function renderDiff(diff: string): HTMLElement {
 	const table = h("div.diff");
@@ -39,34 +40,75 @@ function renderDiff(diff: string): HTMLElement {
 	return table;
 }
 
-export function createDiffTab(path: string, ctx: ViewerContext): TabView {
+interface DiffTabSpec {
+	path: string;
+	title: string;
+	heading: string;
+	empty: string;
+	key: string;
+	immutable: boolean;
+	load(): Promise<string>;
+}
+
+function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 	const body = h("div.viewer-scroll");
-	const open = h("button.text-btn", { onClick: () => ctx.openFile(path) }, "ファイルを開く");
-	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, `${path}（HEAD との差分）`), open), body);
+	const open = h("button.text-btn", { onClick: () => ctx.openFile(spec.path) }, "ファイルを開く");
+	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), open), body);
 	const find = createFindBar(el, () => body);
-	// The watcher re-reads the diff every few seconds; redraw only when it changed.
+	// The watcher re-reads working-tree diffs every few seconds; redraw only when it changed.
 	let shown: string | null = null;
 	return {
 		kind: "diff",
-		title: `${baseName(path)} (diff)`,
+		title: spec.title,
 		icon: icons.diff,
-		key: diffKey(ctx.files.id, path),
+		key: spec.key,
 		rootId: ctx.files.id,
-		state: () => ({ kind: "diff", path }),
+		state: () => (spec.immutable ? null : { kind: "diff", path: spec.path }),
 		// `path` stays unset so the file tree does not select a diff; the
 		// watcher re-reads visible diffs periodically instead.
 		el,
 		find: () => find.open(),
 		async reload() {
+			if (spec.immutable && shown !== null) return;
 			try {
-				const diff = await ctx.files.gitDiff(path);
+				const diff = await spec.load();
 				if (diff === shown) return;
 				shown = diff;
-				body.replaceChildren(diff.trim() ? renderDiff(diff) : h("div.viewer-empty", null, "HEAD との差分はありません"));
+				body.replaceChildren(diff.trim() ? renderDiff(diff) : h("div.viewer-empty", null, spec.empty));
 			} catch (error) {
 				shown = null;
 				body.replaceChildren(errorBox(error));
 			}
 		},
 	};
+}
+
+export function createDiffTab(path: string, ctx: ViewerContext): TabView {
+	return buildDiffTab(
+		{
+			path,
+			title: `${baseName(path)} (diff)`,
+			heading: `${path}（HEAD との差分）`,
+			empty: "HEAD との差分はありません",
+			key: diffKey(ctx.files.id, path),
+			immutable: false,
+			load: () => ctx.files.gitDiff(path),
+		},
+		ctx,
+	);
+}
+
+export function createCommitDiffTab(commit: string, shortHash: string, path: string, ctx: ViewerContext): TabView {
+	return buildDiffTab(
+		{
+			path,
+			title: `${baseName(path)} (${shortHash})`,
+			heading: `${path}（${shortHash} の差分）`,
+			empty: "このコミットにテキスト差分はありません",
+			key: commitDiffKey(ctx.files.id, commit, path),
+			immutable: true,
+			load: () => ctx.files.gitCommitDiff(commit, path),
+		},
+		ctx,
+	);
 }

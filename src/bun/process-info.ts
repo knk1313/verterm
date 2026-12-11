@@ -21,7 +21,7 @@ export interface ProcessInfo {
 }
 
 /** CLI coding agents recognised by process name. */
-const AGENTS = /^(claude|codex|aider|gemini|opencode|amp|cursor-agent|goose|copilot)$/i;
+const AGENTS = /^(claude|codex|aider|gemini|agy|antigravity|opencode|amp|cursor-agent|goose|copilot)$/i;
 
 export const processInfoSupported = process.platform !== "win32";
 

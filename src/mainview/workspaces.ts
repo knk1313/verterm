@@ -24,7 +24,7 @@ import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
-import { createBrowserTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
+import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
 export interface Workspace {
 	root: RootInfo;
@@ -400,6 +400,20 @@ export class WorkspaceManager {
 			return { view: existing, loaded: existing.reload?.() ?? Promise.resolve() };
 		}
 		const view = createDiffTab(path, this.viewerContext(workspace));
+		this.place(workspace, view);
+		const loaded = view.reload?.() ?? Promise.resolve();
+		loaded.catch(console.error);
+		return { view, loaded };
+	}
+
+	/** Show a file's changes within a specific commit. */
+	openCommitDiff(workspace: Workspace, commit: string, shortHash: string, path: string): OpenedFile {
+		const existing = workspace.layout.findByKey(commitDiffKey(workspace.files.id, commit, path));
+		if (existing) {
+			workspace.layout.revealView(existing);
+			return { view: existing, loaded: existing.reload?.() ?? Promise.resolve() };
+		}
+		const view = createCommitDiffTab(commit, shortHash, path, this.viewerContext(workspace));
 		this.place(workspace, view);
 		const loaded = view.reload?.() ?? Promise.resolve();
 		loaded.catch(console.error);

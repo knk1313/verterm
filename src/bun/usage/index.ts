@@ -6,11 +6,12 @@
 //   OpenAI Codex   : the rate limits the Codex CLI records in its session logs
 //                    ($CODEX_HOME/sessions). Local files only.
 //   GitHub Copilot : `gh api /copilot_internal/user` (the gh CLI's own login).
-//                    The only network call here; an undocumented endpoint.
+//   Antigravity    : `agy usage --json` (the agy CLI's own login).
 //
 // Nothing is read from a keychain and no token is handled by verTerm itself.
 
 import type { UsageReport } from "../../shared/config";
+import { antigravity } from "./antigravity";
 import { claude, registerClaudeStatusLine } from "./claude";
 import { codex, codexNote } from "./codex";
 import { copilot } from "./copilot";
@@ -35,6 +36,10 @@ function demo(now: number): UsageReport {
 			{ id: "copilot", name: "GitHub Copilot", plan: "individual", note: null, meters: [
 				{ label: "プレミアム", usedPercent: 21, detail: "63 / 300", resetsAt: now + 6 * DAY },
 			] },
+			{ id: "antigravity", name: "Antigravity", plan: null, note: null, meters: [
+				{ label: "5時間", usedPercent: 14, detail: "14%", resetsAt: now + 4.4 * HOUR },
+				{ label: "7日", usedPercent: 4, detail: "4%", resetsAt: now + 6.9 * DAY },
+			] },
 		],
 	};
 }
@@ -42,12 +47,12 @@ function demo(now: number): UsageReport {
 let cached: UsageReport | null = null;
 let pending: Promise<UsageReport> | null = null;
 
-/** The current usage, re-read at most once a minute (Copilot: the same cadence, one request). */
+/** The current usage, re-read at most once a minute (Copilot / Antigravity: the same cadence, one request). */
 export function usageReport(isDemo: boolean, force = false): Promise<UsageReport> {
 	const now = Date.now();
 	if (isDemo) return Promise.resolve(demo(now));
 	if (!force && cached && now - cached.fetchedAt < 60_000) return Promise.resolve(cached);
-	pending ??= Promise.all([claude(now), codex(now), copilot()])
+	pending ??= Promise.all([claude(now), codex(now), copilot(), antigravity(now)])
 		.then((providers) => (cached = { fetchedAt: Date.now(), providers }))
 		.finally(() => {
 			pending = null;
