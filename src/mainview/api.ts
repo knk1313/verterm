@@ -8,6 +8,8 @@ import type {
 	HookAgent,
 	VertermConfig,
 	LayoutState,
+	GitCommitFile,
+	GitHistory,
 	GitStatus,
 	PullRequest,
 	RestoredSession,
@@ -45,17 +47,19 @@ function apiUrl(path: string, params: Record<string, string | number> = {}): str
 	return `${path}?${query}`;
 }
 
-async function request<T>(path: string, params: Record<string, string> = {}, init?: RequestInit): Promise<T> {
-	const response = await fetch(apiUrl(path, params), init);
-	if (!response.ok) {
-		let message = `${response.status} ${response.statusText}`;
-		try {
-			message = ((await response.json()) as { error?: string }).error ?? message;
-		} catch {
-			// not JSON
-		}
-		throw new Error(message);
+async function readErrorMessage(response: Response): Promise<string> {
+	let message = `${response.status} ${response.statusText}`;
+	try {
+		message = ((await response.json()) as { error?: string }).error ?? message;
+	} catch {
+		// not JSON
 	}
+	return message;
+}
+
+async function request<T>(path: string, params: Record<string, string | number> = {}, init?: RequestInit): Promise<T> {
+	const response = await fetch(apiUrl(path, params), init);
+	if (!response.ok) throw new Error(await readErrorMessage(response));
 	return (await response.json()) as T;
 }
 
@@ -86,6 +90,9 @@ export interface RootApi {
 	fs(operation: FsOperation): Promise<void>;
 	gitStatus(): Promise<GitStatus>;
 	gitDiff(path: string): Promise<string>;
+	gitLog(limit?: number, skip?: number): Promise<GitHistory>;
+	gitCommitFiles(commit: string): Promise<GitCommitFile[]>;
+	gitCommitDiff(commit: string, path: string): Promise<string>;
 	pullRequest(): Promise<PullRequest | null>;
 	/** What building this .tex file works on (its `%!TEX root`) and the PDF it makes. */
 	texTarget(path: string): Promise<TexTarget>;
@@ -108,6 +115,8 @@ export const api = {
 	smokeInfoPlist: () => request<{ microphone: string | null; plist?: string; dockIcon: boolean; icon?: string }>("/api/smoke/info-plist"),
 	/** Codex's usage read from a log written as the desktop app writes it (src/bun/usage/codex.ts). */
 	smokeCodexUsage: () => request<{ provider: UsageProvider; at: number }>("/api/smoke/codex-usage", {}, post()),
+	/** Antigravity's usage parsed from a sample `agy usage --json` payload (src/bun/usage/antigravity.ts). */
+	smokeAntigravityUsage: () => request<{ provider: UsageProvider }>("/api/smoke/antigravity-usage", {}, post()),
 	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
 	smokeGrowingLog: () => {
 		type Read = { found: number[]; bytesRead: number; opens: number; size: number };
@@ -205,31 +214,14 @@ export const api = {
 					throw new Error(`保存できません: ${error instanceof Error ? error.message : String(error)}`);
 				});
 				if (response.status === 409) throw new ConflictError("ディスク上のファイルが変更されています");
-				if (!response.ok) {
-					// The server says why (permission denied, a vanished folder, ...).
-					let reason = `${response.status} ${response.statusText}`;
-					try {
-						reason = ((await response.json()) as { error?: string }).error ?? reason;
-					} catch {
-						// not JSON
-					}
-					throw new Error(`保存できません: ${reason}`);
-				}
+				if (!response.ok) throw new Error(`保存できません: ${await readErrorMessage(response)}`);
 				return (await response.json()) as { mtimeMs: number };
 			},
 			async writeNew(path, body) {
 				const response = await fetch(apiUrl("/api/file", { root, path, create: 1 }), { method: "PUT", body }).catch((error: unknown) => {
 					throw new Error(`${path}: 書き込めません: ${error instanceof Error ? error.message : String(error)}`);
 				});
-				if (!response.ok) {
-					let reason = `${response.status} ${response.statusText}`;
-					try {
-						reason = ((await response.json()) as { error?: string }).error ?? reason;
-					} catch {
-						// not JSON
-					}
-					throw new Error(`${path}: ${reason}`);
-				}
+				if (!response.ok) throw new Error(`${path}: ${await readErrorMessage(response)}`);
 			},
 			files: () => request<string[]>("/api/files", { root }),
 			search: (query, options) =>
@@ -244,6 +236,9 @@ export const api = {
 			},
 			gitStatus: () => request<GitStatus>("/api/git/status", { root }),
 			gitDiff: async (path) => (await request<{ diff: string }>("/api/git/diff", { root, path })).diff,
+			gitLog: (limit = 50, skip = 0) => request<GitHistory>("/api/git/log", { root, limit, skip }),
+			gitCommitFiles: async (commit) => (await request<{ files: GitCommitFile[] }>("/api/git/commit-files", { root, commit })).files,
+			gitCommitDiff: async (commit, path) => (await request<{ diff: string }>("/api/git/commit-diff", { root, commit, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
 			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
 			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),

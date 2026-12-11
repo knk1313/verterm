@@ -302,9 +302,9 @@ export interface ClientBootstrap {
 /** The agents whose hooks verTerm can register from its settings (see src/bun/agent-hooks.ts). */
 export type HookAgent = "claude" | "codex" | "opencode";
 
-/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "lca". */
+/** How an agent's name (as its hooks report it) is shown: "Claude", "Codex", "OpenCode", "Antigravity", "lca". */
 export function agentTitle(agent: string): string {
-	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca" };
+	const known: Record<string, string> = { opencode: "OpenCode", lca: "lca", agy: "Antigravity", antigravity: "Antigravity" };
 	return known[agent] ?? agent.replace(/^./, (first) => first.toUpperCase());
 }
 
@@ -414,6 +414,37 @@ export interface GitStatus {
 	deletions: number;
 }
 
+/** A branch, remote branch, tag or HEAD ref decorating a commit. */
+export interface GitRef {
+	name: string;
+	kind: "head" | "branch" | "remote" | "tag";
+}
+
+/** One entry in the repository's commit history (git log). */
+export interface GitCommit {
+	hash: string;
+	shortHash: string;
+	parents: string[];
+	subject: string;
+	author: string;
+	/** Commit timestamp in milliseconds since epoch. */
+	timestamp: number;
+	refs: GitRef[];
+}
+
+/** One file changed by a specific commit. */
+export interface GitCommitFile {
+	path: string;
+	status: GitFileStatus["status"];
+	oldPath?: string;
+}
+
+export interface GitHistory {
+	repo: boolean;
+	commits: GitCommit[];
+	hasMore: boolean;
+}
+
 export interface PullRequest {
 	number: number;
 	state: string;
@@ -473,7 +504,7 @@ export interface UsageMeter {
 }
 
 export interface UsageProvider {
-	id: "claude" | "openai" | "copilot";
+	id: "claude" | "openai" | "copilot" | "antigravity";
 	name: string;
 	plan: string | null;
 	meters: UsageMeter[];

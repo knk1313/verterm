@@ -24,7 +24,7 @@ import type {
 	LayoutState,
 } from "../shared/config";
 import { applyFsOperation, type FsHost, listFiles, searchFiles, writeFile } from "./files";
-import { gitDiff, gitStatus, pullRequest } from "./git";
+import { gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
 import { RootRegistry } from "./roots";
@@ -32,6 +32,7 @@ import { buildTex, texTarget } from "./tex";
 import { removeLeftovers } from "./verterm-home";
 import { addClaudeHooks, installAgentHook, claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, hooksRegisteredIn, opencodePluginRegistered } from "./agent-hooks";
 import { codexHome, parseToml } from "./codex-config";
+import { parseAntigravityUsage } from "./usage/antigravity";
 import { codex } from "./usage/codex";
 import { growingLogs } from "./usage/logs";
 import { isDirectory } from "./settings";
@@ -270,6 +271,28 @@ export function startServer(options: ServerOptions) {
 				const root = roots.path(rootId);
 				if (!root || !relative) return fail(404, "not found");
 				return json({ diff: await gitDiff(root, relative) });
+			}
+
+			case "/api/git/log": {
+				const root = roots.path(rootId);
+				if (!root) return fail(404, "unknown root");
+				const limit = Number(query.get("limit") ?? 50);
+				const skip = Number(query.get("skip") ?? 0);
+				return json(await gitLog(root, limit, skip));
+			}
+
+			case "/api/git/commit-files": {
+				const root = roots.path(rootId);
+				const commit = query.get("commit") ?? "";
+				if (!root || !commit) return fail(400, "bad request");
+				return json({ files: await gitCommitFiles(root, commit) });
+			}
+
+			case "/api/git/commit-diff": {
+				const root = roots.path(rootId);
+				const commit = query.get("commit") ?? "";
+				if (!root || !commit || !relative) return fail(404, "not found");
+				return json({ diff: await gitCommitDiff(root, commit, relative) });
 			}
 
 			case "/api/git/pr": {
@@ -599,6 +622,33 @@ export function startServer(options: ServerOptions) {
 				} finally {
 					await rm(folder, { recursive: true, force: true });
 				}
+			}
+
+			case "/api/smoke/antigravity-usage": {
+				if (!isPost || !options.smoke) return fail(404, "not found");
+				const now = Date.now();
+				const sample = JSON.stringify({
+					status: "SUCCESS",
+					command: {
+						name: "usage",
+						data: {
+							groups: [
+								{
+									name: "Gemini Models",
+									buckets: [
+										{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.96, reset_time: new Date(now + 86_400_000 * 6).toISOString() },
+										{ id: "gemini-5h", window: "5h", remaining_fraction: 0.86, reset_time: new Date(now + 3_600_000 * 4).toISOString() },
+									],
+								},
+								{
+									name: "Claude and GPT models",
+									buckets: [{ id: "3p-5h", window: "5h", remaining_fraction: 0.9 }],
+								},
+							],
+						},
+					},
+				});
+				return json({ provider: parseAntigravityUsage(sample, now) });
 			}
 
 			case "/api/smoke/growing-log": {

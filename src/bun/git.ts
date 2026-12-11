@@ -3,7 +3,7 @@
 
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { GitFileStatus, GitStatus, PullRequest } from "../shared/config";
+import type { GitCommit, GitCommitFile, GitFileStatus, GitHistory, GitRef, GitStatus, PullRequest } from "../shared/config";
 import { findGitRepo, gitBranch } from "./git-repo";
 import { isInside } from "./roots";
 import { runCommand } from "./run";
@@ -133,6 +133,121 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 	if (real === null || !isInside(root, real)) return "";
 	// --no-index exits 1 when the files differ; that is the expected case here.
 	return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--no-index", "--", NULL_DEVICE, path])).stdout;
+}
+
+const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
+
+function parseRefs(raw: string): GitRef[] {
+	if (!raw.trim()) return [];
+	const refs: GitRef[] = [];
+	for (const item of raw.split(",")) {
+		const token = item.trim();
+		if (!token) continue;
+		const headArrow = /^HEAD -> (.+)$/.exec(token);
+		if (headArrow) {
+			refs.push({ name: headArrow[1]!, kind: "head" });
+			continue;
+		}
+		if (token === "HEAD") {
+			refs.push({ name: "HEAD", kind: "head" });
+			continue;
+		}
+		if (token.startsWith("tag: ")) {
+			refs.push({ name: token.slice(5), kind: "tag" });
+			continue;
+		}
+		// Skip symbolic remote HEAD pointers such as "origin/HEAD".
+		if (/\/HEAD$/.test(token)) continue;
+		if (token.includes("/")) refs.push({ name: token, kind: "remote" });
+		else refs.push({ name: token, kind: "branch" });
+	}
+	return refs;
+}
+
+/** Commit history across branches, in topological order for a commit graph. */
+export async function gitLog(root: string, limit = 50, skip = 0): Promise<GitHistory> {
+	if (!findGitRepo(root)) return { repo: false, commits: [], hasMore: false };
+	const safeLimit = Math.min(200, Math.max(1, Math.floor(limit) || 50));
+	const safeSkip = Math.max(0, Math.floor(skip) || 0);
+	const result = await runGit(root, [
+		"log",
+		"--all",
+		"--date-order",
+		"--decorate=short",
+		"--max-count",
+		String(safeLimit + 1),
+		"--skip",
+		String(safeSkip),
+		"--format=%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ct%x1f%D%x1e",
+	]);
+	if (!result.ok) return { repo: true, commits: [], hasMore: false };
+	const commits: GitCommit[] = [];
+	for (const record of result.stdout.split("\x1e")) {
+		const trimmed = record.replace(/^\r?\n/, "");
+		if (!trimmed) continue;
+		const [hash, shortHash, parentsRaw, subject, author, epoch, refsRaw] = trimmed.split("\x1f");
+		if (!hash || !shortHash) continue;
+		const timestamp = Number(epoch) * 1000;
+		commits.push({
+			hash,
+			shortHash,
+			parents: parentsRaw ? parentsRaw.split(" ").filter(Boolean) : [],
+			subject: subject ?? "",
+			author: author ?? "",
+			timestamp: Number.isFinite(timestamp) ? timestamp : 0,
+			refs: parseRefs(refsRaw ?? ""),
+		});
+	}
+	const hasMore = commits.length > safeLimit;
+	return { repo: true, commits: hasMore ? commits.slice(0, safeLimit) : commits, hasMore };
+}
+
+function mapTreeStatus(code: string): GitFileStatus["status"] {
+	const letter = code[0] ?? "M";
+	if (letter === "A" || letter === "D" || letter === "R" || letter === "U") return letter;
+	return "M";
+}
+
+/** Files changed by a single commit (handles root commits and renames). */
+export async function gitCommitFiles(root: string, commit: string): Promise<GitCommitFile[]> {
+	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return [];
+	const [tree, prefixOut] = await Promise.all([
+		runGit(root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "-z", "--root", "-M", commit]),
+		runGit(root, ["rev-parse", "--show-prefix"]),
+	]);
+	if (!tree.ok) return [];
+	const prefix = prefixOut.stdout.trim();
+	const tokens = tree.stdout.split("\0");
+	const files: GitCommitFile[] = [];
+	for (let index = 0; index < tokens.length; index++) {
+		const code = tokens[index];
+		if (!code) continue;
+		const status = mapTreeStatus(code);
+		if (code[0] === "R" || code[0] === "C") {
+			const oldPath = tokens[++index];
+			const newPath = tokens[++index];
+			if (!newPath || !newPath.startsWith(prefix)) continue;
+			files.push({
+				path: newPath.slice(prefix.length),
+				status,
+				...(oldPath && oldPath.startsWith(prefix) ? { oldPath: oldPath.slice(prefix.length) } : {}),
+			});
+		} else {
+			const path = tokens[++index];
+			if (!path || !path.startsWith(prefix)) continue;
+			files.push({ path: path.slice(prefix.length), status });
+		}
+	}
+	files.sort((a, b) => a.path.localeCompare(b.path));
+	return files;
+}
+
+/** Unified diff of one file as changed by a specific commit. */
+export async function gitCommitDiff(root: string, commit: string, path: string): Promise<string> {
+	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return "";
+	const full = resolve(root, path);
+	if (full === root || !isInside(root, full)) return "";
+	return (await runGit(root, ["show", "--format=", "--no-color", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
 }
 
 const PR_TTL_MS = 60_000;

@@ -168,6 +168,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	});
 	const git = new GitPanel({
 		openDiff: (path) => void manager.openDiff(manager.current, path),
+		openCommitDiff: (commit, shortHash, path) => void manager.openCommitDiff(manager.current, commit, shortHash, path),
 		openFile: (path) => void manager.openFile(manager.current, path),
 	});
 	panelHost.append(search.el, git.el);
@@ -182,6 +183,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	button("btn-refresh", icons.refresh, () => {
 		void manager.current.explorer.refresh();
 		void manager.refreshGit(manager.current);
+		if (panel === "git") void git.refreshHistory(true, manager.current.files);
 	});
 	button("btn-new-file", icons.newFile, () => manager.current.explorer.beginCreateHere("create-file"));
 	button("btn-new-folder", icons.newFolder, () => manager.current.explorer.beginCreateHere("create-dir"));
@@ -204,8 +206,9 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		document.body.classList.remove("filepanel-hidden");
 		if (next === "search") search.focus();
 		if (next === "git") {
-			git.render(manager.current.git, manager.current.gitFailed); // what we know now; the refresh redraws it
+			git.render(manager.current.git, manager.current.gitFailed, manager.current.files); // what we know now; the refresh redraws it
 			void manager.refreshGit(manager.current);
+			void git.refreshHistory(false, manager.current.files);
 		}
 	};
 	for (const [name, id, icon, title] of tabs) {
@@ -274,7 +277,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 			$("tab-git").dataset.count = changes > 0 ? String(Math.min(changes, 99)) : "";
 			// The badge is drawn by CSS only: say the count in the name too.
 			$("tab-git").title = changes > 0 ? `変更（${changes} 件）` : "変更";
-			if (panel === "git") git.render(current.git, current.gitFailed);
+			if (panel === "git") git.render(current.git, current.gitFailed, current.files);
 		},
 	};
 }
