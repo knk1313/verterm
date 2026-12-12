@@ -117,8 +117,10 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		const decoded = decodeText(await ctx.files.fileBytes(path));
 		if (decoded === null) return h("div.viewer-error", null, "バイナリファイルのため表示できません。");
 		// CRLF only when every line break is one: a file that mixes them is saved with "\n", as before.
-		const crlf = decoded.text.includes("\r\n") && !/(^|[^\r])\n/.test(decoded.text);
-		return { text: crlf ? decoded.text.replaceAll("\r\n", "\n") : decoded.text, mtimeMs: info.mtimeMs, encoding: decoded.encoding, lineBreak: crlf ? "\r\n" : "\n", bom: decoded.bom };
+		const crlf = decoded.text.includes("\r\n") && !/(^|[^\r])\n|\r(?!\n)/.test(decoded.text);
+		// The text is always as the editor holds it ("\n" for every break, "\r" alone included), so comparing
+		// the two tells an edit or an outside change, not a difference in line breaks.
+		return { text: decoded.text.replace(/\r\n?/g, "\n"), mtimeMs: info.mtimeMs, encoding: decoded.encoding, lineBreak: crlf ? "\r\n" : "\n", bom: decoded.bom };
 	};
 
 	// Saving always writes UTF-8; say so before the user is surprised by it.

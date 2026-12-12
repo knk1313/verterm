@@ -233,6 +233,9 @@ export function terminalSocketHandler(
 			// The backlog went out: tell the view about the gap first.
 			if (data.backlog.length === 0) flush(socket);
 			// Not told yet (the backlog, or the notice itself, is still waiting): this output falls into the same gap.
+			// On purpose, though the backlog may have room again: output kept after a gap whose notice has not
+			// gone out would reach the view before the notice, and the gap would show in the wrong place.
+			// The socket refuses the small notice only while its send buffer is full; it goes out on the next drain.
 			if (data.droppedBytes > 0) {
 				data.droppedBytes += frame.length;
 				return;
