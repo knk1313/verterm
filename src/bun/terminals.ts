@@ -85,8 +85,13 @@ const BUSY_WINDOW_MS = 2500;
  * reach the file, so a read that finds nothing is tried again.
  */
 const TRANSCRIPT_READS_MS = [250, 1000, 2500];
-/** Most output kept back for a view that is not reading (on top of Bun's own send buffer). */
-const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
+/**
+ * Most output kept back for a view that is behind. Nearly all of what waits is
+ * here now (only OUTPUT_WINDOW_BYTES is on its way), where it used to sit in the
+ * socket's buffer and the WebView as well: large enough that an output with an
+ * end (a big `cat`, a long build log) still arrives whole.
+ */
+const MAX_BACKLOG_BYTES = 256 * 1024 * 1024;
 /**
  * Most output on its way to a view that has not yet written it into its
  * terminal. A program can print faster than the view draws (`yes`, a huge
