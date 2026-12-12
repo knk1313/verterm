@@ -618,6 +618,36 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
 
+		// Typing on after a conversion: the IME commits and begins the next composition at
+		// once, before the first has been tidied away. That tidy-up must leave the new one alone.
+		terminal.send("echo  two=");
+		await until("the shell echoed the text before the two compositions", () => terminal.screenText().includes("echo  two="), TERMINAL_WAIT_MS);
+		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		input.value = "次";
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "次", bubbles: true }));
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "次", bubbles: true }));
+		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		input.value = "次へ"; // the committed text is still in the input, as a WebView leaves it
+		input.setSelectionRange(2, 2);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "へ", bubbles: true }));
+		input.dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "へ", isComposing: true, bubbles: true }));
+		await sleep(50);
+		const shownBox = host.querySelector<HTMLElement>(".terminal-ime-composition");
+		const typedOn: string = input.value; // a copy: comparing input.value itself would narrow its type for the checks below
+		expect(
+			typedOn === "次へ" && getComputedStyle(input).opacity === "1" && shownBox && getComputedStyle(shownBox).display !== "none",
+			`a composition begun right after another ended was emptied or hidden (input "${input.value}", opacity ${getComputedStyle(input).opacity})`,
+		);
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "へ", bubbles: true }));
+		await sleep(50);
+		const afterSecond: string = terminal.inputElement()?.value ?? "?";
+		expect(afterSecond === "" && getComputedStyle(input).opacity === "0", "the input was not reset after the second composition");
+		// Each commit once, and nothing else: the line the shell ran is exactly "two=次へ".
+		terminal.send("; echo end-''two\r"); // quoted apart, so the typed line's own echo does not hold the word
+		await until("the line with both commits ran", () => terminal.output().includes("end-two\r\n") || terminal.output().includes("end-two\n"), TERMINAL_WAIT_MS);
+		const ran = /^two=(.*)$/m.exec(terminal.output().replaceAll("\r", ""))?.[1];
+		expect(ran === "次へ", `two compositions in a row reached the shell as "${ran}" (expected 次へ)`);
+
 		// A composition that ends by itself while left alone (#89: WebKit
 		// cancels it, and the text vanishes) is reported, without its text.
 		const endings = terminal.compositionEndings().length;
@@ -2110,6 +2140,34 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			`the status sent while output was dropped did not arrive (cwd ${statuses.map((status) => status.cwdPath).join(", ") || "never reported"})`,
 		);
 		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; the status sent meanwhile arrived; output after it arrives as usual`;
+	});
+
+	await check("terminal-interrupt", async () => {
+		// A program printing faster than the view draws: Ctrl+C must stop it at once, not after
+		// everything already printed has been drawn (the server keeps what the view has not
+		// taken yet and drops it on the interrupt, as the tty itself does).
+		if (isWindows) return "skipped on Windows (ConPTY: the terminal's mode cannot be read)";
+		// First an output that ends, larger than what the server sends without hearing back
+		// (2 MB): it arrives to its end only if the view keeps saying how much it has written.
+		terminal.send("seq 1 400000; echo seq-''done\r");
+		await until("an output of 2.7 MB arrives to its end", () => terminal.output().includes("seq-done"), 30_000);
+		let took = 0;
+		terminal.send("yes verterm-flood-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r");
+		try {
+			await sleep(2000);
+			const interrupted = performance.now();
+			terminal.send("\x03");
+			terminal.send("echo flood-''over\r");
+			await until("the prompt is back after Ctrl+C", () => terminal.output().includes("flood-over"), 10_000);
+			took = Math.round(performance.now() - interrupted);
+		} finally {
+			// Also when the check fails: a flood left running would take the checks after it down too.
+			terminal.send("\x03");
+			terminal.send("clear\r");
+		}
+		// Without the limit on what is in flight, everything already printed was drawn first: seconds.
+		expect(took < 2500, `Ctrl+C took ${took} ms to stop a flood of output`);
+		return `Ctrl+C stopped a flood of output in ${took} ms`;
 	});
 
 	await check("terminal-links", async () => {

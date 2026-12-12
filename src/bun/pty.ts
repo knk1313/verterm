@@ -33,11 +33,22 @@ export interface PtySession {
 	write(data: string): void;
 	resize(cols: number, rows: number): void;
 	kill(): void;
+	/**
+	 * Would the interrupt key, typed now, make the terminal throw away the output
+	 * it still holds? True in the usual mode of a shell running a command (ISIG
+	 * on, NOFLSH off: the kernel flushes on Ctrl+C); false while a program reads
+	 * the keys itself (vim, an agent's prompt), and where the mode cannot be read.
+	 */
+	interruptDiscardsOutput(): boolean;
 	onData(cb: (data: Uint8Array) => void): void;
 	onExit(cb: (code: number | null) => void): void;
 }
 
 const isWindows = process.platform === "win32";
+
+// termios c_lflag bits (<termios.h>): they differ between macOS and Linux.
+const ISIG = process.platform === "darwin" ? 0x80 : 0x1;
+const NOFLSH = process.platform === "darwin" ? 0x80000000 : 0x80;
 
 export function defaultShell(): { shell: string; args: string[] } {
 	if (isWindows) {
@@ -96,6 +107,15 @@ function spawnBunTerminal(opts: PtyOptions): PtySession {
 				// already closed
 			}
 		},
+		interruptDiscardsOutput: () => {
+			try {
+				const flags = proc.terminal?.localFlags;
+				// >>> 0: NOFLSH is the top bit on macOS, and the flags may come back signed.
+				return typeof flags === "number" && ((flags >>> 0) & ISIG) !== 0 && ((flags >>> 0) & NOFLSH) === 0;
+			} catch {
+				return false; // closed
+			}
+		},
 		onData: (cb) => data.on(cb),
 		onExit: (cb) => exit.on(cb),
 	};
@@ -151,6 +171,7 @@ async function spawnBunPty(opts: PtyOptions): Promise<PtySession> {
 				// ignore
 			}
 		},
+		interruptDiscardsOutput: () => false, // ConPTY: the mode is not ours to read
 		onData: (cb) => data.on(cb),
 		onExit: (cb) => exit.on(cb),
 	};
@@ -228,6 +249,7 @@ function spawnPipe(opts: PtyOptions, reason: string): PtySession {
 				// ignore
 			}
 		},
+		interruptDiscardsOutput: () => false,
 		onData: (cb) => data.on(cb),
 		onExit: (cb) => exit.on(cb),
 	};
