@@ -154,24 +154,34 @@ self.onmessage = (event) => {
 };`;
 	const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
 	const worker = new Worker(url);
+	/** Ends the match in progress, if any, with no matches (the search was closed under it). */
+	let abandon = () => {};
 	const close = () => {
 		worker.terminate();
 		URL.revokeObjectURL(url);
+		abandon();
 	};
 	return {
 		/** The matches in each text (none for null), in order. Rejects with SearchTooSlow, and the matcher is then closed. */
 		match(texts: (string | null)[]): Promise<SearchMatch[][]> {
 			return new Promise((resolve, reject) => {
+				abandon = () => {
+					clearTimeout(timer);
+					resolve(texts.map(() => []));
+				};
 				const timer = setTimeout(() => {
+					abandon = () => {};
 					close();
 					reject(new SearchTooSlow("正規表現の照合に時間がかかりすぎるため、検索を止めました。パターンを見直してください。"));
 				}, REGEX_BATCH_MS);
 				worker.onmessage = (event: MessageEvent<SearchMatch[][]>) => {
 					clearTimeout(timer);
+					abandon = () => {};
 					resolve(event.data);
 				};
 				worker.onerror = (event) => {
 					clearTimeout(timer);
+					abandon = () => {};
 					close();
 					reject(new Error(event.message || "search worker failed"));
 				};
@@ -184,6 +194,8 @@ self.onmessage = (event) => {
 
 /** The latest search per root: typing a new query abandons the one before it. */
 const searchRuns = new Map<string, number>();
+/** ...and the worker matching for it, ended at once when the next search starts (not left running to its time limit). */
+const searchMatchers = new Map<string, { close(): void }>();
 
 /** Search file contents under the root. Binary and very large files are skipped. */
 export async function searchFiles(
@@ -218,7 +230,10 @@ export async function searchFiles(
 		return own.test(text) ? matchesIn(text, own, MAX_MATCHES_PER_FILE, PREVIEW_CHARS) : [];
 	};
 	// Plain text is escaped into a pattern that cannot backtrack: matched here. The user's own pattern: in a worker.
+	searchMatchers.get(root)?.close();
 	const matcher = options.regex ? regexMatcher(pattern) : null;
+	if (matcher) searchMatchers.set(root, matcher);
+	else searchMatchers.delete(root);
 
 	const BATCH = 24;
 	try {
@@ -240,6 +255,7 @@ export async function searchFiles(
 		}
 	} finally {
 		matcher?.close();
+		if (matcher && searchMatchers.get(root) === matcher) searchMatchers.delete(root);
 	}
 	return result;
 }

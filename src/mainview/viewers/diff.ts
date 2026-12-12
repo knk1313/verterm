@@ -10,7 +10,8 @@ import { errorBox, type ViewerContext } from "./shared";
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
 export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
 
-function renderDiff(diff: string): HTMLElement {
+/** The diff as rows (exported for the smoke test). */
+export function renderDiff(diff: string): HTMLElement {
 	const table = h("div.diff");
 	let oldLine = 0;
 	let newLine = 0;

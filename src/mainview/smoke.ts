@@ -3124,6 +3124,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(layout.views().length === tabsBehind && document.querySelector(".palette"), "the close-tab shortcut acted on the tab behind the open palette");
 		key(input, { key: "Escape" });
 		expect(!document.querySelector(".palette") && active() === opener, `after Escape the keyboard is on ${active()?.id || active()?.tagName}`);
+		// ...and closes the tab in front once the palette is gone (the key is the close-tab shortcut: the check above was not empty).
+		const scratch = await open("hello.py");
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...closeChord }));
+		expect(!layout.views().includes(scratch), "the close-tab shortcut did not close the tab in front with no palette open");
+		opener.focus();
+		// A diff with no hunk (a binary file, a change of mode) says what git said instead of showing nothing.
+		const { renderDiff } = await import("./viewers/diff");
+		const binary = renderDiff("diff --git a/x.png b/x.png\nindex 1..2 100644\nBinary files a/x.png and b/x.png differ\n").textContent ?? "";
+		expect(binary.includes("Binary files a/x.png and b/x.png differ"), `a binary diff shows "${binary}"`);
+		expect(renderDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n").querySelectorAll(".diff-row.add, .diff-row.del").length === 2, "a text diff lost its rows");
 		done.push("palette activedescendant follows Down, focus returns");
 
 		// Context menu: the keyboard moves in, arrows walk it, Escape gives it back.
