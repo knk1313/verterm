@@ -18,7 +18,7 @@ npm install
 npm run dev
 ```
 
-開くフォルダーは、環境変数 `VERTERM_WORKSPACE`、設定の `workspace`、前回開いたフォルダー、ホームの順で決まります。
+開くフォルダーは、環境変数 `VERTERM_WORKSPACE`、設定の `workspace`、ホームの順で決まります。前回開いていたフォルダーは、保存したセッションの復元で戻ります（設定の「前回の状態の復元」）。
 
 ```bash
 VERTERM_WORKSPACE=~/dev/myproject npm run dev

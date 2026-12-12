@@ -28,7 +28,9 @@ const fromShell = new Map<string, Promise<string | null>>();
  * An environment variable that names a folder, as the user's shell sets it
  * (an absolute path, else null). An app opened from Finder or the Dock does
  * not get the variables of ~/.zshrc, but the shells it starts (and the agents
- * in them) do. Asked once per name, of a login shell. POSIX only (null on Windows).
+ * in them) do. Asked of a login shell, once per name: only an answer is
+ * remembered, so a shell that was too slow once (it is given 5 s) is asked
+ * again the next time. POSIX only (null on Windows).
  */
 export function folderFromShell(name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "XDG_CONFIG_HOME"): Promise<string | null> {
 	if (process.platform === "win32") return Promise.resolve(null);
@@ -38,6 +40,8 @@ export function folderFromShell(name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "XDG_
 			const shell = process.env.SHELL || "/bin/sh";
 			const marker = "__verterm_shell_variable__";
 			const result = await runCommand([shell, "-ilc", `printf '${marker}%s${marker}' "$${name}"`], { timeoutMs: 5000 });
+			// No answer (timed out, could not start): forget this try. An unset variable is an answer.
+			if (!result.ok) fromShell.delete(name);
 			const value = new RegExp(`${marker}(.*?)${marker}`, "s").exec(result.stdout)?.[1];
 			return value && isAbsolute(value) ? value : null;
 		})();

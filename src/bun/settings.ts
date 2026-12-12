@@ -1,7 +1,6 @@
 // Where verTerm's configuration and remembered state come from.
 //
 //   config   : verterm.config.ts (compiled in)  <-  ~/.verterm/config.json (optional, runtime)
-//   state    : ~/.verterm/state.json (last opened folder)
 //   session  : ~/.verterm/session.json (workspaces, splits, tabs)
 //   projects : ~/.verterm/projects.json (each folder's own layout)
 //   (terminal text kept between launches: ~/.verterm/scrollback/, see scrollback.ts)

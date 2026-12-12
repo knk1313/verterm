@@ -2303,6 +2303,37 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `typed ${text.length} chars, saved, read back identical; preview followed outside changes; missing file reported`;
 	});
 
+	await check("edit-bytes", async () => {
+		// What the editor does not show must survive a save: Windows line breaks and a byte order mark.
+		const bytesOf = (...parts: (string | number[])[]) => new Blob(parts.map((part) => (typeof part === "string" ? new TextEncoder().encode(part) : new Uint8Array(part))));
+		const hex = async (path: string) => [...(await files.fileBytes(path))].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
+		type TextTab = TabView & { setText(text: string): void; save(): Promise<void> };
+		await files.writeNew("smoke-crlf.txt", bytesOf([0xef, 0xbb, 0xbf], "one\r\ntwo\r\n"));
+		const crlf = (await open("smoke-crlf.txt")) as TextTab;
+		expect(crlf.dirty !== true, "a CRLF file opens as unsaved");
+		crlf.setText("one\ntwo\nthree\n");
+		await crlf.save();
+		const saved = await hex("smoke-crlf.txt");
+		expect(saved === "ef bb bf 6f 6e 65 0d 0a 74 77 6f 0d 0a 74 68 72 65 65 0d 0a", `saving a CRLF file with a byte order mark wrote: ${saved}`);
+		closeFront();
+		// Mixed line breaks: saved with "\n" (as before), and not taken for an edit when opened.
+		await files.writeNew("smoke-mixed.txt", bytesOf("one\r\ntwo\nthree\r\n"));
+		const mixed = (await open("smoke-mixed.txt")) as TextTab;
+		await sleep(100);
+		expect(mixed.dirty !== true, "a file with mixed line breaks opens as unsaved");
+		closeFront();
+		await files.fs({ op: "trash", path: "smoke-mixed.txt" });
+		// A file in none of the encodings read (Latin-1 "café"): shown, with a warning that saving loses the bytes.
+		await files.writeNew("smoke-latin1.txt", bytesOf("caf", [0xe9], "\n"));
+		const latin = await open("smoke-latin1.txt");
+		const warning = latin.el.querySelector<HTMLElement>(".banner");
+		expect(warning && !warning.hidden && warning.textContent?.includes("読めない部分"), `no warning for a file that is not UTF-8, Shift_JIS or EUC-JP: "${warning?.textContent}"`);
+		closeFront();
+		await files.fs({ op: "trash", path: "smoke-crlf.txt" });
+		await files.fs({ op: "trash", path: "smoke-latin1.txt" });
+		return "CRLF and the byte order mark survive a save; an unreadable encoding is warned about";
+	});
+
 	await check("file-ops", async () => {
 		const explorer = first.explorer;
 		expect(await explorer.apply({ op: "create-dir", path: "smoke-dir" }), "create folder failed");
@@ -2510,6 +2541,21 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// a section replaced by null or a chord list written as one string is dropped.
 		const read = configOverrides(boot.defaults, { terminal: null, keys: { newTab: "cmd+t", closeTab: ["cmd+e"] }, unknown: 1 });
 		expect(JSON.stringify(read) === '{"keys":{"closeTab":["cmd+e"]}}', `config file filter kept ${JSON.stringify(read)}`);
+		// A value of another type than the setting takes is dropped too (a number as text, a word that is not a choice).
+		const typed = configOverrides(boot.defaults, { terminal: { fontSize: "huge", shell: 5, shellArgs: "-l", scrollback: 5000 }, editor: { autoSaveDelay: "soon" }, tex: { command: 7 }, session: { resumeAgents: "always" } });
+		expect(JSON.stringify(typed) === '{"terminal":{"scrollback":5000}}', `config file filter kept values of the wrong type: ${JSON.stringify(typed)}`);
+		// Every choice the settings window offers passes the filter (its list of words is written apart from the pages').
+		const { PAGES } = await import("./settings/pages");
+		for (const field of PAGES.flatMap((page) => page.fields)) {
+			if (field.kind !== "choice" || !field.at) continue;
+			for (const option of field.options ?? []) {
+				const at: string[] = [...field.at];
+				const edited = at.reduceRight<unknown>((value, key) => ({ [key]: value }), option.value);
+				const kept = JSON.stringify(configOverrides(boot.defaults, edited) ?? null);
+				const isDefault = at.reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], boot.defaults) === option.value;
+				expect(isDefault ? kept === "null" : kept === JSON.stringify(edited), `the config filter drops the choice ${at.join(".")} = ${String(option.value)} (kept ${kept})`);
+			}
+		}
 		expect(boot.configError === null, `smoke run reports a config problem: ${boot.configError}`);
 		// Smoke runs show sample data: they never report (or touch) the user's Claude Code settings.
 		const hooks = await api.agentHooks();
@@ -4582,6 +4628,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Left under this name when the edit check fails between moving it and moving it back.
 		await files.fs({ op: "trash", path: "smoke-moved.md" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-tex" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-crlf.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-latin1.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-mixed.txt" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";

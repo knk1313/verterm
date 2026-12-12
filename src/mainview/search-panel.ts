@@ -9,7 +9,8 @@ import { baseName, dirName } from "./paths";
 
 export interface SearchHost {
 	files(): RootApi;
-	open(path: string, line: number, column: number, length: number): void;
+	/** Open a match. `files`: the folder that was searched (what files() gave when the search ran). */
+	open(files: RootApi, path: string, line: number, column: number, length: number): void;
 }
 
 export class SearchPanel {
@@ -86,10 +87,12 @@ export class SearchPanel {
 			return null;
 		}
 		this.summary.textContent = "検索中…";
+		// The folder searched: a result opens in it, also after another workspace came to the front.
+		const files = this.host.files();
 		try {
-			const result = await this.host.files().search(query, { caseSensitive: this.caseSensitive, regex: this.regex });
+			const result = await files.search(query, { caseSensitive: this.caseSensitive, regex: this.regex });
 			if (mine !== this.generation) return null; // superseded by a newer query
-			this.render(result);
+			this.render(result, files);
 			return result;
 		} catch (error) {
 			if (mine === this.generation) {
@@ -100,7 +103,7 @@ export class SearchPanel {
 		}
 	}
 
-	private render(result: SearchResult) {
+	private render(result: SearchResult, files: RootApi) {
 		this.summary.textContent =
 			result.matchCount === 0
 				? "一致するものはありません"
@@ -130,7 +133,7 @@ export class SearchPanel {
 						h("span.search-line", null, String(match.line)),
 						h("span.search-text", null, before.trimStart(), h("mark", null, hit), after),
 					);
-					row.addEventListener("click", () => this.host.open(file.path, match.line, match.column, match.length));
+					row.addEventListener("click", () => this.host.open(files, file.path, match.line, match.column, match.length));
 					group.append(row);
 				}
 				return group;

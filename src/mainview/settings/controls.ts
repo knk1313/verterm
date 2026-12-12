@@ -9,7 +9,7 @@ import { api } from "../api";
 import { h, iconButton } from "../dom";
 import { icons } from "../icons";
 import { toast } from "../overlay";
-import { chordFromEvent, formatChord, suspendShortcuts } from "../shortcuts";
+import { chordFromEvent, formatChord, sameChord, suspendShortcuts } from "../shortcuts";
 import type { Field, FieldPath, HooksField, ValueField } from "./pages";
 
 export interface SettingsHost {
@@ -291,7 +291,7 @@ export function keyRow(editor: SettingsEditor, action: KeyAction): HTMLElement {
 			const chord = chordFromEvent(event, host.isMac);
 			if (!chord) return; // a modifier on its own: keep waiting
 			stop();
-			const taken = (Object.keys(config.keys) as KeyAction[]).find((other) => other !== action && config.keys[other].includes(chord));
+			const taken = (Object.keys(config.keys) as KeyAction[]).find((other) => other !== action && config.keys[other].some((used) => sameChord(used, chord)));
 			if (taken) {
 				toast(`${formatChord(chord, host.isMac)} は「${host.actionTitles[taken]}」で使っています`, "error");
 				return;

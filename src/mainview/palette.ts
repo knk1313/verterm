@@ -179,7 +179,8 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 			if (closeOpenPicker === close) render();
 		})
 		.catch((error) => {
-			close();
+			// Only if it is still this picker that is open: closing twice would count one overlay too few.
+			if (closeOpenPicker === close) close();
 			toast(error instanceof Error ? error.message : String(error), "error");
 		});
 }

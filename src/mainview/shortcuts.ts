@@ -173,7 +173,18 @@ export function chordFromEvent(event: KeyboardEvent, isMac: boolean): string | n
 		alt = false;
 	}
 	if (!cmd && !ctrl && !alt) return null; // would swallow plain typing
-	return [ctrl && "ctrl", alt && "alt", shift && "shift", cmd && "cmd", key].filter(Boolean).join("+");
+	// The order the defaults are written in (verterm.config.ts), so recording a default again gives the default.
+	return [ctrl && "ctrl", alt && "alt", cmd && "cmd", shift && "shift", key].filter(Boolean).join("+");
+}
+
+/** Whether two configured chords are the same keys, in whichever order their modifiers are written ("shift+cmd+d", "cmd+shift+d"). */
+export function sameChord(a: string, b: string): boolean {
+	const canonical = (chord: string) => {
+		const parts = chord.toLowerCase().split("+").map((part) => part.trim());
+		const key = parts.pop() ?? "";
+		return [...parts.sort(), key].join("+");
+	};
+	return canonical(a) === canonical(b);
 }
 
 export interface ShortcutHandlers {

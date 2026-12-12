@@ -66,6 +66,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	let task: pdfjs.PDFDocumentLoadingTask | null = null;
 	let base = { width: 612, height: 792 };
 	let generation = 0;
+	/** Counts reload() calls, and whether the tab was closed (see reload). */
+	let reloads = 0;
+	let disposed = false;
 	let observer: IntersectionObserver | null = null;
 	let laidOutWidth = 0;
 	let slots: HTMLElement[] = [];
@@ -327,29 +330,47 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			if (doc && laidOutWidth === 0) layout();
 		},
 		async reload() {
+			// Only the newest reload shows its result, and none after the tab closed. Each
+			// gives back the document it loaded, or the one it replaces (pdf.js keeps a
+			// document in its worker until it is destroyed): `task` is always the one shown.
+			const mine = ++reloads;
+			const current = () => !disposed && mine === reloads;
+			let loading: pdfjs.PDFDocumentLoadingTask | null = null;
 			try {
 				const data = await ctx.files.fileBytes(path);
-				const previous = task;
-				task = pdfjs.getDocument({
+				if (!current()) return;
+				loading = pdfjs.getDocument({
 					data,
 					cMapUrl: vendor("cmaps/"),
 					cMapPacked: true,
 					standardFontDataUrl: vendor("standard_fonts/"),
 					wasmUrl: vendor("wasm/"),
 				});
-				doc = await task.promise;
+				const loaded = await loading.promise;
+				const first = await loaded.getPage(1);
+				if (!current()) {
+					loading.destroy().catch(() => {});
+					return;
+				}
+				const previous = task;
+				task = loading;
+				doc = loaded;
 				previous?.destroy().catch(() => {});
-				const first = await doc.getPage(1);
 				const viewport = first.getViewport({ scale: 1 });
 				base = { width: viewport.width, height: viewport.height };
 				laidOutWidth = 0;
 				layout();
 			} catch (error) {
+				// Never shown: give it back, whether it failed or was replaced.
+				if (loading !== task) loading?.destroy().catch(() => {});
+				// A reload that was replaced or closed has nothing to report.
+				if (!current()) return;
 				scroller.replaceChildren(errorBox(error));
 				rejectFirst(error);
 			}
 		},
 		dispose() {
+			disposed = true;
 			generation++;
 			observer?.disconnect();
 			resizeObserver.disconnect();
