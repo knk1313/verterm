@@ -98,6 +98,16 @@ const json = (value: unknown, status = 200) =>
 
 const fail = (status: number, message: string) => json({ error: message }, status);
 
+/**
+ * A request's JSON body as an object whose fields are still to be checked.
+ * Anything else (not JSON, null, a list, a bare value) reads as an empty
+ * object, so a route answers it as it answers a missing field.
+ */
+async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+	const body: unknown = await request.json().catch(() => null);
+	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
 const STATIC_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -179,7 +189,11 @@ export function startServer(options: ServerOptions) {
 		switch (pathname) {
 			case "/api/config":
 				if (request.method === "PUT") {
-					options.updateConfig(await request.json());
+					// The whole configuration, as the settings window holds it. Anything else is refused:
+					// what the body leaves out goes back to its default, so "null" would reset every setting.
+					const edited: unknown = await request.json().catch(() => null);
+					if (edited === null || typeof edited !== "object" || Array.isArray(edited)) return fail(400, "bad config");
+					options.updateConfig(edited);
 					return json({ config });
 				}
 				return json(bootstrap());
@@ -330,7 +344,7 @@ export function startServer(options: ServerOptions) {
 				};
 				if (!isPost) return json(await registered());
 				if (options.demo) return fail(400, "見本の表示中は登録しません");
-				const { agent } = (await request.json().catch(() => ({}))) as { agent?: unknown };
+				const { agent } = await jsonBody(request);
 				try {
 					if (agent === "codex") await enableCodexHooks();
 					else if (agent === "opencode") await enableOpencodePlugin();
@@ -360,7 +374,7 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = (await request.json()) as { title?: string; body?: string };
+				const body = await jsonBody(request);
 				options.notify(String(body.title ?? "verTerm").slice(0, 200), String(body.body ?? "").slice(0, 500));
 				return json({ ok: true });
 			}
@@ -369,13 +383,7 @@ export function startServer(options: ServerOptions) {
 				// A composition that ended with no key or click (#89). Only fixed
 				// fields are written: never text, which is terminal input.
 				if (!isPost) return fail(405, "method not allowed");
-				let body: Record<string, unknown>;
-				try {
-					body = (await request.json()) as Record<string, unknown>;
-				} catch {
-					return fail(400, "bad report");
-				}
-				if (typeof body !== "object" || body === null) return fail(400, "bad report");
+				const body = await jsonBody(request);
 				// Milliseconds from the page, written as seconds.
 				const seconds = (value: unknown, missing: string) => (typeof value === "number" && Number.isFinite(value) ? `${Math.max(0, Math.round(value / 1000))}s` : missing);
 				const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
@@ -400,9 +408,9 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/open-external": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = (await request.json()) as { url?: string };
-				if (!body.url || !/^https?:\/\//i.test(body.url)) return fail(400, "http(s) only");
-				options.openExternal(body.url);
+				const { url } = await jsonBody(request);
+				if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return fail(400, "http(s) only");
+				options.openExternal(url);
 				return json({ ok: true });
 			}
 
@@ -418,7 +426,7 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/folder-layout/trust": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = (await request.json().catch(() => ({}))) as { root?: unknown; hash?: unknown };
+				const body = await jsonBody(request);
 				const root = roots.path(typeof body.root === "string" ? body.root : null);
 				if (!root || typeof body.hash !== "string") return fail(400, "bad request");
 				return json({ trusted: folderLayouts.trust(root, body.hash) });
@@ -426,7 +434,7 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/folder-layout/save": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = (await request.json().catch(() => ({}))) as { root?: unknown; target?: unknown; layout?: unknown };
+				const body = await jsonBody(request);
 				const root = roots.path(typeof body.root === "string" ? body.root : null);
 				if (!root || (body.target !== "repo" && body.target !== "personal")) return fail(400, "bad request");
 				try {
@@ -478,8 +486,8 @@ export function startServer(options: ServerOptions) {
 				// With the option off nothing is written or handed out (what was kept is deleted when it is turned off).
 				const enabled = scrollbackEnabled(config);
 				if (request.method === "PUT") {
-					const body = (await request.json()) as { text?: unknown };
-					if (typeof body?.text !== "string") return fail(400, "bad text");
+					const body = await jsonBody(request);
+					if (typeof body.text !== "string") return fail(400, "bad text");
 					if (!enabled) return json({ saved: false });
 					try {
 						options.scrollback.write(id, capScrollback(body.text, config.session.scrollbackLines));
@@ -500,8 +508,8 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/control/reply": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = (await request.json()) as { id?: unknown; reply?: unknown } | null;
-				return json({ taken: options.control.reply(body?.id, body?.reply) });
+				const body = await jsonBody(request);
+				return json({ taken: options.control.reply(body.id, body.reply) });
 			}
 
 			case "/api/heartbeat": {
@@ -514,7 +522,7 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/unsaved": {
 				if (request.method !== "PUT") return fail(405, "method not allowed");
-				const body = (await request.json()) as { titles?: unknown };
+				const body = await jsonBody(request);
 				if (!Array.isArray(body.titles)) return fail(400, "bad titles");
 				options.setUnsaved(body.titles.slice(0, 200).map((title) => String(title).slice(0, 200)));
 				return json({ ok: true });
@@ -524,8 +532,8 @@ export function startServer(options: ServerOptions) {
 				// Reading it back is for smoke runs only, to check what other apps see.
 				if (request.method === "GET" && options.smoke) return json({ title: options.windowTitle.get() });
 				if (request.method !== "PUT") return fail(405, "method not allowed");
-				const body = (await request.json()) as { title?: unknown } | null;
-				if (typeof body?.title !== "string") return fail(400, "bad title");
+				const body = await jsonBody(request);
+				if (typeof body.title !== "string") return fail(400, "bad title");
 				// One line: control characters (a directory name may hold any) would garble the title.
 				// Keep the end when cutting: the folder's own name and " — verTerm" are what readers use.
 				options.windowTitle.set(body.title.replace(/[\u0000-\u001f\u007f]/g, " ").slice(-300));

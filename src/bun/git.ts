@@ -14,12 +14,23 @@ const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 // runs git in the background without the user ever typing a git command. So
 // nothing the repository's config names may run: no fsmonitor, no hooks
 // (`git status` runs post-index-change), no filter drivers (see
-// filterOverrides); external diff and textconv are turned off per command.
+// filterOverrides), no signature checker (`log.showSignature` makes log and
+// show run `gpg.program`); external diff and textconv are turned off per command.
 const SAFE_CONFIG: [string, string][] = [
 	["core.fsmonitor", "false"],
 	["core.hooksPath", NULL_DEVICE],
+	["log.showSignature", "false"],
+	["diff.ignoreSubmodules", "dirty"],
 ];
 const NO_DIFF_PROGRAMS = ["--no-ext-diff", "--no-textconv"];
+// A submodule has a config of its own, which filterOverrides does not read:
+// looking for changes inside one would run the filter drivers it names. So a
+// submodule counts as changed only when its checked-out commit differs (git
+// compares the commits and never looks into its files). On the command line as
+// well: a `submodule.<name>.ignore` in the repository would override the config.
+const NO_SUBMODULE_FILES = "--ignore-submodules=dirty";
+// On the command line as well as in SAFE_CONFIG, for log and show.
+const NO_SIGNATURES = "--no-show-signature";
 
 /** Config given through the environment: it reaches git run by `gh` too. Needs git 2.31+. */
 function configEnv(pairs: [string, string][]): Record<string, string> {
@@ -87,10 +98,10 @@ function classify(index: string, worktree: string): GitFileStatus["status"] {
 export async function gitStatus(root: string): Promise<GitStatus> {
 	if (!findGitRepo(root)) return { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
 	const [status, prefixOut, stat, headOut] = await Promise.all([
-		runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+		runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", NO_SUBMODULE_FILES]),
 		runGit(root, ["rev-parse", "--show-prefix"]),
 		// " 3 files changed, 12 insertions(+), 4 deletions(-)"; fails (and counts 0) before the first commit.
-		runGit(root, ["diff", ...NO_DIFF_PROGRAMS, "--shortstat", "HEAD", "--", "."]),
+		runGit(root, ["diff", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--shortstat", "HEAD", "--", "."]),
 		runGit(root, ["rev-parse", "--short", "HEAD"]),
 	]);
 	const count = (word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(stat.stdout)?.[1] ?? 0);
@@ -106,7 +117,9 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 		const x = record[0]!;
 		const y = record[1]!;
 		const path = record.slice(3);
-		if (x === "R" || x === "C") index++; // next record is the original path
+		// The next record is the original path: of a rename or copy in the index, or
+		// (after `git add -N`) in the working tree, where the code is in the second column.
+		if (x === "R" || x === "C" || y === "R" || y === "C") index++;
 		if (!path.startsWith(prefix)) continue;
 		files.push({ path: path.slice(prefix.length), status: classify(x, y), staged: x !== " " && x !== "?" });
 	}
@@ -125,11 +138,11 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 	const tracked = await runGit(root, ["ls-files", "--error-unmatch", "--", path]);
 	const hasHead = (await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"])).ok;
 	if (tracked.ok && hasHead) {
-		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "HEAD", "--", path])).stdout;
+		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "HEAD", "--", path])).stdout;
 	}
 	if (tracked.ok) {
 		// Repository without commits: compare against the empty tree via the index.
-		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--cached", "--", path])).stdout;
+		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--cached", "--", path])).stdout;
 	}
 	const real = await realpath(full).catch(() => null);
 	if (real === null || !isInside(root, real)) return "";
@@ -149,6 +162,7 @@ export async function gitLog(root: string, limit = 50, skip = 0): Promise<GitHis
 	const safeSkip = Math.max(0, Math.floor(skip) || 0);
 	const result = await runGit(root, [
 		"log",
+		NO_SIGNATURES,
 		"--branches",
 		"--tags",
 		"--remotes",
@@ -228,7 +242,7 @@ export async function gitCommitDiff(root: string, commit: string, path: string):
 	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return "";
 	const full = resolve(root, path);
 	if (full === root || !isInside(root, full)) return "";
-	return (await runGit(root, ["show", "--format=", "--no-color", "-m", "--first-parent", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
+	return (await runGit(root, ["show", NO_SIGNATURES, "--format=", "--no-color", "-m", "--first-parent", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
 }
 
 const PR_TTL_MS = 60_000;

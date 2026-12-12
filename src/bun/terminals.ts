@@ -181,10 +181,12 @@ export function terminalSocketHandler(
 			data.backlog.shift();
 			if (typeof frame !== "string") data.backlogBytes -= frame.length;
 		}
+		// The gap is told once the socket takes it. Until then it stays open (output is
+		// still dropped into it, see deliver): a notice parked in the backlog closed the
+		// gap while the view was still not reading, and the same gap was told twice.
 		if (data.backlog.length === 0 && data.droppedBytes > 0 && !data.closed) {
 			const notice = JSON.stringify({ type: "dropped", bytes: data.droppedBytes } satisfies TerminalServerMessage);
-			data.droppedBytes = 0;
-			if (!sent(socket, notice)) data.backlog.push(notice);
+			if (sent(socket, notice)) data.droppedBytes = 0;
 		}
 	};
 	const deliver = (socket: Socket, frame: string | Uint8Array) => {
@@ -192,11 +194,13 @@ export function terminalSocketHandler(
 		if (data.closed) return;
 		const output = typeof frame !== "string";
 		if (output && data.droppedBytes > 0) {
-			if (data.backlog.length > 0) {
+			// The backlog went out: tell the view about the gap first.
+			if (data.backlog.length === 0) flush(socket);
+			// Not told yet (the backlog, or the notice itself, is still waiting): this output falls into the same gap.
+			if (data.droppedBytes > 0) {
 				data.droppedBytes += frame.length;
 				return;
 			}
-			flush(socket); // the backlog went out: tell the view about the gap first
 		}
 		if (data.backlog.length === 0 && sent(socket, frame)) return;
 		if (output && data.backlogBytes + frame.length > data.backlogLimit) {

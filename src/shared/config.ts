@@ -4,7 +4,7 @@
 import type { ThemeColors } from "./themes";
 
 export interface VertermConfig {
-	/** Folder shown in the explorer on launch. null = last opened folder, then home. */
+	/** Folder opened on launch when no session is restored. null = the home folder. */
 	workspace: string | null;
 	/** Colours: a built-in theme (see themes.ts), optionally edited colour by colour. */
 	theme: ThemeColors;
@@ -179,21 +179,44 @@ export function assignConfig(target: Record<string, unknown>, from: Record<strin
  * It also filters what is read back from that file (a hand-edited
  * `"terminal": null` must not replace the whole section).
  */
-export function configOverrides(defaults: unknown, config: unknown): unknown {
+export function configOverrides(defaults: unknown, config: unknown, path = ""): unknown {
 	if (defaults !== null && typeof defaults === "object" && !Array.isArray(defaults)) {
 		if (config === null || typeof config !== "object" || Array.isArray(config)) return undefined;
 		const out: Record<string, unknown> = {};
 		for (const [key, base] of Object.entries(defaults)) {
-			const value = configOverrides(base, (config as Record<string, unknown>)[key]);
+			const value = configOverrides(base, (config as Record<string, unknown>)[key], path ? `${path}.${key}` : key);
 			if (value !== undefined) out[key] = value;
 		}
 		return Object.keys(out).length > 0 ? out : undefined;
 	}
 	if (config === undefined || sameJson(config, defaults)) return undefined;
-	// A list in the defaults (shortcut chords, excluded names) takes a list only.
-	if (Array.isArray(defaults) && !Array.isArray(config)) return undefined;
-	if (Array.isArray(config)) return config.every((item) => typeof item === "string") ? config : undefined;
-	return config === null || ["string", "number", "boolean"].includes(typeof config) ? config : undefined;
+	return plausibleValue(defaults, config, path) ? config : undefined;
+}
+
+const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/**
+ * Settings whose values the default alone does not describe: one of a few
+ * words, or a default (null, false) of another type than the value that
+ * replaces it. Keyed by the setting's path in VertermConfig.
+ */
+const SPECIAL_VALUES: Record<string, (value: unknown) => boolean> = {
+	"terminal.shellArgs": (value) => value === null || isStringList(value),
+	"editor.autoSaveDelay": (value) => value === false || (typeof value === "number" && Number.isFinite(value)),
+	"session.resumeAgents": (value) => value === "ask" || value === "auto" || value === "off",
+	"usage.compact": (value) => value === "bar" || value === "pie",
+};
+
+/** Is `value` of the kind the setting at `path` takes? Its default says which, but for SPECIAL_VALUES. */
+function plausibleValue(base: unknown, value: unknown, path: string): boolean {
+	const special = SPECIAL_VALUES[path];
+	if (special) return special(value);
+	// A list in the defaults (shortcut chords, excluded names) takes a list of strings only.
+	if (Array.isArray(base)) return isStringList(value);
+	// Unset by default (the folder to open, the shell, the text colour): a string sets it.
+	if (base === null) return value === null || typeof value === "string";
+	if (typeof base === "number") return typeof value === "number" && Number.isFinite(value);
+	return typeof value === typeof base && (typeof base === "string" || typeof base === "boolean");
 }
 
 /** One tab as remembered between launches. */
