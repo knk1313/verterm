@@ -156,7 +156,9 @@ self.onmessage = (event) => {
 	const worker = new Worker(url);
 	/** Ends the match in progress, if any, with no matches (the search was closed under it). */
 	let abandon = () => {};
+	let closed = false;
 	const close = () => {
+		closed = true;
 		worker.terminate();
 		URL.revokeObjectURL(url);
 		abandon();
@@ -164,6 +166,8 @@ self.onmessage = (event) => {
 	return {
 		/** The matches in each text (none for null), in order. Rejects with SearchTooSlow, and the matcher is then closed. */
 		match(texts: (string | null)[]): Promise<SearchMatch[][]> {
+			// Closed already (the next search began while the files were read): an ended worker would never answer.
+			if (closed) return Promise.resolve(texts.map(() => []));
 			return new Promise((resolve, reject) => {
 				abandon = () => {
 					clearTimeout(timer);
