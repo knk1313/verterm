@@ -643,7 +643,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const afterSecond: string = terminal.inputElement()?.value ?? "?";
 		expect(afterSecond === "" && getComputedStyle(input).opacity === "0", "the input was not reset after the second composition");
 		// Each commit once, and nothing else: the line the shell ran is exactly "two=次へ".
-		terminal.send("; echo end-two\r");
+		terminal.send("; echo end-''two\r"); // quoted apart, so the typed line's own echo does not hold the word
 		await until("the line with both commits ran", () => terminal.output().includes("end-two\r\n") || terminal.output().includes("end-two\n"), TERMINAL_WAIT_MS);
 		const ran = /^two=(.*)$/m.exec(terminal.output().replaceAll("\r", ""))?.[1];
 		expect(ran === "次へ", `two compositions in a row reached the shell as "${ran}" (expected 次へ)`);
