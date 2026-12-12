@@ -160,6 +160,20 @@ export function attachTerminalInput(
 	/** Characters pending in the composition, and when it last changed (for CompositionEnding). */
 	let pendingLength = 0;
 	let changedAt = 0;
+	/** Counts compositions begun, so the tidy-up after one can tell that the next has already started. */
+	let compositions = 0;
+	/**
+	 * What the input already held when the composition began: the text an earlier
+	 * composition committed, when the next began before that was tidied away (typing
+	 * on after a conversion commits it and starts the next at once). Not part of this one.
+	 */
+	let carried = "";
+	/** The composition's own text, and the caret's place in it. */
+	const pending = () => {
+		const skip = input.value.startsWith(carried) ? carried.length : 0;
+		const text = input.value.slice(skip);
+		return { text, caret: Math.max(0, Math.min(text.length, (input.selectionStart ?? input.value.length) - skip)) };
+	};
 	// The composition is drawn on a canvas with the renderer's font, cell
 	// grid and glyph placement, so it looks exactly like the committed text.
 	const composition = document.createElement("div");
@@ -196,8 +210,9 @@ export function attachTerminalInput(
 		const { width: cellWidth, height, baseline } = cell();
 		const cursor = term.buffer.active;
 		const startCol = Math.min(cursor.cursorX, Math.max(0, term.cols - 1));
-		const { placed } = layoutComposition(input.value, startCol, term.cols);
-		const caret = layoutComposition(input.value.slice(0, input.selectionStart ?? input.value.length), startCol, term.cols);
+		const { text: composed, caret: caretAt } = pending();
+		const { placed } = layoutComposition(composed, startCol, term.cols);
+		const caret = layoutComposition(composed.slice(0, caretAt), startCol, term.cols);
 		// The rows the text covers, plus the next one only when the caret is there.
 		const rows = Math.max(placed.at(-1)?.row ?? 0, caret.row) + 1;
 		// Near the bottom, lift the box so every row stays on screen. A composition
@@ -295,6 +310,8 @@ export function attachTerminalInput(
 	};
 
 	const onStart = () => {
+		compositions++;
+		carried = input.value;
 		pendingLength = 0;
 		changedAt = performance.now();
 		follow();
@@ -334,8 +351,14 @@ export function attachTerminalInput(
 		checkEnding(event);
 		pendingLength = 0;
 		// ghostty-web's own listener (on the host) sends the committed text;
-		// clear our copy after it has run.
+		// clear our copy after it has run. Not when the next composition has begun
+		// meanwhile (typing on after a conversion: the IME commits and starts anew
+		// at once, sometimes before this timer): emptying the input then took that
+		// composition's text away under the IME, and hid it while it went on.
+		const ended = compositions;
 		setTimeout(() => {
+			if (compositions !== ended) return;
+			carried = "";
 			input.value = "";
 			reveal(false);
 			follow();
@@ -352,7 +375,9 @@ export function attachTerminalInput(
 		// it (a full-width space; keydown is the IME's keyCode 229), Option+¥ for
 		// a backslash, the emoji viewer, dictation. Type it, or it is lost.
 		const { inputType, data, isComposing } = event as InputEvent;
-		if (!isComposing && data && (inputType === "insertText" || inputType === "insertReplacementText")) term.input(data, true);
+		// The IME's own text, though no composition is known here: leave it to the IME (emptying the input would end it).
+		if (isComposing) return;
+		if (data && (inputType === "insertText" || inputType === "insertReplacementText")) term.input(data, true);
 		input.value = "";
 	};
 	// Clicking the padding or tabbing into the host must still end up in the input.
