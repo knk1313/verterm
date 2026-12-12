@@ -2918,6 +2918,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.search("(", { caseSensitive: false, regex: false });
 		const badRegex = await files.search("(", { caseSensitive: false, regex: true }).then(() => "", (error: Error) => error.message);
 		expect(badRegex.includes("正規表現"), `a broken regular expression answered "${badRegex}"`);
+		// A pattern that cannot finish (it backtracks without end on these lines) is given up, with a reason,
+		// and meanwhile the main process still answers: it is matched off its main thread.
+		await files.writeNew("smoke-slow.txt", new Blob([`${"a".repeat(200)}!\n`.repeat(60)]));
+		const slowStarted = performance.now();
+		const slow = files.search("(a|aa)+$", { caseSensitive: false, regex: true }).then(() => "finished", (error: Error) => error.message);
+		await sleep(500);
+		const answered = performance.now();
+		await files.stat("hello.py");
+		const statTook = Math.round(performance.now() - answered);
+		const slowAnswer = await slow;
+		await files.fs({ op: "trash", path: "smoke-slow.txt" });
+		expect(slowAnswer.includes("時間がかかりすぎ"), `a regular expression that cannot finish answered "${slowAnswer}" after ${Math.round(performance.now() - slowStarted)} ms`);
+		expect(statTook < 1000, `the main process took ${statTook} ms to answer while a slow regular expression was being matched`);
 		const upper = [await count(marker.toUpperCase(), true, false), await count(marker.toUpperCase(), false, false)];
 		expect(upper[0] === 0 && upper[1] === 1, `upper-case marker: ${upper[0]} with case, ${upper[1]} without`);
 		const pattern = [await count(`${marker}\\s+was`, false, true), await count(`${marker}\\s+was`, false, false)];
@@ -3096,6 +3109,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		key(input, { key: "ArrowDown" });
 		expect(current() === "palette-option-1" && selectedId() === "palette-option-1", `after Down the palette points at ${current()}`);
 		expect(document.getElementById("palette-option-1")?.getAttribute("aria-selected") === "true", "the option does not say it is selected");
+		// A shortcut that closes what is behind the palette does nothing while it is open (Cmd+W typed into it closed the tab behind).
+		const tabsBehind = layout.views().length;
+		const closeChord = boot.platform === "darwin" ? { metaKey: true } : { ctrlKey: true, shiftKey: true };
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...closeChord }));
+		expect(layout.views().length === tabsBehind && document.querySelector(".palette"), "the close-tab shortcut acted on the tab behind the open palette");
 		key(input, { key: "Escape" });
 		expect(!document.querySelector(".palette") && active() === opener, `after Escape the keyboard is on ${active()?.id || active()?.tagName}`);
 		done.push("palette activedescendant follows Down, focus returns");
@@ -4689,6 +4707,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-crlf.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-latin1.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-mixed.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-slow.txt" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";

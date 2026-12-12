@@ -1,5 +1,6 @@
 // Keyboard shortcut matching. Chords come from config.keys ("cmd+shift+d").
 
+import { overlayIsOpen } from "./overlay";
 import type { KeyAction } from "../shared/config";
 
 interface Chord {
@@ -125,6 +126,14 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
 	return null;
 }
 
+/**
+ * The shortcuts that do nothing while something is laid over the panes (quick
+ * open, the command palette, the settings, the notification list, a menu):
+ * the ones that close or wipe what is behind it, which the person is not
+ * looking at. Cmd+W typed into quick open closed the tab behind it.
+ */
+const NOT_UNDER_AN_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["closeTab", "closeWorkspace", "clearTerminal"]);
+
 let suspended = false;
 let rebuild = () => {};
 
@@ -208,6 +217,8 @@ export function bindShortcuts(bindings: Record<KeyAction, string[]>, isMac: bool
 			if (!action && !jump) return;
 			event.preventDefault();
 			event.stopPropagation();
+			// Taken (so the key does nothing else either), but not acted on.
+			if (action && overlayIsOpen() && NOT_UNDER_AN_OVERLAY.has(action)) return;
 			if (action) handlers.run(action);
 			else if (jump?.target === "workspace") handlers.selectWorkspace(jump.index);
 			else if (jump) handlers.selectTab(jump.index);

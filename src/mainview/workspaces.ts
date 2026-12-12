@@ -66,6 +66,9 @@ export class WorkspaceManager {
 	readonly list: Workspace[] = [];
 	readonly notifications: NotificationCenter<Workspace>;
 	private active: Workspace | null = null;
+	/** What the tree was last told to select, and in which workspace (see notify). */
+	private revealedIn: Workspace | null = null;
+	private revealedPath: string | null = null;
 	private notifyQueued = false;
 	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
 	private closeWarned = new Set<Workspace>();
@@ -609,6 +612,7 @@ export class WorkspaceManager {
 		workspace.layout.setGitInfo(null);
 		workspace.pullRequest = null;
 		workspace.explorer.reset(workspace.files, root.path).catch(console.error);
+		this.revealedIn = null; // the tree starts over: select the file in front again
 		void this.refreshGit(workspace);
 	}
 
@@ -623,7 +627,14 @@ export class WorkspaceManager {
 			const front = workspace.layout.activeView;
 			// Only a file of the folder the tree is showing can be selected in it.
 			const inTree = front?.rootId === workspace.root.id;
-			void workspace.explorer.reveal(inTree ? (front?.path ?? null) : null);
+			// Only when what is in front changed: this runs on every status a terminal reports, and
+			// revealing the same file again took the selection back from someone walking the tree with the arrow keys.
+			const shown = inTree ? (front?.path ?? null) : null;
+			if (workspace !== this.revealedIn || shown !== this.revealedPath) {
+				this.revealedIn = workspace;
+				this.revealedPath = shown;
+				void workspace.explorer.reveal(shown);
+			}
 			if (front && document.hasFocus()) this.notifications.markRead(front);
 			this.onChange();
 		});
