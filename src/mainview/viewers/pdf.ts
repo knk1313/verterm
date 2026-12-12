@@ -330,28 +330,30 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			if (doc && laidOutWidth === 0) layout();
 		},
 		async reload() {
-			// Only the newest reload shows its result, and none after the tab closed: an older
-			// one's document is given back (pdf.js keeps it in its worker until destroyed).
+			// Only the newest reload shows its result, and none after the tab closed. Each
+			// gives back the document it loaded, or the one it replaces (pdf.js keeps a
+			// document in its worker until it is destroyed): `task` is always the one shown.
 			const mine = ++reloads;
 			const current = () => !disposed && mine === reloads;
+			let loading: pdfjs.PDFDocumentLoadingTask | null = null;
 			try {
 				const data = await ctx.files.fileBytes(path);
 				if (!current()) return;
-				const previous = task;
-				const loading = pdfjs.getDocument({
+				loading = pdfjs.getDocument({
 					data,
 					cMapUrl: vendor("cmaps/"),
 					cMapPacked: true,
 					standardFontDataUrl: vendor("standard_fonts/"),
 					wasmUrl: vendor("wasm/"),
 				});
-				task = loading;
 				const loaded = await loading.promise;
 				const first = await loaded.getPage(1);
 				if (!current()) {
-					// A newer reload took over `task` and destroys this one itself once it has loaded; a closed tab's was destroyed by dispose.
+					loading.destroy().catch(() => {});
 					return;
 				}
+				const previous = task;
+				task = loading;
 				doc = loaded;
 				previous?.destroy().catch(() => {});
 				const viewport = first.getViewport({ scale: 1 });
@@ -359,7 +361,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 				laidOutWidth = 0;
 				layout();
 			} catch (error) {
-				// A reload that was replaced (its document destroyed by the newer one) or closed has nothing to report.
+				// Never shown: give it back, whether it failed or was replaced.
+				if (loading !== task) loading?.destroy().catch(() => {});
+				// A reload that was replaced or closed has nothing to report.
 				if (!current()) return;
 				scroller.replaceChildren(errorBox(error));
 				rejectFirst(error);
