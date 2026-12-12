@@ -19,7 +19,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { readClaudeSettings, writeClaudeSettings, writeSettingsText } from "./claude-code";
+import { claudeSettingsFile, readClaudeSettings, writeClaudeSettings, writeSettingsText } from "./claude-code";
 import { codexHome, isArgv, parseToml, readText, setTopLevelList } from "./codex-config";
 import { folderFromShell } from "./path-env";
 import { VERTERM_HOME, installScript, runsScript } from "./verterm-home";
@@ -166,7 +166,7 @@ export async function enableClaudeHooks(): Promise<void> {
 	if (process.platform === "win32") throw new Error("Windows では未対応です");
 	await installAgentHook();
 	const settings = await readClaudeSettings();
-	if (!settings) throw new Error("~/.claude/settings.json を読み取れません。手で登録してください");
+	if (!settings) throw new Error(`${await claudeSettingsFile()} を読み取れません。手で登録してください`);
 	if (addClaudeHooks(settings)) await writeClaudeSettings(settings);
 }
 

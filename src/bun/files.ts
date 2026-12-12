@@ -1,6 +1,6 @@
 // File listing, full-text search and write operations inside a root.
 
-import { lstat, mkdir, realpath, rename, stat } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, stat, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { FsOperation, VertermConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
@@ -97,10 +97,14 @@ function buildPattern({ query, caseSensitive, regex }: SearchOptions): RegExp {
 	return new RegExp(source, caseSensitive ? "g" : "gi");
 }
 
-function matchesIn(text: string, pattern: RegExp): SearchMatch[] {
+/**
+ * The matches of `pattern` in a file's text, line by line. It uses nothing
+ * but its arguments: its source is also run in a worker (see regexMatcher).
+ */
+function matchesIn(text: string, pattern: RegExp, maxMatches: number, previewChars: number): SearchMatch[] {
 	const matches: SearchMatch[] = [];
 	const lines = text.split("\n");
-	for (let index = 0; index < lines.length && matches.length < MAX_MATCHES_PER_FILE; index++) {
+	for (let index = 0; index < lines.length && matches.length < maxMatches; index++) {
 		const line = lines[index]!.replace(/\r$/, "");
 		pattern.lastIndex = 0;
 		for (let found = pattern.exec(line); found; found = pattern.exec(line)) {
@@ -114,13 +118,68 @@ function matchesIn(text: string, pattern: RegExp): SearchMatch[] {
 				line: index + 1,
 				column: found.index,
 				length: found[0].length,
-				text: line.slice(start, start + PREVIEW_CHARS),
+				text: line.slice(start, start + previewChars),
 				textColumn: found.index - start,
 			});
-			if (matches.length >= MAX_MATCHES_PER_FILE) break;
+			if (matches.length >= maxMatches) break;
 		}
 	}
 	return matches;
+}
+
+/** A file was made in `root` by other means than applyFsOperation: list it anew (quick open and search read the list). */
+export function forgetListing(root: string) {
+	listCache.delete(root);
+}
+
+/** A regular expression that did not finish in time (see regexMatcher). */
+export class SearchTooSlow extends Error {}
+
+/** How long a worker may take over one batch of files before the search is given up. */
+const REGEX_BATCH_MS = 3000;
+
+/**
+ * Matching with the user's regular expression, off the main thread. A pattern
+ * such as `(a+)+$` can take minutes on one line, and JavaScript cannot stop a
+ * match once begun: on this thread it held up every terminal's input and
+ * output for as long. In a worker it only holds up the search, and the worker
+ * is ended when a batch takes too long.
+ */
+function regexMatcher(pattern: RegExp) {
+	const code = `const matchesIn = ${matchesIn.toString()};
+self.onmessage = (event) => {
+	const { texts, source, flags, maxMatches, previewChars } = event.data;
+	const pattern = new RegExp(source, flags);
+	self.postMessage(texts.map((text) => (text === null ? [] : matchesIn(text, pattern, maxMatches, previewChars))));
+};`;
+	const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+	const worker = new Worker(url);
+	const close = () => {
+		worker.terminate();
+		URL.revokeObjectURL(url);
+	};
+	return {
+		/** The matches in each text (none for null), in order. Rejects with SearchTooSlow, and the matcher is then closed. */
+		match(texts: (string | null)[]): Promise<SearchMatch[][]> {
+			return new Promise((resolve, reject) => {
+				const timer = setTimeout(() => {
+					close();
+					reject(new SearchTooSlow("正規表現の照合に時間がかかりすぎるため、検索を止めました。パターンを見直してください。"));
+				}, REGEX_BATCH_MS);
+				worker.onmessage = (event: MessageEvent<SearchMatch[][]>) => {
+					clearTimeout(timer);
+					resolve(event.data);
+				};
+				worker.onerror = (event) => {
+					clearTimeout(timer);
+					close();
+					reject(new Error(event.message || "search worker failed"));
+				};
+				worker.postMessage({ texts, source: pattern.source, flags: pattern.flags, maxMatches: MAX_MATCHES_PER_FILE, previewChars: PREVIEW_CHARS });
+			});
+		},
+		close,
+	};
 }
 
 /** The latest search per root: typing a new query abandons the one before it. */
@@ -139,7 +198,8 @@ export async function searchFiles(
 	// Outside a repository the walk may have stopped early: say so, as for the match limit.
 	const result: SearchResult = { files: [], matchCount: 0, truncated: partial };
 
-	const scan = async (path: string) => {
+	/** A file's text, or null for one not searched (a link out of the folder, too large, binary). */
+	const read = async (path: string): Promise<string | null> => {
 		// A tracked symbolic link may point outside the folder: do not read through it.
 		const real = await realpath(join(root, path)).catch(() => null);
 		if (real === null || !isInside(root, real)) return null;
@@ -147,30 +207,39 @@ export async function searchFiles(
 		if (file.size > MAX_SEARCH_FILE_BYTES) return null;
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (bytes.subarray(0, 8192).includes(0)) return null; // binary
-		const text = new TextDecoder().decode(bytes);
+		return new TextDecoder().decode(bytes);
+	};
+	const plain = (text: string | null): SearchMatch[] => {
+		if (text === null) return [];
 		const own = new RegExp(pattern);
 		// Plain text cannot match a line without matching the whole file, so most
 		// files are dropped without splitting them into lines. (A regular
 		// expression can: "^" and lookbehinds see the text around a line.)
-		if (!options.regex && !own.test(text)) return null;
-		const matches = matchesIn(text, own);
-		return matches.length > 0 ? { path, matches } : null;
+		return own.test(text) ? matchesIn(text, own, MAX_MATCHES_PER_FILE, PREVIEW_CHARS) : [];
 	};
+	// Plain text is escaped into a pattern that cannot backtrack: matched here. The user's own pattern: in a worker.
+	const matcher = options.regex ? regexMatcher(pattern) : null;
 
 	const BATCH = 24;
-	for (let offset = 0; offset < paths.length; offset += BATCH) {
-		// The view drops the answer of a superseded search anyway.
-		if (searchRuns.get(root) !== run) return result;
-		const batch = await Promise.all(paths.slice(offset, offset + BATCH).map((path) => scan(path).catch(() => null)));
-		for (const found of batch) {
-			if (!found) continue;
-			result.files.push(found);
-			result.matchCount += found.matches.length;
+	try {
+		for (let offset = 0; offset < paths.length; offset += BATCH) {
+			// The view drops the answer of a superseded search anyway.
+			if (searchRuns.get(root) !== run) return result;
+			const batch = paths.slice(offset, offset + BATCH);
+			const texts = await Promise.all(batch.map((path) => read(path).catch(() => null)));
+			const found = matcher ? await matcher.match(texts) : texts.map(plain);
+			for (const [index, matches] of found.entries()) {
+				if (matches.length === 0) continue;
+				result.files.push({ path: batch[index]!, matches });
+				result.matchCount += matches.length;
+			}
+			if (result.matchCount >= MAX_MATCHES) {
+				result.truncated = true;
+				break;
+			}
 		}
-		if (result.matchCount >= MAX_MATCHES) {
-			result.truncated = true;
-			break;
-		}
+	} finally {
+		matcher?.close();
 	}
 	return result;
 }
@@ -231,7 +300,13 @@ export async function applyFsOperation(
 		if (!target) throw new Error("その場所には作成できません");
 		if (await exists(target)) throw new Error("同じ名前の項目がすでにあります");
 		if (operation.op === "create-dir") await mkdir(target);
-		else await Bun.write(target, "");
+		else {
+			// "wx": never empties a file that appeared since the check above.
+			await fsWriteFile(target, "", { flag: "wx" }).catch((error: unknown) => {
+				if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("同じ名前の項目がすでにあります");
+				throw error;
+			});
+		}
 		listCache.delete(root);
 		return;
 	}
