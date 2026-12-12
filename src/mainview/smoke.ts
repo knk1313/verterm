@@ -2197,6 +2197,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		first.explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
 		const moved = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
 		expect(moved && moved !== selected.title, "arrow keys do not move the selection");
+		// The selection stays where the arrows put it while the app goes on reporting (a terminal's
+		// status, the window's focus): it used to snap back to the file in front on each of those.
+		window.dispatchEvent(new Event("focus"));
+		await sleep(100);
+		const kept = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
+		expect(kept === moved, `the tree's selection went from ${moved} back to ${kept} without the tab in front changing`);
 
 		// Screen readers: a tree of items with level, open state and selection, and
 		// the focused tree points at the selected row. Moving the selection only
@@ -2367,6 +2373,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const hex = async (path: string) => [...(await files.fileBytes(path))].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
 		type TextTab = TabView & { setText(text: string): void; save(): Promise<void> };
 		await files.writeNew("smoke-crlf.txt", bytesOf([0xef, 0xbb, 0xbf], "one\r\ntwo\r\n"));
+		// A file made this way is listed at once (quick open and search read the list, which is kept for a few seconds).
+		expect((await files.files()).includes("smoke-crlf.txt"), "a file just made is not in the list of files");
 		const crlf = (await open("smoke-crlf.txt")) as TextTab;
 		expect(crlf.dirty !== true, "a CRLF file opens as unsaved");
 		crlf.setText("one\ntwo\nthree\n");
