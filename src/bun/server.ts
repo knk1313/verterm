@@ -104,8 +104,13 @@ const fail = (status: number, message: string) => json({ error: message }, statu
  * object, so a route answers it as it answers a missing field.
  */
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {
+	return (await jsonObject(request)) ?? {};
+}
+
+/** The same, but null for a body that is not a JSON object: for routes every field of which may be left out. */
+async function jsonObject(request: Request): Promise<Record<string, unknown> | null> {
 	const body: unknown = await request.json().catch(() => null);
-	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
 const STATIC_TYPES: Record<string, string> = {
@@ -374,7 +379,8 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");
-				const body = await jsonBody(request);
+				const body = await jsonObject(request);
+				if (!body) return fail(400, "bad notice");
 				options.notify(String(body.title ?? "verTerm").slice(0, 200), String(body.body ?? "").slice(0, 500));
 				return json({ ok: true });
 			}
@@ -383,7 +389,8 @@ export function startServer(options: ServerOptions) {
 				// A composition that ended with no key or click (#89). Only fixed
 				// fields are written: never text, which is terminal input.
 				if (!isPost) return fail(405, "method not allowed");
-				const body = await jsonBody(request);
+				const body = await jsonObject(request);
+				if (!body) return fail(400, "bad report");
 				// Milliseconds from the page, written as seconds.
 				const seconds = (value: unknown, missing: string) => (typeof value === "number" && Number.isFinite(value) ? `${Math.max(0, Math.round(value / 1000))}s` : missing);
 				const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0);
