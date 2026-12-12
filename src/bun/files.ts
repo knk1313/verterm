@@ -230,6 +230,8 @@ export async function searchFiles(
 		return own.test(text) ? matchesIn(text, own, MAX_MATCHES_PER_FILE, PREVIEW_CHARS) : [];
 	};
 	// Plain text is escaped into a pattern that cannot backtrack: matched here. The user's own pattern: in a worker.
+	// Superseded while the files were being listed: leave the newer search (and its worker) alone.
+	if (searchRuns.get(root) !== run) return result;
 	searchMatchers.get(root)?.close();
 	const matcher = options.regex ? regexMatcher(pattern) : null;
 	if (matcher) searchMatchers.set(root, matcher);
