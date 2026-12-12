@@ -294,6 +294,10 @@ export function createTerminalTab(
 		pendingChunks = [];
 		pendingBytes = 0;
 		lastFlushAt = performance.now();
+		// Tell the server these bytes are being written: it sends more output only as
+		// these come back, so what it still holds can be dropped on Ctrl+C instead of
+		// queueing up here. Before the write, so one that throws does not stall the terminal.
+		send({ type: "ack", bytes: bytes.length });
 		if (term && !disposed) {
 			// ghostty-web answers the program's queries (cursor position, status)
 			// through onData while it writes: those answers are not typing.

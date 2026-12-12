@@ -35,6 +35,8 @@ export interface TerminalSocketData {
 	backlogLimit: number;
 	/** Smoke runs only: treat the socket as full, as if the view had stopped reading. */
 	held: boolean;
+	/** Output bytes sent that the view has not yet said it wrote into its terminal (see OUTPUT_WINDOW_BYTES). */
+	unackedBytes: number;
 	/** Outgoing PTY chunks waiting for the current coalescing window to flush. */
 	pendingOutput: Uint8Array[];
 	pendingOutputBytes: number;
@@ -85,6 +87,17 @@ const BUSY_WINDOW_MS = 2500;
 const TRANSCRIPT_READS_MS = [250, 1000, 2500];
 /** Most output kept back for a view that is not reading (on top of Bun's own send buffer). */
 const MAX_BACKLOG_BYTES = 64 * 1024 * 1024;
+/**
+ * Most output on its way to a view that has not yet written it into its
+ * terminal. A program can print faster than the view draws (`yes`, a huge
+ * `cat`): without a limit, tens of megabytes sat in the socket's buffer and
+ * the WebView's queue, where nothing can take them back, and Ctrl+C seemed to
+ * do nothing for seconds while they were drawn. The rest waits in the backlog
+ * here, which an interrupt empties (see the "input" message).
+ */
+const OUTPUT_WINDOW_BYTES = 2 * 1024 * 1024;
+/** An interrupt discards the output still waiting here only when it is at least this much: a line or two is not worth a gap. */
+const INTERRUPT_DISCARD_BYTES = 256 * 1024;
 /** Leading-edge coalescing window for PTY bursts (ms); first chunk after idle goes out at once. */
 const COALESCE_MS = 8;
 /** Flush coalesced PTY output immediately once buffered bytes reach this size. */
@@ -96,7 +109,7 @@ const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
 export function terminalSocketData(cwd: string, cols: unknown, rows: unknown, pane: string | null = null): TerminalSocketData {
-	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false, pendingOutput: [], pendingOutputBytes: 0, coalesceTimer: null };
+	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false, unackedBytes: 0, pendingOutput: [], pendingOutputBytes: 0, coalesceTimer: null };
 }
 
 function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -172,7 +185,30 @@ export function terminalSocketHandler(
 	// (#83): from then until the backlog has gone out, so the gap is in one
 	// place, and the view is then told how much is missing ("dropped"). The
 	// JSON messages (status, notify, exit, ...) are small and never dropped.
-	const sent = (socket: Socket, frame: string | Uint8Array) => !socket.data.held && socket.send(frame) !== 0;
+	const sent = (socket: Socket, frame: string | Uint8Array) => {
+		const { data } = socket;
+		if (data.held) return false;
+		if (typeof frame === "string") return socket.send(frame) !== 0;
+		// Output: only while the view keeps up (it says how much it has written, the "ack" message).
+		if (data.unackedBytes >= OUTPUT_WINDOW_BYTES || socket.send(frame) === 0) return false;
+		data.unackedBytes += frame.length;
+		return true;
+	};
+	/**
+	 * Ctrl+C in a terminal whose tty flushes on interrupt: drop the output still
+	 * waiting here, as the kernel drops what it holds. The gap is told like any other.
+	 */
+	const discardWaitingOutput = (socket: Socket) => {
+		const { data } = socket;
+		const waiting = data.backlogBytes + data.pendingOutputBytes;
+		if (waiting < INTERRUPT_DISCARD_BYTES) return;
+		data.pendingOutput = [];
+		data.pendingOutputBytes = 0;
+		data.backlog = data.backlog.filter((frame) => typeof frame === "string"); // the small JSON messages stay, in order
+		data.backlogBytes = 0;
+		data.droppedBytes += waiting;
+		flush(socket);
+	};
 	const flush = (socket: Socket) => {
 		const { data } = socket;
 		while (data.backlog.length > 0 && !data.closed) {
@@ -452,7 +488,12 @@ export function terminalSocketHandler(
 			}
 			if (parsed.type === "input" && typeof parsed.data === "string") {
 				lastActivityAt = Date.now();
+				if (parsed.data.includes("\x03") && session.interruptDiscardsOutput()) discardWaitingOutput(socket);
 				session.write(parsed.data);
+			} else if (parsed.type === "ack") {
+				const bytes = Number(parsed.bytes);
+				if (Number.isFinite(bytes) && bytes > 0) socket.data.unackedBytes = Math.max(0, socket.data.unackedBytes - bytes);
+				flush(socket);
 			} else if (parsed.type === "resize") {
 				session.resize(clampCols(parsed.cols), clampRows(parsed.rows));
 			} else if (parsed.type === "smoke-backlog" && smoke) {

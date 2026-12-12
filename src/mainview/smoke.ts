@@ -618,6 +618,31 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await sleep(50);
 		expect(input.value === "" && getComputedStyle(input).opacity === "0", "composition box was not reset");
 
+		// Typing on after a conversion: the IME commits and begins the next composition at
+		// once, before the first has been tidied away. That tidy-up must leave the new one alone.
+		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		input.value = "次";
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "次", bubbles: true }));
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "次", bubbles: true }));
+		input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+		input.value = "次へ"; // the committed text is still in the input, as a WebView leaves it
+		input.setSelectionRange(2, 2);
+		input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "へ", bubbles: true }));
+		input.dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "へ", isComposing: true, bubbles: true }));
+		await sleep(50);
+		const shownBox = host.querySelector<HTMLElement>(".terminal-ime-composition");
+		const typedOn: string = input.value; // a copy: comparing input.value itself would narrow its type for the checks below
+		expect(
+			typedOn === "次へ" && getComputedStyle(input).opacity === "1" && shownBox && getComputedStyle(shownBox).display !== "none",
+			`a composition begun right after another ended was emptied or hidden (input "${input.value}", opacity ${getComputedStyle(input).opacity})`,
+		);
+		input.dispatchEvent(new CompositionEvent("compositionend", { data: "へ", bubbles: true }));
+		await sleep(50);
+		const afterSecond: string = terminal.inputElement()?.value ?? "?";
+		expect(afterSecond === "" && getComputedStyle(input).opacity === "0", "the input was not reset after the second composition");
+		await until("both commits reach the shell once", () => terminal.output().includes("次へ"), TERMINAL_WAIT_MS);
+		terminal.send("\x15"); // clear the line they were typed on
+
 		// A composition that ends by itself while left alone (#89: WebKit
 		// cancels it, and the text vanishes) is reported, without its text.
 		const endings = terminal.compositionEndings().length;
@@ -2110,6 +2135,22 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			`the status sent while output was dropped did not arrive (cwd ${statuses.map((status) => status.cwdPath).join(", ") || "never reported"})`,
 		);
 		return `with the view not reading and 64 KB kept, the command finished (its file appeared), ${Math.round(reports[0]! / 1024)} KB of its output was dropped and reported once, in the terminal, where the gap is; the status sent meanwhile arrived; output after it arrives as usual`;
+	});
+
+	await check("terminal-interrupt", async () => {
+		// A program printing faster than the view draws: Ctrl+C must stop it at once, not after
+		// everything already printed has been drawn (the server keeps what the view has not
+		// taken yet and drops it on the interrupt, as the tty itself does).
+		if (isWindows) return "skipped on Windows (ConPTY: the terminal's mode cannot be read)";
+		terminal.send("yes verterm-flood-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r");
+		await sleep(2000);
+		const interrupted = performance.now();
+		terminal.send("\x03");
+		terminal.send("echo flood-''over\r");
+		await until("the prompt is back after Ctrl+C", () => terminal.output().includes("flood-over"), 5000);
+		const took = Math.round(performance.now() - interrupted);
+		terminal.send("clear\r");
+		return `Ctrl+C stopped a flood of output in ${took} ms`;
 	});
 
 	await check("terminal-links", async () => {

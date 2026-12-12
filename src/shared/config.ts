@@ -413,6 +413,8 @@ export type TerminalServerMessage =
 export type TerminalClientMessage =
 	| { type: "input"; data: string }
 	| { type: "resize"; cols: number; rows: number }
+	/** The view has written this many bytes of output into its terminal: the server sends more only as these come back (see terminals.ts). */
+	| { type: "ack"; bytes: number }
 	/** Smoke runs only: the server treats the socket as full (hold) and keeps at most `limit` bytes of output, or goes back to normal. */
 	| { type: "smoke-backlog"; hold: boolean; limit?: number };
 
