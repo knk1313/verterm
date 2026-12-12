@@ -24,6 +24,8 @@ export interface FileEditor {
 	 */
 	banner: HTMLElement;
 	readonly dirty: boolean;
+	/** The file's text is in the editor. False until the first read, and when the file cannot be shown as text (missing, too large, binary): the editor's place then holds the reason. */
+	readonly loaded: boolean;
 	text(): string;
 	/** Replace the whole buffer as an ordinary (undoable) edit. */
 	setText(text: string): void;
@@ -79,6 +81,13 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	let dirty = false;
 	let autoSave = 0;
 	let encoding = "utf-8";
+	// How the file on disk differs from the editor's text, put back on saving:
+	// the editor keeps every line break as "\n" (CodeMirror splits on "\r\n" too
+	// and joins with "\n"), and the decoder drops a byte order mark. Without
+	// this, the first save of a Windows file rewrote every line of it.
+	let lineBreak: "\n" | "\r\n" = "\n";
+	let bom = false;
+	let disposed = false;
 	let missing = false;
 	let saves = 0;
 
@@ -96,7 +105,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	};
 
 	/** Read the file; an element instead when it cannot be shown as text. Changes no state. */
-	const readDisk = async (): Promise<{ text: string; mtimeMs: number; encoding: string } | HTMLElement> => {
+	const readDisk = async (): Promise<{ text: string; mtimeMs: number; encoding: string; lineBreak: "\n" | "\r\n"; bom: boolean } | HTMLElement> => {
 		const info = await ctx.files.stat(path);
 		if (info.size > ctx.boot.config.preview.maxTextBytes) {
 			return h(
@@ -107,15 +116,22 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		}
 		const decoded = decodeText(await ctx.files.fileBytes(path));
 		if (decoded === null) return h("div.viewer-error", null, "バイナリファイルのため表示できません。");
-		return { text: decoded.text, mtimeMs: info.mtimeMs, encoding: decoded.encoding };
+		// CRLF only when every line break is one: a file that mixes them is saved with "\n", as before.
+		const crlf = decoded.text.includes("\r\n") && !/(^|[^\r])\n/.test(decoded.text);
+		return { text: crlf ? decoded.text.replaceAll("\r\n", "\n") : decoded.text, mtimeMs: info.mtimeMs, encoding: decoded.encoding, lineBreak: crlf ? "\r\n" : "\n", bom: decoded.bom };
 	};
 
 	// Saving always writes UTF-8; say so before the user is surprised by it.
 	// Auto save stays off for such a file until it is saved by hand once.
 	const showEncodingNotice = () => {
 		if (encoding === "utf-8") return;
-		const name = encoding === "shift_jis" ? "Shift_JIS" : "EUC-JP";
 		const paused = ctx.boot.config.editor.autoSaveDelay === false ? "" : "（自動保存は、一度手で保存するまで止めています）";
+		if (encoding === "unknown") {
+			// Shown with U+FFFD in place of the bytes that could not be read: saving writes those marks, not the bytes.
+			showBanner(`UTF-8、Shift_JIS、EUC-JP のどれとしても読めない部分があり、「\uFFFD」で表示しています。保存すると、その部分の元の内容は失われます${paused}。`, [["閉じる", () => (banner.hidden = true)]]);
+			return;
+		}
+		const name = encoding === "shift_jis" ? "Shift_JIS" : "EUC-JP";
 		showBanner(`${name} のファイルとして読み込みました。保存すると UTF-8 に変換されます${paused}。`, [["閉じる", () => (banner.hidden = true)]]);
 	};
 
@@ -123,7 +139,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		if (!view) return;
 		const text = view.state.doc.toString();
 		try {
-			const written = await ctx.files.writeText(path, text, force ? undefined : mtimeMs);
+			const written = await ctx.files.writeText(path, (bom ? "\uFEFF" : "") + (lineBreak === "\n" ? text : text.replaceAll("\n", lineBreak)), force ? undefined : mtimeMs);
 			mtimeMs = written.mtimeMs;
 			savedText = text;
 			encoding = "utf-8"; // what was written
@@ -195,6 +211,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		const savesBefore = saves;
 		try {
 			const disk = await readDisk();
+			// The tab was closed while reading: an editor mounted now would never be destroyed.
+			if (disposed) return;
 			// A save finished while reading: what was read may predate it. Read again.
 			if (saves !== savesBefore) return load(discard);
 			if (disk instanceof HTMLElement) {
@@ -219,6 +237,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				savedText = disk.text;
 				mtimeMs = disk.mtimeMs;
 				encoding = disk.encoding;
+				lineBreak = disk.lineBreak;
+				bom = disk.bom;
 			};
 			if (!view) {
 				host.replaceChildren();
@@ -255,6 +275,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			showEncodingNotice();
 			if (changedOnDisk) hooks.onDiskChanged?.();
 		} catch (error) {
+			if (disposed) return;
 			if (!view) {
 				host.replaceChildren(errorBox(error));
 				return;
@@ -275,6 +296,9 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		banner,
 		get dirty() {
 			return dirty;
+		},
+		get loaded() {
+			return view !== null;
 		},
 		text: () => view?.state.doc.toString() ?? "",
 		setText(text) {
@@ -297,6 +321,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			view.focus();
 		},
 		dispose() {
+			disposed = true;
 			clearTimeout(autoSave);
 			view?.destroy();
 		},

@@ -149,7 +149,11 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		setText: (text) => editor.setText(text),
 		async reload() {
 			await editor.load();
-			if (mode === "preview") drawPreview();
+			if (mode !== "preview") return;
+			// No text to preview (the file is missing, too large or binary): the reason is in
+			// the editor's place, which the preview hides. Show that side instead of a blank tab.
+			if (editor.loaded) drawPreview();
+			else setMode("source");
 		},
 		save: () => editor.save(),
 		find: () => (mode === "preview" ? find.open() : editor.find()),

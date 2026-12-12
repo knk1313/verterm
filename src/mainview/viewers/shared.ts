@@ -45,8 +45,14 @@ export function errorBox(error: unknown): HTMLElement {
 
 export interface DecodedText {
 	text: string;
-	/** "utf-8", or the legacy encoding the file turned out to be in. */
+	/**
+	 * "utf-8", the legacy encoding the file turned out to be in, or "unknown":
+	 * none of them fits, and the bytes that are not UTF-8 show as U+FFFD (the
+	 * original bytes cannot be had back from the text).
+	 */
 	encoding: string;
+	/** The file starts with a UTF-8 byte order mark (not part of `text`). */
+	bom: boolean;
 }
 
 /** Encodings tried, in order, when a file is not valid UTF-8. */
@@ -60,12 +66,13 @@ const LEGACY_ENCODINGS = ["shift_jis", "euc-jp"];
 export function decodeText(bytes: Uint8Array): DecodedText | null {
 	// A NUL byte in the first chunk means this is not a text file.
 	if (bytes.subarray(0, 8192).includes(0)) return null;
+	const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
 	for (const encoding of ["utf-8", ...LEGACY_ENCODINGS]) {
 		try {
-			return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), encoding };
+			return { text: new TextDecoder(encoding, { fatal: true }).decode(bytes), encoding, bom: bom && encoding === "utf-8" };
 		} catch {
 			// not this encoding
 		}
 	}
-	return { text: new TextDecoder("utf-8").decode(bytes), encoding: "utf-8" };
+	return { text: new TextDecoder("utf-8").decode(bytes), encoding: "unknown", bom };
 }

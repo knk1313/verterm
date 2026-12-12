@@ -66,6 +66,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	let task: pdfjs.PDFDocumentLoadingTask | null = null;
 	let base = { width: 612, height: 792 };
 	let generation = 0;
+	/** Counts reload() calls, and whether the tab was closed (see reload). */
+	let reloads = 0;
+	let disposed = false;
 	let observer: IntersectionObserver | null = null;
 	let laidOutWidth = 0;
 	let slots: HTMLElement[] = [];
@@ -327,29 +330,43 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			if (doc && laidOutWidth === 0) layout();
 		},
 		async reload() {
+			// Only the newest reload shows its result, and none after the tab closed: an older
+			// one's document is given back (pdf.js keeps it in its worker until destroyed).
+			const mine = ++reloads;
+			const current = () => !disposed && mine === reloads;
 			try {
 				const data = await ctx.files.fileBytes(path);
+				if (!current()) return;
 				const previous = task;
-				task = pdfjs.getDocument({
+				const loading = pdfjs.getDocument({
 					data,
 					cMapUrl: vendor("cmaps/"),
 					cMapPacked: true,
 					standardFontDataUrl: vendor("standard_fonts/"),
 					wasmUrl: vendor("wasm/"),
 				});
-				doc = await task.promise;
+				task = loading;
+				const loaded = await loading.promise;
+				const first = await loaded.getPage(1);
+				if (!current()) {
+					// A newer reload took over `task` and destroys this one itself once it has loaded; a closed tab's was destroyed by dispose.
+					return;
+				}
+				doc = loaded;
 				previous?.destroy().catch(() => {});
-				const first = await doc.getPage(1);
 				const viewport = first.getViewport({ scale: 1 });
 				base = { width: viewport.width, height: viewport.height };
 				laidOutWidth = 0;
 				layout();
 			} catch (error) {
+				// A reload that was replaced (its document destroyed by the newer one) or closed has nothing to report.
+				if (!current()) return;
 				scroller.replaceChildren(errorBox(error));
 				rejectFirst(error);
 			}
 		},
 		dispose() {
+			disposed = true;
 			generation++;
 			observer?.disconnect();
 			resizeObserver.disconnect();
