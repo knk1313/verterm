@@ -250,12 +250,16 @@ export class WorkspaceManager {
 		const index = this.list.indexOf(workspace);
 		if (index < 0) return;
 		this.list.splice(index, 1);
+		// Hidden first, while its views are still whole (switchTo would otherwise hide a layout already disposed).
+		const wasActive = workspace === this.active;
+		if (wasActive) workspace.layout.hide();
 		workspace.layout.dispose();
 		this.notifications.forget((notice) => notice.owner === workspace);
 		if (this.list.length === 0) {
 			this.active = null;
 			this.create(this.boot.root); // never leave the window empty
-		} else if (workspace === this.active) {
+		} else if (wasActive) {
+			this.active = null; // already hidden above
 			this.switchTo(this.list[Math.max(0, index - 1)]!);
 		} else {
 			this.notify();

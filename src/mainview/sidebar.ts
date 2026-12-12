@@ -164,7 +164,9 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 
 	const search = new SearchPanel({
 		files: () => manager.current.files,
-		open: (path, line, column, length) => void manager.openFile(manager.current, path, { line, column, length }),
+		// In the workspace in front, but the searched folder's file: after a switch to another workspace
+		// (or a `cd` that moved this one's folder), the same relative path there is another file.
+		open: (files, path, line, column, length) => void manager.openFile(manager.current, path, { line, column, length }, files),
 	});
 	const git = new GitPanel({
 		openDiff: (path) => void manager.openDiff(manager.current, path),
