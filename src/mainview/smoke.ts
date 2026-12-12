@@ -2316,6 +2316,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const saved = await hex("smoke-crlf.txt");
 		expect(saved === "ef bb bf 6f 6e 65 0d 0a 74 77 6f 0d 0a 74 68 72 65 65 0d 0a", `saving a CRLF file with a byte order mark wrote: ${saved}`);
 		closeFront();
+		// Mixed line breaks: saved with "\n" (as before), and not taken for an edit when opened.
+		await files.writeNew("smoke-mixed.txt", bytesOf("one\r\ntwo\nthree\r\n"));
+		const mixed = (await open("smoke-mixed.txt")) as TextTab;
+		await sleep(100);
+		expect(mixed.dirty !== true, "a file with mixed line breaks opens as unsaved");
+		closeFront();
+		await files.fs({ op: "trash", path: "smoke-mixed.txt" });
 		// A file in none of the encodings read (Latin-1 "café"): shown, with a warning that saving loses the bytes.
 		await files.writeNew("smoke-latin1.txt", bytesOf("caf", [0xe9], "\n"));
 		const latin = await open("smoke-latin1.txt");
@@ -4623,6 +4630,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-tex" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-crlf.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-latin1.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-mixed.txt" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";
