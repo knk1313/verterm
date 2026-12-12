@@ -54,6 +54,9 @@ src/bun/                 メインプロセス（Bun）
   pty.ts                 PTY の実装（OS ごとの切り替え）
   menu.ts                アプリケーションメニュー
   quit-guard.ts          未保存の変更があるときの、終了とウィンドウを閉じる前の確認
+  dock-icon.ts           Dock のアイコンをアプリのものにする（macOS）
+  folder-layout.ts       フォルダーごとのレイアウトとコマンド（.verterm/layout.json）の読み書きと承認
+  pets.ts                エージェントの状態を claude-pets に渡すファイルの書き出し（pets.md）
 src/mainview/            画面（WebView）
   index.ts               起動。各部品をつなぐ
   index.html / index.css 画面の骨組みと見た目
@@ -64,8 +67,11 @@ src/mainview/            画面（WebView）
   sidebar.ts             左のワークスペース一覧と、右のパネルの切り替え
   columns.ts             ウィンドウが狭いときに、左右の列を自動で隠す・ペインの上に重ねる
   explorer.ts            ファイルツリーとファイル操作
+  file-import.ts         アプリの外から落としたファイルの取り込み
+  folder-layout.ts       フォルダーのコマンドを動かす前の確認と、今の分割のレイアウトへの書き出し
   search-panel.ts        全文検索のパネル
   git-panel.ts           変更一覧のパネル
+  git-graph.ts           コミット履歴のグラフの列の割り当て
   settings/              設定の画面（ページの定義、入力部品、ウィンドウ）
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
@@ -76,6 +82,7 @@ src/mainview/            画面（WebView）
   overlay.ts             トースト、右クリックメニュー
   terminal.ts            ターミナルのタブ
   terminal-input.ts      ターミナルのキー入力と日本語入力
+  keys.ts                ghostty-web が送らない・違って送るキーの、端末のシーケンスへの変換
   terminal-glyphs.ts     全角の文字を2セルの中央に描く（変換中の文字と共通）
   terminal-render.ts     ターミナルを変化があったときだけ描く
   settle.ts              大きさが変わり続ける間の処理を間引き、落ち着いた最後の値で動かす
@@ -85,10 +92,10 @@ src/mainview/            画面（WebView）
   terminal-scrollback.ts ターミナルの文字の読み出しと、前回の文字の書き戻し
   viewers/               エディター、Markdown、PDF、画像、差分、ブラウザーのタブと、.tex の自動ビルド（tex.ts）
   shortcuts.ts           ショートカットの解釈
+  ime.ts                 日本語入力の変換中のキーかどうかの判定
   theme.ts               配色の適用
   zoom.ts                文字サイズの拡大と縮小
   paths.ts               パスの正規化
-  drag.ts                境界のドラッグ
   dom.ts / icons.ts      DOM の組み立てとアイコン
   watcher.ts             開いているファイル、ブランチ、変更の監視
   smoke.ts               アプリ内の自動テスト
