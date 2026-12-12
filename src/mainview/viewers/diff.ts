@@ -10,7 +10,8 @@ import { errorBox, type ViewerContext } from "./shared";
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
 export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
 
-function renderDiff(diff: string): HTMLElement {
+/** The diff as rows (exported for the smoke test). */
+export function renderDiff(diff: string): HTMLElement {
 	const table = h("div.diff");
 	let oldLine = 0;
 	let newLine = 0;
@@ -36,6 +37,11 @@ function renderDiff(diff: string): HTMLElement {
 		);
 		if (kind === "ctx" || kind === "del") oldLine++;
 		if (kind === "ctx" || kind === "add") newLine++;
+	}
+	// No hunk: a binary file, or only its name or mode changed. Say what git said instead of showing nothing.
+	if (!table.firstChild) {
+		const said = diff.split("\n").filter((line) => /^(Binary files |old mode |new mode |rename from |rename to |similarity index |new file mode |deleted file mode )/.test(line));
+		return h("div.viewer-empty", { style: "white-space: pre-line" }, said.length > 0 ? said.join("\n") : "テキストの差分はありません（バイナリー、または名前や権限だけの変更）");
 	}
 	return table;
 }

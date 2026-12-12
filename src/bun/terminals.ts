@@ -92,6 +92,8 @@ const TRANSCRIPT_READS_MS = [250, 1000, 2500];
  * end (a big `cat`, a long build log) still arrives whole.
  */
 const MAX_BACKLOG_BYTES = 256 * 1024 * 1024;
+/** ...and for all terminals together: several printing faster than the view draws must not each take the full share of memory. */
+const MAX_TOTAL_BACKLOG_BYTES = 512 * 1024 * 1024;
 /**
  * Most output on its way to a view that has not yet written it into its
  * terminal. A program can print faster than the view draws (`yes`, a huge
@@ -179,6 +181,12 @@ export function terminalSocketHandler(
 	let polling = false;
 	let lastActivityAt = Date.now();
 	let lastPollAt = 0;
+	/** Output bytes waiting in all the terminals' backlogs (the sum of their backlogBytes). */
+	let totalBacklogBytes = 0;
+	const countBacklog = (data: TerminalSocketData, bytes: number) => {
+		data.backlogBytes += bytes;
+		totalBacklogBytes += bytes;
+	};
 
 	// Bun's send() drops a frame (and returns 0) once more than the socket's
 	// backpressureLimit (16 MB by default) is waiting to go out. The PTY cannot
@@ -210,7 +218,7 @@ export function terminalSocketHandler(
 		data.pendingOutput = [];
 		data.pendingOutputBytes = 0;
 		data.backlog = data.backlog.filter((frame) => typeof frame === "string"); // the small JSON messages stay, in order
-		data.backlogBytes = 0;
+		countBacklog(data, -data.backlogBytes);
 		data.droppedBytes += waiting;
 		flush(socket);
 	};
@@ -220,7 +228,7 @@ export function terminalSocketHandler(
 			const frame = data.backlog[0]!;
 			if (!sent(socket, frame)) return; // still full: wait for the next drain
 			data.backlog.shift();
-			if (typeof frame !== "string") data.backlogBytes -= frame.length;
+			if (typeof frame !== "string") countBacklog(data, -frame.length);
 		}
 		// The gap is told once the socket takes it. Until then it stays open (output is
 		// still dropped into it, see deliver): a notice parked in the backlog closed the
@@ -247,13 +255,13 @@ export function terminalSocketHandler(
 			}
 		}
 		if (data.backlog.length === 0 && sent(socket, frame)) return;
-		if (output && data.backlogBytes + frame.length > data.backlogLimit) {
+		if (output && (data.backlogBytes + frame.length > data.backlogLimit || totalBacklogBytes + frame.length > MAX_TOTAL_BACKLOG_BYTES)) {
 			if (data.droppedBytes === 0) console.error("[verterm] terminal output dropped: the view is not reading it");
 			data.droppedBytes += frame.length;
 			return;
 		}
 		data.backlog.push(frame);
-		if (output) data.backlogBytes += frame.length;
+		if (output) countBacklog(data, frame.length);
 		flush(socket);
 	};
 
@@ -524,7 +532,7 @@ export function terminalSocketHandler(
 			socket.data.pendingOutput = [];
 			socket.data.pendingOutputBytes = 0;
 			socket.data.backlog = [];
-			socket.data.backlogBytes = 0;
+			countBacklog(socket.data, -socket.data.backlogBytes);
 			socket.data.droppedBytes = 0;
 			socket.data.session?.kill();
 			const terminal = terminals.get(socket);

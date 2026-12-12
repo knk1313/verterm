@@ -10,15 +10,32 @@
 import { constants } from "node:fs";
 import { copyFile, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { folderFromShell } from "./path-env";
 
+/** ~/.claude: where Claude Code keeps its files unless CLAUDE_CONFIG_DIR says otherwise (see claudeHome). */
 export const CLAUDE_HOME = join(homedir(), ".claude");
-const CLAUDE_SETTINGS = join(CLAUDE_HOME, "settings.json");
+
+/**
+ * Where Claude Code keeps its settings and session logs: $CLAUDE_CONFIG_DIR
+ * (this app's, else the one the user's shell sets, which is what a Claude Code
+ * started in a verTerm terminal sees), else ~/.claude. With the variable set,
+ * Claude Code reads nothing from ~/.claude: hooks registered there never ran.
+ */
+export async function claudeHome(): Promise<string> {
+	const own = process.env.CLAUDE_CONFIG_DIR;
+	if (own && isAbsolute(own)) return own;
+	return (await folderFromShell("CLAUDE_CONFIG_DIR")) ?? CLAUDE_HOME;
+}
+
+/** Claude Code's own settings file. */
+export const claudeSettingsFile = async () => join(await claudeHome(), "settings.json");
 
 const errorCode = (error: unknown) => (error as { code?: unknown } | null)?.code;
 
 /** The settings as a plain object ({} if there is no file), or null if they cannot be read or understood. */
-export async function readClaudeSettings(path = CLAUDE_SETTINGS): Promise<Record<string, unknown> | null> {
+export async function readClaudeSettings(file?: string): Promise<Record<string, unknown> | null> {
+	const path = file ?? (await claudeSettingsFile());
 	let text: string;
 	try {
 		text = await readFile(path, "utf8");
@@ -45,8 +62,8 @@ async function settingsTarget(path: string): Promise<string> {
 	}
 }
 
-export async function writeClaudeSettings(settings: Record<string, unknown>, path = CLAUDE_SETTINGS) {
-	await writeSettingsText(`${JSON.stringify(settings, null, 2)}\n`, path);
+export async function writeClaudeSettings(settings: Record<string, unknown>, file?: string) {
+	await writeSettingsText(`${JSON.stringify(settings, null, 2)}\n`, file ?? (await claudeSettingsFile()));
 }
 
 /**

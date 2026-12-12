@@ -2197,6 +2197,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		first.explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp" }));
 		const moved = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
 		expect(moved && moved !== selected.title, "arrow keys do not move the selection");
+		// The selection stays where the arrows put it while the app goes on reporting (a terminal's
+		// status, the window's focus): it used to snap back to the file in front on each of those.
+		window.dispatchEvent(new Event("focus"));
+		await sleep(100);
+		const kept = first.explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title;
+		expect(kept === moved, `the tree's selection went from ${moved} back to ${kept} without the tab in front changing`);
 
 		// Screen readers: a tree of items with level, open state and selection, and
 		// the focused tree points at the selected row. Moving the selection only
@@ -2367,6 +2373,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const hex = async (path: string) => [...(await files.fileBytes(path))].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
 		type TextTab = TabView & { setText(text: string): void; save(): Promise<void> };
 		await files.writeNew("smoke-crlf.txt", bytesOf([0xef, 0xbb, 0xbf], "one\r\ntwo\r\n"));
+		// A file made this way is listed at once (quick open and search read the list, which is kept for a few seconds).
+		expect((await files.files()).includes("smoke-crlf.txt"), "a file just made is not in the list of files");
 		const crlf = (await open("smoke-crlf.txt")) as TextTab;
 		expect(crlf.dirty !== true, "a CRLF file opens as unsaved");
 		crlf.setText("one\ntwo\nthree\n");
@@ -2918,6 +2926,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.search("(", { caseSensitive: false, regex: false });
 		const badRegex = await files.search("(", { caseSensitive: false, regex: true }).then(() => "", (error: Error) => error.message);
 		expect(badRegex.includes("正規表現"), `a broken regular expression answered "${badRegex}"`);
+		// A pattern that cannot finish (it backtracks without end on these lines) is given up, with a reason,
+		// and meanwhile the main process still answers: it is matched off its main thread.
+		await files.writeNew("smoke-slow.txt", new Blob([`${"a".repeat(200)}!\n`.repeat(60)]));
+		const slowStarted = performance.now();
+		const slow = files.search("(a|aa)+$", { caseSensitive: false, regex: true }).then(() => "finished", (error: Error) => error.message);
+		await sleep(500);
+		const answered = performance.now();
+		await files.stat("hello.py");
+		const statTook = Math.round(performance.now() - answered);
+		const slowAnswer = await slow;
+		await files.fs({ op: "trash", path: "smoke-slow.txt" });
+		expect(slowAnswer.includes("時間がかかりすぎ"), `a regular expression that cannot finish answered "${slowAnswer}" after ${Math.round(performance.now() - slowStarted)} ms`);
+		expect(statTook < 1000, `the main process took ${statTook} ms to answer while a slow regular expression was being matched`);
 		const upper = [await count(marker.toUpperCase(), true, false), await count(marker.toUpperCase(), false, false)];
 		expect(upper[0] === 0 && upper[1] === 1, `upper-case marker: ${upper[0]} with case, ${upper[1]} without`);
 		const pattern = [await count(`${marker}\\s+was`, false, true), await count(`${marker}\\s+was`, false, false)];
@@ -3096,8 +3117,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		key(input, { key: "ArrowDown" });
 		expect(current() === "palette-option-1" && selectedId() === "palette-option-1", `after Down the palette points at ${current()}`);
 		expect(document.getElementById("palette-option-1")?.getAttribute("aria-selected") === "true", "the option does not say it is selected");
+		// A shortcut that closes what is behind the palette does nothing while it is open (Cmd+W typed into it closed the tab behind).
+		const tabsBehind = layout.views().length;
+		const closeChord = boot.platform === "darwin" ? { metaKey: true } : { ctrlKey: true, shiftKey: true };
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...closeChord }));
+		expect(layout.views().length === tabsBehind && document.querySelector(".palette"), "the close-tab shortcut acted on the tab behind the open palette");
 		key(input, { key: "Escape" });
 		expect(!document.querySelector(".palette") && active() === opener, `after Escape the keyboard is on ${active()?.id || active()?.tagName}`);
+		// ...and closes the tab in front once the palette is gone (the key is the close-tab shortcut: the check above was not empty).
+		const scratch = await open("hello.py");
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...closeChord }));
+		expect(!layout.views().includes(scratch), "the close-tab shortcut did not close the tab in front with no palette open");
+		opener.focus();
+		// A diff with no hunk (a binary file, a change of mode) says what git said instead of showing nothing.
+		const { renderDiff } = await import("./viewers/diff");
+		const binary = renderDiff("diff --git a/x.png b/x.png\nindex 1..2 100644\nBinary files a/x.png and b/x.png differ\n").textContent ?? "";
+		expect(binary.includes("Binary files a/x.png and b/x.png differ"), `a binary diff shows "${binary}"`);
+		expect(renderDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n").querySelectorAll(".diff-row.add, .diff-row.del").length === 2, "a text diff lost its rows");
 		done.push("palette activedescendant follows Down, focus returns");
 
 		// Context menu: the keyboard moves in, arrows walk it, Escape gives it back.
@@ -4689,6 +4725,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-crlf.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-latin1.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-mixed.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-slow.txt" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";

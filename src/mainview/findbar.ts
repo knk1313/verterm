@@ -199,5 +199,8 @@ export function createFindBar(host: HTMLElement, scope: () => HTMLElement, optio
 			current = -1;
 			paint();
 		},
+		// The text searched was drawn again since (a preview following its file, a zoom): the
+		// marks point into what is no longer on the page, so the next step searches anew.
+		stale: () => ranges.length > 0 && !ranges[0]!.startContainer.isConnected,
 	});
 }

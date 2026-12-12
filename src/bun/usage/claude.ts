@@ -5,7 +5,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { UsageMeter, UsageProvider } from "../../shared/config";
-import { CLAUDE_HOME, readClaudeSettings, writeClaudeSettings } from "../claude-code";
+import { claudeHome, claudeSettingsFile, readClaudeSettings, writeClaudeSettings } from "../claude-code";
 import { VERTERM_HOME, installScript, runsScript } from "../verterm-home";
 import { DAY, growingLogs, HOUR, recentFiles } from "./logs";
 
@@ -78,7 +78,7 @@ export async function registerClaudeStatusLine(): Promise<boolean> {
 	if (process.platform === "win32") throw new Error("Windows では未対応です");
 	await installClaudeHook();
 	const settings = await readClaudeSettings();
-	if (!settings) throw new Error("~/.claude/settings.json を読み取れません。手で登録してください");
+	if (!settings) throw new Error(`${await claudeSettingsFile()} を読み取れません。手で登録してください`);
 	if (!addStatusLine(settings)) return false;
 	await writeClaudeSettings(settings);
 	return true;
@@ -161,7 +161,7 @@ export async function claude(now: number): Promise<UsageProvider> {
 	const base: UsageProvider = { id: "claude", name: "Claude", plan: null, meters: [], note: null };
 	const limits = await claudeLimits(now);
 	if (limits) return { ...base, meters: limits };
-	const files = await recentFiles(join(CLAUDE_HOME, "projects"), now - 7 * DAY, (name) => name.endsWith(".jsonl"));
+	const files = await recentFiles(join(await claudeHome(), "projects"), now - 7 * DAY, (name) => name.endsWith(".jsonl"));
 	if (files.length === 0) return { ...base, note: "直近7日の記録がありません" };
 	const seen = new Set<string>();
 	let fiveHours = 0;
