@@ -2393,8 +2393,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-edit.md" });
 		await view.reload?.();
 		(await until("the missing-file notice again", recreateButton, 15_000)).click();
+		// The file is on disk before the save's answer comes back and clears the mark: wait for both.
 		await until("the file recreated", async () => (await readBack().catch(() => "")) === `${text}after move\n`, 15_000);
-		expect(!view.dirty, "the recreated file is still marked unsaved");
+		await until("the recreated file no longer marked unsaved", () => !view.dirty, 15_000);
 		view.setText(text);
 		await view.save?.();
 		await files.fs({ op: "trash", path: "smoke-moved.md" });
