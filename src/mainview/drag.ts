@@ -142,7 +142,7 @@ export function trackDrag<Target>(down: MouseEvent, drag: PointerDrag<Target>) {
 		if (!ghost) {
 			if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
 			const { icon, title } = drag.label();
-			ghost = document.body.appendChild(h("div.drag-ghost", null, h("span.tab-icon", { html: icon }), title));
+			ghost = document.body.appendChild(h("div.drag-ghost", null, h("span.tab-icon", { html: icon }), h("span.drag-ghost-title", null, title)));
 			marker = document.body.appendChild(h("div.drag-marker", { hidden: true }));
 			document.body.classList.add("drag-active");
 			overlayOpened(); // native browser views would swallow the pointer
