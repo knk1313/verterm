@@ -501,12 +501,9 @@ export function terminalSocketHandler(
 					}
 				});
 				session.onExit((code) => {
-					// Not closed at once: output still waiting for a slow view (a long `cat` just before
-					// `exit`) would be thrown away with it, and so would the "exit" message behind it,
-					// leaving a tab that says the connection broke. flush() closes once it has all gone.
 					// Told ahead of the output still waiting: from now on keys go nowhere (`verterm send` must not
-					// say they went). Straight to the socket, past the backlog; it is a few bytes.
-					// When the socket is full (a slow view, just when this matters) Bun refuses it: it then goes first in the backlog.
+					// say they went). Straight to the socket, past the backlog; it is a few bytes. When the socket
+					// is full (a slow view, just when this matters) Bun refuses it: it then goes first in the backlog.
 					const ended = JSON.stringify({ type: "ended" } satisfies TerminalServerMessage);
 					if (!socket.data.closed && socket.send(ended) === 0) socket.data.backlog.unshift(ended);
 					// Nothing more to watch: the pid may soon be another process's. The pet's session ends with the shell.
@@ -516,6 +513,9 @@ export function terminalSocketHandler(
 						pets?.end(terminal.petKey);
 						untrack(socket);
 					}
+					// Not closed at once: output still waiting for a slow view (a long `cat` just before `exit`)
+					// would be thrown away with it, and so would the "exit" message behind it, leaving a tab that
+					// says the connection broke. flush() closes the socket once it has all gone.
 					send(socket, { type: "exit", code });
 					// Only now, with "exit" sent or queued: a flush inside send() must not close the socket before it.
 					// (All of this runs at once: no input is taken in between.)

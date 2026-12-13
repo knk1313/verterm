@@ -362,8 +362,7 @@ export class Explorer {
 					if (input.isConnected && !this.editing) this.render();
 					back();
 				});
-			}
-			else {
+			} else {
 				this.render();
 				back();
 			}
