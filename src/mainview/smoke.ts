@@ -2408,7 +2408,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const bytesOf = (...parts: (string | number[])[]) => new Blob(parts.map((part) => (typeof part === "string" ? new TextEncoder().encode(part) : new Uint8Array(part))));
 		const hex = async (path: string) => [...(await files.fileBytes(path))].map((byte) => byte.toString(16).padStart(2, "0")).join(" ");
 		type TextTab = TabView & { setText(text: string): void; save(): Promise<void> };
-		await files.writeNew("smoke-crlf.txt", bytesOf([0xef, 0xbb, 0xbf], "one\r\ntwo\r\n"));
+		// A new file's answer carries its version, as a save's does: the editor's "作り直す" saves on from it.
+		const made = await files.writeNew("smoke-crlf.txt", bytesOf([0xef, 0xbb, 0xbf], "one\r\ntwo\r\n"));
+		expect(typeof made.mtimeMs === "number" && made.mtimeMs > 0, `a new file's answer has no version: ${JSON.stringify(made)}`);
 		// A file made this way is listed at once (quick open and search read the list, which is kept for a few seconds).
 		expect((await files.files()).includes("smoke-crlf.txt"), "a file just made is not in the list of files");
 		const crlf = (await open("smoke-crlf.txt")) as TextTab;
@@ -2550,6 +2552,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		nameField.value = "smoke-made.md";
 		nameField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 		await until("the new file opens", () => layout.activeView?.path === "smoke-made.md");
+		// The name field is gone: the keyboard went somewhere (the tree, or the new file's editor), not nowhere.
+		expect(document.activeElement !== document.body && document.activeElement !== null, "after naming a new file the keyboard was left nowhere");
 		const made = explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title ?? "";
 		expect(made.startsWith("smoke-made.md"), `the new file is not selected in the tree (selected: "${made}")`);
 		const madeTab = layout.activeView!;
