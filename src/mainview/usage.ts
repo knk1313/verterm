@@ -116,6 +116,13 @@ function pie(percent: number | null): SVGSVGElement {
 	return svg;
 }
 
+/** Holds a pie's room where there is no meter, so the "—" lines up with the other services' amounts. */
+function emptyPie(): SVGSVGElement {
+	const svg = pie(null);
+	svg.classList.add("placeholder");
+	return svg;
+}
+
 /**
  * Folded, "pie": one cell per meter, all cells the same width, each service's
  * name centred over its own cells. Two windows give two cells, and "0%" takes
@@ -137,7 +144,7 @@ function compactPieGroup(provider: UsageProvider, now: number): HTMLElement {
 						h("span.usage-compact-label", null, meter.label),
 					),
 				)
-			: [h("span.usage-compact-meter", null, h("span.usage-compact-amount", null, "—"))]),
+			: [h("span.usage-compact-meter", null, emptyPie(), h("span.usage-compact-amount", null, "—"))]),
 	);
 }
 

@@ -226,13 +226,15 @@ body.mac .titlebar { height: 38px; }
 
 /* Folded, "pie": one cell per meter, all as wide as each other; a service's name spans its own cells. */
 .usage-compact-pies-row { display: grid; column-gap: 2px; min-width: 0; }
-.usage-compact-column { display: grid; grid-template-columns: subgrid; row-gap: var(--space-1); justify-items: center; min-width: 0; }
+/* align-content: start — a shorter column (a service without meters) must not stretch its name row and push the name down. */
+.usage-compact-column { display: grid; grid-template-columns: subgrid; align-content: start; row-gap: var(--space-1); justify-items: center; min-width: 0; }
 .usage-compact-column > .usage-link { grid-column: 1 / -1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-xs); }
 .usage-compact-pies-row .usage-compact-meter { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .usage-compact-pies-row .usage-compact-amount { font-size: 10px; }
 .usage-compact-pies-row .usage-percent { justify-items: center; }
 .usage-compact-pies-row .usage-compact-label { color: var(--text-muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
 .usage-pie { width: 15px; height: 15px; margin-bottom: var(--space-1); }
+.usage-pie.placeholder { visibility: hidden; }
 .usage-pie-track { fill: var(--border-strong); }
 .usage-pie-fill { fill: none; stroke: var(--accent); stroke-width: 8; }
 .usage-compact-meter.high .usage-pie-fill { stroke: var(--warning); }
