@@ -560,11 +560,9 @@ export function startServer(options: ServerOptions) {
 			}
 			const { pathname, searchParams } = url;
 			// The `verterm` command: its own key, never the page's token (src/bun/control.ts).
-			// It waits up to 15 s for the view's answer, past Bun's 10 s request timeout.
-			if (pathname === "/control") {
-				srv.timeout(request, 0);
-				return options.control.handle(request);
-			}
+			// It waits up to 15 s for the view's answer, past Bun's 10 s request timeout:
+			// the timeout is turned off once the key is checked.
+			if (pathname === "/control") return options.control.handle(request, () => srv.timeout(request, 0));
 			const guarded = pathname.startsWith("/api/") || pathname.startsWith("/ws/");
 			if (!guarded) {
 				if (request.method !== "GET") return fail(405, "method not allowed");

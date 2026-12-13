@@ -408,7 +408,10 @@ export function attachTerminalInput(
 		}
 		event.preventDefault();
 		event.stopPropagation();
-		term.paste(sanitizePaste(text));
+		// Text of nothing but ESC and C1 controls leaves nothing to type. It is
+		// dropped: an empty bracketed paste would read as an image paste (above).
+		const clean = sanitizePaste(text);
+		if (clean) term.paste(clean);
 	};
 	// On macOS, Ctrl+V is an application shortcut (e.g. Claude Code's image
 	// paste), not the system's text-paste shortcut. Forward its control byte.

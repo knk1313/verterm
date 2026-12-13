@@ -45,12 +45,17 @@ export class ControlHub {
 	/** The view's poll waiting for a request. */
 	private polls: ((pending: Pending | null) => void)[] = [];
 
-	/** POST /control: the command's request. */
-	async handle(request: Request): Promise<Response> {
+	/**
+	 * POST /control: the command's request. `keepOpen` runs once the key is
+	 * checked: the answer may take up to ANSWER_MS, past Bun's 10 s request
+	 * timeout, and only a caller with the key may hold a request that long.
+	 */
+	async handle(request: Request, keepOpen?: () => void): Promise<Response> {
 		const fail = (status: number, error: string) => Response.json({ ok: false, error }, { status });
 		if (request.method !== "POST") return fail(405, "method not allowed");
 		if (request.headers.get("origin") !== null) return fail(403, "requests from web pages are not accepted");
 		if (!sameKey(request.headers.get("authorization") ?? "", `Bearer ${this.key}`)) return fail(401, "bad control key");
+		keepOpen?.();
 		if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return fail(415, "send JSON");
 		if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return fail(413, "request too large");
 		const bytes = await request.arrayBuffer();

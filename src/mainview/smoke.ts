@@ -844,6 +844,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(paste.defaultPrevented, "a paste with control characters was not handled through Terminal.paste");
 			});
 
+			// Pasted text of nothing but ESC and C1 controls sends nothing, not an empty
+			// bracketed paste: the reader gets only the paste that follows it.
+			await rawRead("CONTROLONLY", "paste after a control-only paste", "\x1b[200~after\x1b[201~", true, () => {
+				clipboard.setData("text/plain", "\x1b\x1b\u009b");
+				const controlOnly = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+				input.dispatchEvent(controlOnly);
+				expect(controlOnly.defaultPrevented, "a paste of only control characters was left to ghostty-web");
+				clipboard.setData("text/plain", "after");
+				const next = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+				input.dispatchEvent(next);
+				expect(next.defaultPrevented, "paste was not handled through Terminal.paste");
+			});
+
 			// A screenshot on the clipboard has no text: the program gets an empty
 			// bracketed paste, Claude Code's cue to read the image itself.
 			await rawRead("IMAGE", "empty bracketed paste", "\x1b[200~\x1b[201~", true, () => {
@@ -867,7 +880,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				});
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX (ESC and C1 removed from the pasted text), and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX (ESC and C1 removed from the pasted text, nothing sent when nothing is left), and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("modifier-keys", async () => {
