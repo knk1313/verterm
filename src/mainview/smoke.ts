@@ -2494,6 +2494,29 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `created a folder, moved + renamed a file into it, case-only rename; escapes (read, list, write, move) and overwrites refused; ${links}; a file named in the tree opened`;
 	});
 
+	await check("long-names", async () => {
+		// A name too long for its row ends in "…" inside the row, instead of running past it and being cut.
+		const explorer = first.explorer;
+		const name = `smoke-${"long-folder-name-".repeat(8)}end`;
+		expect(await explorer.apply({ op: "create-dir", path: name }), "could not create the long-named folder");
+		try {
+			const row = await until("the long-named folder's row", () => [...explorer.el.querySelectorAll<HTMLElement>(".tree-row")].find((el) => el.title === name) ?? null);
+			row.scrollIntoView({ block: "nearest" });
+			const label = row.querySelector<HTMLElement>(".tree-name")!;
+			const style = getComputedStyle(label);
+			expect(style.textOverflow === "ellipsis", `the name's text-overflow is ${style.textOverflow}`);
+			expect(label.scrollWidth > label.clientWidth, "the long name did not need cutting: the test name is too short");
+			const right = label.getBoundingClientRect().right;
+			// The panel's edge, not the tree's: the tree's box itself used to widen past the panel with the name.
+			const edge = document.getElementById("panel-host")!.getBoundingClientRect().right;
+			expect(right <= edge + 0.5, `the name runs ${Math.round(right - edge)}px past the panel's edge instead of ending in "…"`);
+			await shot("long-names");
+		} finally {
+			await files.fs({ op: "trash", path: name });
+		}
+		return "a name longer than its row ends in an ellipsis inside the row";
+	});
+
 	await check("file-drop", async () => {
 		// Files and folders dragged in from outside (Finder) are copied into the folder dropped on.
 		const explorer = first.explorer;
