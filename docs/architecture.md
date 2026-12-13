@@ -101,6 +101,10 @@ src/mainview/            画面（WebView）
   dom.ts / icons.ts      DOM の組み立てとアイコン
   watcher.ts             開いているファイル、ブランチ、変更の監視
   smoke.ts               アプリ内の自動テスト
+canvas/                  部品のキャンバス（npm run canvas。docs/testing.md）
+  server.ts              ページの配信と、作り物のデータを返す /api
+  groups.ts              並べる部品と、その種類・状態の一覧
+  camera.ts              移動と拡大・縮小、表示の位置の保存
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
 scripts/make-samples.mjs samples/sample.pdf の生成
 scripts/bench-render.ts  ターミナルの描画が1フレームに画面を読み出す時間を、ghostty-web のままと差し替え後で比べる（bun で実行）

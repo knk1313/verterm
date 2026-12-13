@@ -10,7 +10,8 @@
     "build": "electrobun build --env=stable",
     "prepare:devkit": "electrobun prepare",
     "smoke": "node scripts/smoke.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "canvas": "bun canvas/server.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

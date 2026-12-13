@@ -1,0 +1,91 @@
+/* The canvas shell only. The previewed components keep the app's own styles
+   (src/mainview/index.css); nothing here targets their classes. */
+
+.cv-viewport {
+	position: fixed;
+	inset: 0;
+	overflow: clip;
+	background: var(--bg);
+}
+.cv-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Empty canvas: where a pan starts. Only here is the browser's own touch panning turned off. */
+.cv-surface { position: absolute; inset: 0; touch-action: none; cursor: grab; }
+.cv-viewport.panning .cv-surface { cursor: grabbing; }
+
+/* The world passes the pointer through to the surface except on the groups. */
+.cv-world {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: grid;
+	grid-template-columns: repeat(2, 1180px);
+	align-items: start;
+	gap: 112px 96px;
+	transform-origin: 0 0;
+	pointer-events: none;
+}
+.cv-group { pointer-events: auto; scroll-margin: 48px; }
+.cv-group.wide { grid-column: 1 / -1; }
+
+.cv-group-title { margin: 0 0 8px; color: var(--text-muted); font-size: var(--font-lg); font-weight: 600; }
+.cv-group-frame {
+	display: grid;
+	grid-template-columns: repeat(var(--cv-columns, 3), minmax(0, 1fr));
+	gap: 40px 32px;
+	padding: 32px;
+	border: 1px dashed color-mix(in srgb, var(--text-muted) 25%, transparent);
+	border-radius: var(--radius-lg);
+}
+
+.cv-slot { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.cv-slot-label { color: var(--text-muted); font-size: var(--font-sm); }
+.cv-slot-label code { font-family: var(--mono); font-size: var(--font-xs); }
+.cv-slot-preview { position: relative; min-width: 0; }
+/* What a preview's callbacks did (it opens nothing outside the canvas). */
+.cv-slot-log { min-height: 1.45em; color: var(--text-muted); font-size: var(--font-xs); font-family: var(--mono); overflow-wrap: anywhere; }
+
+/* Stand-ins for where the app places a component (a sidebar, a pane, a settings page). */
+.cv-frame { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; }
+.cv-frame.cv-sidebar { width: 260px; display: flex; flex-direction: column; justify-content: flex-end; }
+.cv-frame.cv-pane { position: relative; height: 200px; padding: var(--space-5) var(--space-5) 0; background: var(--bg); user-select: text; -webkit-user-select: text; }
+.cv-frame.cv-panel { height: 460px; display: flex; }
+.cv-frame.cv-settings { padding: 0 var(--space-5); background: var(--bg); }
+.cv-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.cv-target {
+	display: grid;
+	place-items: center;
+	height: 96px;
+	border: 1px dashed color-mix(in srgb, var(--text-muted) 40%, transparent);
+	border-radius: var(--radius-md);
+	color: var(--text-muted);
+}
+.cv-trigger {
+	height: var(--control-height);
+	padding: 0 var(--space-4);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-sm);
+	background: var(--surface-raised);
+	color: var(--text);
+	font-size: var(--font-sm);
+	cursor: pointer;
+}
+.cv-trigger:hover { border-color: color-mix(in srgb, var(--border-strong), var(--text) 25%); }
+
+/* Camera controls: fixed on screen, always reachable. */
+.cv-toolbar {
+	position: fixed;
+	top: 12px;
+	right: 12px;
+	z-index: 40;
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: var(--space-1) var(--space-2);
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-md);
+	background: var(--surface-raised);
+	box-shadow: 0 6px 20px var(--shadow);
+}
+.cv-toolbar select { height: 24px; margin-right: var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: var(--font-sm); }
+.cv-zoom { min-width: 44px; color: var(--text-muted); font-size: var(--font-sm); font-variant-numeric: tabular-nums; text-align: center; }

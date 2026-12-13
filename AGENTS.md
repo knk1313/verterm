@@ -22,6 +22,7 @@
 | 型の検査 | `npm run typecheck` | 未使用のコードもエラーになる |
 | テスト | `npm run smoke` | ビルドして実アプリを起動し、WebViewの中で全機能を確かめる。ウィンドウが開く |
 | 起動 | `npm run dev` | `VERTERM_WORKSPACE=<フォルダー>`で開く場所を指定できる |
+| 部品のキャンバス | `npm run canvas` | 画面の部品を試験用のデータで並べたページを`http://127.0.0.1:4174/`で開く。Bunが要る。[docs/testing.md](docs/testing.md#部品のキャンバス) |
 | ビルド | `npm run build` | 配布用 |
 
 lintとformatterは入れていない。`hutch`コマンドは直接使わず、`npx electrobun`（上の各コマンド）を使う。
