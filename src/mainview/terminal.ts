@@ -90,6 +90,8 @@ export interface TerminalTab extends TabView {
 	/** Everything the shell has printed so far (bounded); kept only in smoke runs, for the checks. */
 	output(): string;
 	send(text: string): void;
+	/** Whether the shell is still connected (typed text reaches it); false once it has ended or the connection broke. */
+	connected(): boolean;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
 	paste(text: string): void;
 	/** The text currently on screen, one line per row (for tests). */
@@ -230,6 +232,8 @@ export function createTerminalTab(
 	let stopZoom = () => {};
 	let stopMouseWheel = () => {};
 	let exited = false;
+	/** The server said the shell has exited ("ended"), possibly before its last output and "exit" arrive. */
+	let ended = false;
 	let paneFocused = false;
 	let log = "";
 	/** Bumped whenever the buffer may have changed (output, clear): find results go stale. */
@@ -329,8 +333,15 @@ export function createTerminalTab(
 	});
 	whenReady.catch(() => {});
 
+	/** Whether the shell has said "ready". Until then keys wait in `early`; the size is told in the "ready" case. */
+	let shellReady = false;
+	const early: TerminalClientMessage[] = [];
+	/** The size the shell was started with. */
+	let spawnedCols = 0;
+	let spawnedRows = 0;
 	const send = (message: TerminalClientMessage) => {
-		if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+		if (!shellReady && message.type === "input") early.push(message);
+		else if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
 	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
 	const typeIn = (data: string) => {
@@ -393,7 +404,8 @@ export function createTerminalTab(
 	let sentCols = 0;
 	let sentRows = 0;
 	const sendSize = debounce(() => {
-		if (!term || socket?.readyState !== WebSocket.OPEN) return;
+		// Before "ready", the "ready" case tells the shell the size it should have.
+		if (!term || !shellReady || socket?.readyState !== WebSocket.OPEN) return;
 		if (term.cols === sentCols && term.rows === sentRows) return;
 		sentCols = term.cols;
 		sentRows = term.rows;
@@ -531,8 +543,8 @@ export function createTerminalTab(
 			if (unsavedOutput) void view.saveScrollback();
 		}, SCROLLBACK_SAVE_MS);
 
-		sentCols = term.cols;
-		sentRows = term.rows;
+		sentCols = spawnedCols = term.cols;
+		sentRows = spawnedRows = term.rows;
 		socket = files.ptySocket(sentCols, sentRows, startDirectory, scrollbackId);
 		socket.addEventListener("message", (event) => {
 			if (typeof event.data === "string") {
@@ -552,7 +564,15 @@ export function createTerminalTab(
 						hooks.onNotify(view, message.title, message.body);
 						break;
 					case "ready":
+						shellReady = true;
 						resolveReady(message.backend);
+						// Keys typed while the shell was starting go after the commands that start with it
+						// (resuming the agent just below; a folder's command and `split --cmd` in whenReady's
+						// callbacks, queued by resolveReady above), and still within this task, before
+						// any key typed from now on.
+						queueMicrotask(() => {
+							for (const queued of early.splice(0)) send(queued);
+						});
 						if (pendingResume && resumeMode === "auto") resume();
 						else if (pendingResume && !resumeBar) {
 							const session = pendingResume;
@@ -566,14 +586,17 @@ export function createTerminalTab(
 							resumeBar = h("div.banner.terminal-resume", { role: "group", "aria-label": "前回の会話の再開" }, text, ...actions, close);
 							el.append(resumeBar);
 						}
-						// Only tell the PTY if the grid actually resized while the socket was connecting:
-						// an unnecessary SIGWINCH on startup makes zsh redraw/garble its initial prompt.
+						// Only tell the PTY if the grid actually resized while the shell was starting (from the size
+						// it was started with): an unnecessary SIGWINCH on startup makes zsh redraw/garble its initial prompt.
 						sendSize.cancel();
-						if (term && (term.cols !== sentCols || term.rows !== sentRows)) {
+						if (term && (term.cols !== spawnedCols || term.rows !== spawnedRows)) {
 							sentCols = term.cols;
 							sentRows = term.rows;
 							send({ type: "resize", cols: term.cols, rows: term.rows });
 						}
+						break;
+					case "ended":
+						ended = true;
 						break;
 					case "exit":
 						flushOutput();
@@ -690,6 +713,7 @@ export function createTerminalTab(
 			return log;
 		},
 		send: typeIn,
+		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		paste: (text) => term?.paste(text),
 		inputElement: () => term?.textarea ?? null,
 		compositionEndings: () => [...compositionEndings],

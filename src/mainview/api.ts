@@ -81,10 +81,10 @@ export interface RootApi {
 	info(): Promise<RootInfo>;
 	/** `cwd`: absolute directory to start the shell in (default: the root). `pane`: the tab's id, handed to the shell (VERTERM_PANE_ID). */
 	ptySocket(cols: number, rows: number, cwd?: string | null, pane?: string | null): WebSocket;
-	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk. */
+	/** Save text. With `mtimeMs`, fails with a ConflictError if the file changed on disk, a MissingError if it is gone. */
 	writeText(path: string, text: string, mtimeMs?: number): Promise<{ mtimeMs: number }>;
-	/** Make a new file with these bytes. Fails if something is there already (never overwrites). */
-	writeNew(path: string, body: Blob): Promise<void>;
+	/** Make a new file with these bytes. Fails (ConflictError) if something is there already: never overwrites. */
+	writeNew(path: string, body: Blob): Promise<{ mtimeMs: number }>;
 	/** Every file under the root (honours .gitignore inside a repository). */
 	files(): Promise<string[]>;
 	search(query: string, options: { caseSensitive: boolean; regex: boolean }): Promise<SearchResult>;
@@ -101,8 +101,14 @@ export interface RootApi {
 	buildTex(path: string): Promise<TexBuildResult>;
 }
 
+/** Smoke runs: start the shells of terminals opened from now on a second late (the server honours it only in smoke runs). */
+export const smokeTerminals = { slowStart: false };
+
 /** The file on disk is newer than the copy being saved. */
 export class ConflictError extends Error {}
+
+/** The file is no longer on disk (renamed, moved or deleted) where a save expected it. */
+export class MissingError extends Error {}
 
 export const api = {
 	config: () => request<ClientBootstrap>("/api/config"),
@@ -217,6 +223,7 @@ export const api = {
 					throw new Error(`保存できません: ${error instanceof Error ? error.message : String(error)}`);
 				});
 				if (response.status === 409) throw new ConflictError("ディスク上のファイルが変更されています");
+				if (response.status === 410) throw new MissingError("ディスク上にファイルがありません");
 				if (!response.ok) throw new Error(`保存できません: ${await readErrorMessage(response)}`);
 				return (await response.json()) as { mtimeMs: number };
 			},
@@ -224,7 +231,9 @@ export const api = {
 				const response = await fetch(apiUrl("/api/file", { root, path, create: 1 }), { method: "PUT", body }).catch((error: unknown) => {
 					throw new Error(`${path}: 書き込めません: ${error instanceof Error ? error.message : String(error)}`);
 				});
+				if (response.status === 409) throw new ConflictError(`${path}: ${await readErrorMessage(response)}`);
 				if (!response.ok) throw new Error(`${path}: ${await readErrorMessage(response)}`);
+				return (await response.json()) as { mtimeMs: number };
 			},
 			files: () => request<string[]>("/api/files", { root }),
 			search: (query, options) =>
@@ -249,6 +258,7 @@ export const api = {
 				const params: Record<string, string | number> = { root, cols, rows };
 				if (cwd) params.cwd = cwd;
 				if (pane) params.pane = pane;
+				if (smokeTerminals.slowStart) params.slow = 1;
 				const url = new URL(apiUrl("/ws/pty", params), location.href);
 				url.protocol = "ws:";
 				const socket = new WebSocket(url);

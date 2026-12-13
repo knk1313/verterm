@@ -48,15 +48,16 @@ export interface FindUiOptions {
 }
 
 function collectRanges(scope: HTMLElement, query: string): Range[] {
-	const needle = query.toLowerCase();
+	// Matched on the text as it is, ignoring case: lower-casing it first can change
+	// its length ("İ" becomes two characters), and the offsets would then miss the node.
+	const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
 	const ranges: Range[] = [];
 	const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-		const text = (node.nodeValue ?? "").toLowerCase();
-		for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+		for (const found of (node.nodeValue ?? "").matchAll(pattern)) {
 			const range = document.createRange();
-			range.setStart(node, at);
-			range.setEnd(node, at + needle.length);
+			range.setStart(node, found.index);
+			range.setEnd(node, found.index + found[0].length);
 			ranges.push(range);
 			if (ranges.length >= MAX_MATCHES) return ranges;
 		}

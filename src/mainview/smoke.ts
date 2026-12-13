@@ -6,16 +6,19 @@
 // starting with "smoke-" and removed at the end.
 
 import { readBeat } from "../shared/watchdog";
+import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
+import { configOverrides, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type FsOperation, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
-import { api, ConflictError } from "./api";
+import { api, ConflictError, smokeTerminals } from "./api";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
-import { contextMenu, overlayClosed, overlayOpened } from "./overlay";
+import { contextMenu, overlayClosed, overlayOpened, toastDuration } from "./overlay";
+import { createFindBar } from "./findbar";
+import { h } from "./dom";
 import { type Dropped, importDropped, numbered } from "./file-import";
 import { commandPalette, rankFiles } from "./palette";
 import { formatChord } from "./shortcuts";
@@ -1576,6 +1579,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			return /^\d+ \/ \d+$/.test(text) ? text : null;
 		}, 5000);
 		input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		// Text whose lower case is longer ("İ" -> "i̇") must not shift the marks onto the wrong letters.
+		const scope = document.body.appendChild(h("div", null, "İİstanbul ABC (a.b) abc"));
+		try {
+			const bar = createFindBar(scope, () => scope);
+			const found = await bar.search("abc");
+			const marked = CSS.highlights.get("verterm-find-current");
+			const text = marked ? [...marked][0]?.toString() : "";
+			expect(found === 2 && text === "ABC", `searching "abc" after "İİ" found ${found}, marked "${text}"`);
+			expect((await bar.search("(a.b)")) === 1, "a search with ( . ) was read as a pattern");
+			bar.close();
+		} finally {
+			scope.remove();
+		}
 		return `pdf: ${inPdf} matches, markdown preview: ${counter}`;
 	});
 
@@ -2362,9 +2378,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(banner.textContent?.includes("ありません"), `banner says "${banner.textContent}"`);
 		expect(banner.getClientRects().length > 0, "the notice is hidden behind the preview");
 		view.setMode("source");
-		await files.fs({ op: "move", path: "smoke-moved.md", to: "smoke-edit.md" });
+		// Saving it now (by hand or by auto save) must not quietly bring it back under the old name.
+		view.setText(`${text}after move\n`);
+		await view.save?.();
+		expect(!(await files.tree("")).some((entry) => entry.name === "smoke-edit.md"), "saving a moved file brought it back under its old name");
+		const recreateButton = () => [...view.el.querySelectorAll<HTMLButtonElement>(".banner button")].find((button) => button.textContent === "作り直す");
+		const recreate = recreateButton();
+		expect(recreate, "the missing-file notice offers no way to save the file again");
+		// "作り直す" writes it back, but never over a file that has appeared there meanwhile.
+		await files.writeNew("smoke-edit.md", new Blob(["appeared\n"]));
+		recreate.click();
+		await until("recreating over a new file refused", () => notice("変更されています"), 15_000);
+		expect((await readBack()) === "appeared\n", "recreating wrote over a file that appeared meanwhile");
+		await files.fs({ op: "trash", path: "smoke-edit.md" });
+		await view.reload?.();
+		(await until("the missing-file notice again", recreateButton, 15_000)).click();
+		await until("the file recreated", async () => (await readBack().catch(() => "")) === `${text}after move\n`, 15_000);
+		expect(!view.dirty, "the recreated file is still marked unsaved");
+		view.setText(text);
+		await view.save?.();
+		await files.fs({ op: "trash", path: "smoke-moved.md" });
 		closeFront();
-		return `typed ${text.length} chars, saved, read back identical; preview followed outside changes; missing file reported`;
+		return `typed ${text.length} chars, saved, read back identical; preview followed outside changes; missing file reported, recreated only on request`;
 	});
 
 	await check("edit-bytes", async () => {
@@ -2431,6 +2466,31 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-other.md" });
 		expect(await refused(files.fs({ op: "move", path: "smoke-dir", to: "smoke-dir/inner" })), "a folder was moved into itself");
 		expect(await refused(files.fs({ op: "trash", path: "" })), "the workspace itself could be trashed");
+		// A backslash is part of a file name outside Windows: such a file is saved, renamed and trashed like any other.
+		if (!isWindows) {
+			await files.fs({ op: "create-file", path: "smoke-back\\slash.md" });
+			await files.writeText("smoke-back\\slash.md", "x", (await files.stat("smoke-back\\slash.md")).mtimeMs);
+			await files.fs({ op: "move", path: "smoke-back\\slash.md", to: "smoke-back\\slash2.md" });
+			expect(new TextDecoder().decode(await files.fileBytes("smoke-back\\slash2.md")) === "x", "a file with a backslash in its name was not saved and renamed");
+			await files.fs({ op: "trash", path: "smoke-back\\slash2.md" });
+		}
+		// A trash that left the item where it was (the native call fails without a word) is told, not taken as done.
+		await files.fs({ op: "create-file", path: "smoke-untrashable" });
+		const trashError = await files.fs({ op: "trash", path: "smoke-untrashable" }).then(
+			() => "",
+			(error: unknown) => (error instanceof Error ? error.message : String(error)),
+		);
+		expect(trashError.includes("ゴミ箱に移動できませんでした"), `a trash that did nothing answered "${trashError || "ok"}"`);
+		await files.fs({ op: "move", path: "smoke-untrashable", to: "smoke-untrashable.gone" });
+		await files.fs({ op: "trash", path: "smoke-untrashable.gone" });
+		// An operation the server does not know is refused, not answered "ok" for nothing done.
+		expect(await refused(files.fs({ op: "copy", path: "smoke-dir" } as unknown as FsOperation)), "an unknown file operation was answered as done");
+		// A failure of the system says in words what went wrong, not as "EISDIR: illegal operation...".
+		const saveError = await files.writeText("smoke-dir", "x").then(
+			() => "",
+			(error: unknown) => (error instanceof Error ? error.message : String(error)),
+		);
+		expect(saveError !== "" && !/\bE[A-Z]+:/.test(saveError), `saving over a folder failed with: ${saveError || "(it succeeded)"}`);
 		// A rename that only changes letter case (the same file on macOS and Windows).
 		await files.fs({ op: "create-file", path: "smoke-case.md" });
 		await files.fs({ op: "move", path: "smoke-case.md", to: "smoke-Case.md" });
@@ -2477,8 +2537,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		for (const [id, placeholder] of [["btn-new-file", "create-file"], ["btn-new-folder", "create-dir"]] as const) {
 			document.getElementById(id)!.click();
 			const input = await until(`name field for ${placeholder}`, () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+			await until("the name field has the keyboard", () => document.activeElement === input);
 			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 			await until("name field closes", () => !explorer.el.querySelector(".tree-input"));
+			expect(document.activeElement === explorer.el, `Escape in the name field left the keyboard on ${document.activeElement?.tagName}`);
 		}
 		expect(!document.getElementById("root-name"), "the root label is still in the panel header");
 		// Naming a new file in the tree creates it, selects it and opens it.
@@ -2489,9 +2551,30 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("the new file opens", () => layout.activeView?.path === "smoke-made.md");
 		const made = explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title ?? "";
 		expect(made.startsWith("smoke-made.md"), `the new file is not selected in the tree (selected: "${made}")`);
+		const madeTab = layout.activeView!;
+		// F2 renames it: it stays selected under the new name, and the keyboard is back in the tree.
+		// Its open tab follows, in the same place, instead of telling that the file is gone.
+		explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+		const renameField = await until("name field for a rename", () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+		await until("the rename field has the keyboard", () => document.activeElement === renameField);
+		renameField.value = "smoke-made2.md";
+		renameField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		await until("the renamed file selected", () => (explorer.el.querySelector<HTMLElement>(".tree-row.selected")?.title ?? "").startsWith("smoke-made2.md"));
+		expect(document.activeElement === explorer.el, `renaming left the keyboard on ${document.activeElement?.tagName}`);
+		const paths = layout.views().map((view) => view.path);
+		expect(layout.activeView?.path === "smoke-made2.md" && !paths.includes("smoke-made.md") && !layout.views().includes(madeTab), `after the rename the tabs are ${paths.filter(Boolean).join(", ")} (front: ${layout.activeView?.path})`);
+		// With unsaved edits it is not moved (they would stay with the old name): the tree says to save first.
+		const edited = layout.activeView as MarkdownTab;
+		await until("the renamed tab loaded", () => edited.el.querySelector(".cm-content"), 10_000);
+		edited.setText("unsaved\n");
+		expect(edited.dirty, "editing the renamed file did not mark it unsaved");
+		expect(!(await explorer.apply({ op: "move", path: "smoke-made2.md", to: "smoke-made3.md" })), "a file with unsaved edits was moved");
+		expect([...document.querySelectorAll(".toast")].some((el) => el.textContent?.includes("保存してから")), "refusing to move an unsaved file said nothing");
+		expect((await files.tree("")).some((entry) => entry.name === "smoke-made2.md"), "the refused move moved the file");
+		edited.setText("");
 		closeFront();
-		await files.fs({ op: "trash", path: "smoke-made.md" });
-		return `created a folder, moved + renamed a file into it, case-only rename; escapes (read, list, write, move) and overwrites refused; ${links}; a file named in the tree opened`;
+		await files.fs({ op: "trash", path: "smoke-made2.md" });
+		return `created a folder, moved + renamed a file into it, case-only rename; escapes (read, list, write, move) and overwrites refused; ${links}; a file named in the tree opened, renamed with F2, kept selected, its tab followed; not moved with unsaved edits`;
 	});
 
 	await check("long-names", async () => {
@@ -2946,6 +3029,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(result.files[0]!.matches[0]!.line === 6, `match is on line ${result.files[0]!.matches[0]!.line}, not 6`);
 		// Options: plain text takes symbols literally, case and regular expressions are honoured.
 		const count = async (query: string, caseSensitive: boolean, regex: boolean) => (await files.search(query, { caseSensitive, regex })).matchCount;
+		// No match in a listing that stopped early (outside a repository): the panel does not claim there is none anywhere.
+		const { SearchPanel } = await import("./search-panel");
+		const partial: typeof files = { ...files, search: async () => ({ files: [], matchCount: 0, truncated: true }) };
+		const partialPanel = new SearchPanel({ files: () => partial, open: () => {} });
+		await partialPanel.run("smoke-nothing");
+		const partialSummary = partialPanel.el.querySelector(".search-summary")?.textContent ?? "";
+		expect(partialSummary.includes("一部のファイルだけ"), `no match in a partial listing reads "${partialSummary}"`);
 		await files.search("(", { caseSensitive: false, regex: false });
 		const badRegex = await files.search("(", { caseSensitive: false, regex: true }).then(() => "", (error: Error) => error.message);
 		expect(badRegex.includes("正規表現"), `a broken regular expression answered "${badRegex}"`);
@@ -3153,10 +3243,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(!layout.views().includes(scratch), "the close-tab shortcut did not close the tab in front with no palette open");
 		opener.focus();
 		// A diff with no hunk (a binary file, a change of mode) says what git said instead of showing nothing.
-		const { renderDiff } = await import("./viewers/diff");
+		const { MAX_DIFF_ROWS, renderDiff } = await import("./viewers/diff");
 		const binary = renderDiff("diff --git a/x.png b/x.png\nindex 1..2 100644\nBinary files a/x.png and b/x.png differ\n").textContent ?? "";
 		expect(binary.includes("Binary files a/x.png and b/x.png differ"), `a binary diff shows "${binary}"`);
 		expect(renderDiff("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n").querySelectorAll(".diff-row.add, .diff-row.del").length === 2, "a text diff lost its rows");
+		// A huge diff (a generated file) draws a bounded number of rows and says the rest is left out.
+		const huge = renderDiff(`@@ -0,0 +1,${MAX_DIFF_ROWS * 2} @@\n${"+x\n".repeat(MAX_DIFF_ROWS * 2)}`);
+		const hugeRows = huge.querySelectorAll(".diff-row").length;
+		expect(hugeRows <= MAX_DIFF_ROWS + 1 && (huge.lastElementChild?.textContent ?? "").includes("表示していません"), `a ${MAX_DIFF_ROWS * 2}-line diff drew ${hugeRows} rows`);
 		done.push("palette activedescendant follows Down, focus returns");
 
 		// Context menu: the keyboard moves in, arrows walk it, Escape gives it back.
@@ -3262,6 +3356,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			`a link is drawn in ${linkColor}, not the readable accent ${accentText}`,
 		);
 		expect(document.querySelector(".toasts")?.getAttribute("role") === "status", "toasts are not a live region");
+		// A toast stays long enough to read: longer for a long message, up to a limit.
+		const stays = [toastDuration("短い", "info"), toastDuration("短い", "error"), toastDuration("あ".repeat(90), "error"), toastDuration("あ".repeat(500), "error")];
+		expect(stays.join() === "4000,6000,9000,15000", `toasts stay ${stays.join(", ")} ms (expected 4000, 6000, 9000, 15000)`);
 		done.push("muted text, text on and in the accent >= 4.5:1; selected workspace text not thinned");
 		return done.join("; ");
 	});
@@ -3851,7 +3948,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);
 		// The other notification forms: a ConEmu progress report (not a message),
 		// OSC 777 with a title (ended by ESC \ instead of BEL), and kitty's OSC 99.
-		const sequences = ["\x1b]9;4;1;50\x07", "\x1b]777;notify;T;smoke-777\x1b\\", "\x1b]99;i=1;smoke-99\x07"];
+		// kitty's in base64 (e=1), cut inside a character: the two halves join up again.
+		const splitBytes = new TextEncoder().encode("smoke-通知");
+		const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+		// kitty's in two chunks as well: the title, then (p=body) the body, gathered into one notice
+		// (a query in between, "p=alive", neither ends it nor shows; the buttons' last chunk ends it).
+		const sequences = ["\x1b]9;4;1;50\x07", "\x1b]777;notify;T;smoke-777\x1b\\", "\x1b]99;i=1;smoke-99\x07", "\x1b]99;i=7:d=0;smoke-99-title\x1b\\", "\x1b]99;i=7:p=alive;\x1b\\", "\x1b]99;i=7:d=0:p=body;smoke-99-body\x1b\\", "\x1b]99;i=7:p=buttons;Open\x1b\\", `\x1b]99;i=8:d=0:e=1;${base64(splitBytes.slice(0, 8))}\x1b\\`, `\x1b]99;i=8:e=1;${base64(splitBytes.slice(8))}\x1b\\`];
 		shell.send(
 			isWindows
 				? `Write-Host -NoNewline "${sequences.map((each) => [...each].map((ch) => (ch < " " ? `$([char]${ch.charCodeAt(0)})` : ch)).join("")).join("")}"\r`
@@ -3861,13 +3963,85 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("OSC 99 notification", () => notices().some((notice) => notice.body === "smoke-99"));
 		const titled = notices().find((notice) => notice.body === "smoke-777");
 		expect(titled?.title === "T", `OSC 777 gave ${JSON.stringify(titled && { title: titled.title, body: titled.body })}`);
+		await until("kitty's chunked notification", () => notices().some((notice) => notice.body === "smoke-99-body"), 5000).catch(() => null);
+		const kitty = notices().filter((notice) => notice.body.startsWith("smoke-99-") || notice.title.startsWith("smoke-99-"));
+		expect(kitty.length === 1 && kitty[0]!.title === "smoke-99-title" && kitty[0]!.body === "smoke-99-body", `kitty's chunks gave ${JSON.stringify(kitty.map((notice) => ({ title: notice.title, body: notice.body })))}`);
+		const joined = await until("kitty's base64 notification", () => notices().some((notice) => notice.body === "smoke-通知"), 5000).catch(() => false);
+		expect(joined, "kitty's base64 chunks cut inside a character did not join up");
 		const progress = notices().filter((notice) => notice.body.includes("4;1;50"));
 		expect(progress.length === 0, "a progress report (OSC 9;4) became a notification");
-		// Leaving the shell closes its tab, like cmux.
-		shell.send("exit\r");
+		// Leaving the shell closes its tab, like cmux. Also when output is still waiting for the view
+		// (held here, as for a slow view): it goes out first, then the "exit" that closes the tab.
+		shell.holdOutput(true);
+		// Computed, so the echo of the typed line does not count as the output.
+		shell.send(isWindows ? 'Write-Host ("smoke-last-" + (6*7)); exit\r' : "echo smoke-last-$((6*7)); exit\r");
+		await sleep(1500);
+		expect(workspaces.terminals(workspace).length === 1, "the tab closed while the shell's last output was still held back");
+		// ...but the tab already knows the shell is gone: `verterm send` must not say its keys went anywhere.
+		expect(!shell.connected(), "a terminal whose shell has exited still counts as connected");
+		shell.holdOutput(false);
 		await until("tab closes when the shell exits", () => workspaces.terminals(workspace).length === 0, 8000);
+		expect(shell.output().includes("smoke-last-42"), "the output held back when the shell exited did not reach the view");
 		workspaces.close(workspace);
-		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; OSC 777 (title + body) and OSC 99 notify, OSC 9;4 progress does not; `exit` closed the tab";
+		return "OSC 9 from a background terminal -> unread notice, flagged tab, sidebar text; jump-to-unread switched and cleared it; OSC 777 (title + body) and OSC 99 (also in chunks) notify, OSC 9;4 progress does not; `exit` closed the tab, also with output held back";
+	});
+
+	await check("early-input", async () => {
+		// Keys typed while the shell is still starting (the socket is open, "ready" not in yet; on
+		// Windows the ConPTY library loads first) reach the shell once it has started. "slow=1"
+		// (smoke runs only) holds the start for a second, so the keys always come first.
+		smokeTerminals.slowStart = true;
+		const socket = files.ptySocket(80, 24);
+		smokeTerminals.slowStart = false;
+		const decoder = new TextDecoder();
+		let text = "";
+		let readyAt = 0;
+		socket.onmessage = (event: MessageEvent) => {
+			if (typeof event.data === "string" && (JSON.parse(event.data) as { type?: string }).type === "ready") readyAt ||= performance.now();
+			else text += decoder.decode(event.data as ArrayBuffer, { stream: true });
+		};
+		try {
+			await new Promise<void>((resolve, reject) => {
+				socket.onopen = () => resolve();
+				socket.onerror = () => reject(new Error("the terminal socket did not open"));
+			});
+			const openedAt = performance.now();
+			socket.send(JSON.stringify({ type: "input", data: isWindows ? 'Write-Output ("EARLY_" + (6*7))\r' : "echo EARLY_$((6*7))\r" }));
+			await until("the early keys reached the shell", () => text.includes("EARLY_42"), 20_000);
+			// The keys went in before the shell started only if the start was held: "ready" came well after.
+			expect(readyAt - openedAt >= 700, `"ready" came ${Math.round(readyAt - openedAt)} ms after the socket opened: the slow start did not hold the shell`);
+		} finally {
+			socket.close();
+		}
+		// The same through a terminal tab: the view keeps what is typed before "ready" and sends it after.
+		smokeTerminals.slowStart = true;
+		let tab: TerminalTab;
+		try {
+			layout.newTerminal();
+			tab = layout.activeView as TerminalTab;
+			tab.send(isWindows ? 'Write-Output ("TABEARLY_" + (6*7))\r' : "echo TABEARLY_$((6*7))\r");
+			await withTimeout(tab.whenReady, 20_000, "the slow terminal's shell");
+		} finally {
+			smokeTerminals.slowStart = false;
+		}
+		await until("keys typed in the tab before ready reached the shell", () => tab.output().includes("TABEARLY_42"), 20_000);
+		tab.send("exit\r");
+		await until("the slow terminal closes", () => !layout.views().includes(tab), 10_000);
+		return "typed before the shell was ready, on a bare socket and in a tab; both arrived";
+	});
+
+	await check("control-text", async () => {
+		// What `verterm status set` and `notify` accept: writing (emoji joined with ZWJ, Persian with ZWNJ,
+		// subdivision flags) passes; what could garble or disguise a line (breaks, bidi overrides) does not.
+		const verdict = (text: string) => (typeof parseControlRequest({ op: "status-set", key: "k", text }) === "string" ? "refused" : "taken");
+		const taken = ["🧑\u200d💻 building", "می\u200cخواهم", "क्\u200dष", "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}"];
+		// Tags and joiners out of place could carry text no one sees ("ok" + tag-encoded words).
+		const refused = ["a\nb", "a\u0007b", "a\u202eb", "a\u2066b", "ok\u{e0069}\u{e0067}", "ok\u{1f3f4}\u{e0073}\u{e0065}\u{e0063}\u{e0072}\u{e0065}\u{e0074}\u{e007f}", "ok\u{1f3f4}\u{e0069}\u{e0067}\u{e006e}\u{e006f}\u{e0072}\u{e0065}\u{e0020}\u{e0061}\u{e006c}\u{e006c}\u{e007f}", "a\u200d", "a \u200c b", "o\u200dk"];
+		for (const text of taken) expect(verdict(text) === "taken", `${JSON.stringify(text)} was refused`);
+		for (const text of refused) expect(verdict(text) === "refused", `${JSON.stringify(text)} was taken`);
+		const long = parseControlRequest({ op: "split", direction: "right", command: "x".repeat(MAX_SEND_TEXT + 1) });
+		expect(typeof long === "string" && long.includes("too long"), `a too-long command was refused with "${String(long)}"`);
+		return `${taken.length} kinds of writing taken, ${refused.length} control characters refused, a too-long command told as such`;
 	});
 
 	await check("control", async () => {

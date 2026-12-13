@@ -18,6 +18,12 @@ export function isInside(root: string, path: string): boolean {
 	return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
+/**
+ * What cannot be in one segment of a path. A backslash separates folders on Windows
+ * only: on macOS and Linux it is an ordinary character of a file name (a\b.txt).
+ */
+const NOT_A_NAME = process.platform === "win32" ? /[\\/\0]/ : /[/\0]/;
+
 export class RootRegistry {
 	private roots = new Map<string, string>();
 
@@ -56,7 +62,7 @@ export class RootRegistry {
 	resolveEntry(id: string | null, relative: string): string | null {
 		const parts = relative.split("/").filter(Boolean);
 		const name = parts.pop();
-		if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) return null;
+		if (!name || name === "." || name === ".." || NOT_A_NAME.test(name)) return null;
 		const parent = this.resolve(id, parts.join("/"));
 		if (!parent) return null;
 		const target = join(parent, name);
@@ -75,7 +81,7 @@ export class RootRegistry {
 	resolveNew(id: string | null, relative: string): string | null {
 		const parts = relative.split("/").filter(Boolean);
 		const name = parts.pop();
-		if (!name || name === "." || name === ".." || /[\\/\0]/.test(name)) return null;
+		if (!name || name === "." || name === ".." || NOT_A_NAME.test(name)) return null;
 		const parent = this.resolve(id, parts.join("/"));
 		if (!parent) return null;
 		const target = join(parent, name);

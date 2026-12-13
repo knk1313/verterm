@@ -14,14 +14,13 @@ import { extname, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
 	FileStat,
-	FsOperation,
 	VertermConfig,
 	RestoredSession,
 	SessionState,
 	SmokeReport,
 	LayoutState,
 } from "../shared/config";
-import { applyFsOperation, forgetListing, type FsHost, listFiles, searchFiles, SearchTooSlow, writeFile } from "./files";
+import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
@@ -210,14 +209,15 @@ export function startServer(options: ServerOptions) {
 			case "/api/file": {
 				if (request.method === "PUT") {
 					const target = roots.resolveNew(rootId, relative);
-					if (!target) return fail(404, "この場所には保存できません");
+					// The folder it goes in is not there (moved or deleted since), or the path leads out of the folder.
+					if (!target) return fail(404, "保存先のフォルダーが見つかりません。移動・削除されていないか確かめてください");
 					// A new file (files dropped into the tree): never over one that is there ("wx" fails if it exists).
 					if (query.get("create") === "1") {
 						try {
 							await writeFileExclusive(target, new Uint8Array(await request.arrayBuffer()), { flag: "wx" });
 						} catch (error) {
 							if ((error as NodeJS.ErrnoException).code === "EEXIST") return fail(409, "同じ名前のファイルがあります");
-							return fail(500, error instanceof Error ? error.message : String(error));
+							return fail(500, fsErrorMessage(error));
 						}
 						const root = roots.path(rootId);
 						if (root) forgetListing(root);
@@ -226,8 +226,16 @@ export function startServer(options: ServerOptions) {
 					const expected = query.get("mtime");
 					// Not a number: refused, rather than saved without the check it asked for.
 					if (expected && !Number.isFinite(Number(expected))) return fail(400, "bad mtime");
-					const written = await writeFile(target, await request.arrayBuffer(), expected ? Number(expected) : null);
-					return written.ok ? json(written) : fail(409, "ディスク上のファイルが変更されています");
+					let written: Awaited<ReturnType<typeof writeFile>>;
+					try {
+						written = await writeFile(target, await request.arrayBuffer(), expected ? Number(expected) : null);
+					} catch (error) {
+						return fail(500, fsErrorMessage(error));
+					}
+					if (written.ok) return json(written);
+					return written.reason === "missing"
+						? fail(410, "ディスク上にファイルがありません")
+						: fail(409, "ディスク上のファイルが変更されています");
 				}
 				const target = roots.resolve(rootId, relative);
 				if (!target) return fail(404, "not found");
@@ -268,11 +276,13 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/fs": {
 				if (!isPost) return fail(405, "method not allowed");
+				const operation = readFsOperation(await request.json().catch(() => null));
+				if (!operation) return fail(400, "bad operation");
 				try {
-					await applyFsOperation(roots, rootId, (await request.json()) as FsOperation, options.fs);
+					await applyFsOperation(roots, rootId, operation, options.fs);
 					return json({ ok: true });
 				} catch (error) {
-					return fail(400, error instanceof Error ? error.message : String(error));
+					return fail(400, fsErrorMessage(error));
 				}
 			}
 
@@ -581,6 +591,8 @@ export function startServer(options: ServerOptions) {
 					roots.path(firstRoot)!;
 				const pane = searchParams.get("pane");
 				const data = terminalSocketData(cwd, searchParams.get("cols"), searchParams.get("rows"), pane && PANE_ID.test(pane) ? pane : null);
+				// Smoke runs: start the shell late, so that typing before it is ready can be checked.
+				if (options.smoke && searchParams.get("slow") === "1") data.startDelayMs = 1000;
 				return srv.upgrade(request, { data }) ? undefined : fail(400, "websocket upgrade failed");
 			}
 

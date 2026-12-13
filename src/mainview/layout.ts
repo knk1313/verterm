@@ -577,6 +577,32 @@ export class PaneLayout {
 		this.activate(pane, tab);
 	}
 
+	/**
+	 * Put `next` where `old` is (same pane and place; in front if it was) and
+	 * close `old` for good. False if `old` is not open here.
+	 */
+	replaceView(old: TabView, next: TabView): boolean {
+		const found = this.locate(old);
+		if (!found) return false;
+		const { pane, tab } = found;
+		const fresh: Tab = { view: next, attention: false };
+		pane.tabs.splice(pane.tabs.indexOf(tab), 1, fresh);
+		next.el.classList.add("tab-view");
+		next.el.hidden = true;
+		pane.bodyEl.append(next.el);
+		const front = pane.active === tab;
+		// The keyboard stays where it is (the tree, another pane), unless it was in the old tab.
+		const hadKeyboard = old.el.contains(document.activeElement);
+		if (front) pane.active = null;
+		this.discard(old);
+		if (front) this.activate(pane, fresh, hadKeyboard);
+		else {
+			this.renderTabs(pane);
+			this.hooks.onChange();
+		}
+		return true;
+	}
+
 	/** The open tab with this identity, if any. */
 	findByKey(key: string): TabView | null {
 		return this.views().find((view) => view.key === key) ?? null;
@@ -770,7 +796,7 @@ export class PaneLayout {
 		}
 	}
 
-	private activate(pane: Pane, tab: Tab) {
+	private activate(pane: Pane, tab: Tab, takeFocus = true) {
 		const previous = pane.active;
 		pane.active = tab;
 		tab.attention = false;
@@ -780,7 +806,7 @@ export class PaneLayout {
 		this.renderTabs(pane);
 		this.syncFocus();
 		if (this.onScreen) tab.view.onShow?.();
-		tab.view.focus?.();
+		if (takeFocus) tab.view.focus?.();
 		this.hooks.onChange();
 	}
 

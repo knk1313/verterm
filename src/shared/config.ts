@@ -403,6 +403,8 @@ export interface TerminalStatus {
 export type TerminalServerMessage =
 	| { type: "ready"; backend: string }
 	| { type: "exit"; code: number | null }
+	/** The shell has exited; told at once, ahead of its last output still on the way (and the "exit" after it). Keys go nowhere now. */
+	| { type: "ended" }
 	| { type: "error"; message: string }
 	| { type: "notify"; title: string; body: string }
 	| { type: "status"; status: TerminalStatus }
