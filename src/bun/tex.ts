@@ -88,7 +88,15 @@ async function run(root: string, target: TexTarget, command: string): Promise<Te
 		// No shell: the file name is one argument, whatever spaces or characters it has.
 		// A name starting with "-" is given as "./-…", so TeX cannot take it for an option (-lua=…, -jobname=…).
 		const name = basename(source);
-		proc = Bun.spawn([...args, name.startsWith("-") ? `./${name}` : name], { cwd: folder, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+		// env is passed so the command is found on the PATH extendPath() added to (/Library/TeX/texbin
+		// when started from Finder); without it Bun uses the PATH the app started with (see run.ts).
+		proc = Bun.spawn([...args, name.startsWith("-") ? `./${name}` : name], {
+			cwd: folder,
+			env: { ...process.env },
+			stdin: "ignore",
+			stdout: "pipe",
+			stderr: "pipe",
+		});
 	} catch {
 		return fail(`「${args[0]}」が見つかりません。TeX をインストールするか、設定の「ビルドのコマンド」を変えてください`);
 	}

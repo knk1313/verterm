@@ -100,6 +100,9 @@ async function jsonObject(request: Request): Promise<Record<string, unknown> | n
 	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
+/** API routes that may take longer than Bun's 10 s request timeout (besides /api/git/*). */
+const LONG_REQUESTS = new Set(["/api/tex/build", "/api/pick-folder"]);
+
 const STATIC_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".js": "text/javascript; charset=utf-8",
@@ -557,7 +560,9 @@ export function startServer(options: ServerOptions) {
 			}
 			const { pathname, searchParams } = url;
 			// The `verterm` command: its own key, never the page's token (src/bun/control.ts).
-			if (pathname === "/control") return options.control.handle(request);
+			// It waits up to 15 s for the view's answer, past Bun's 10 s request timeout:
+			// the timeout is turned off once the key is checked.
+			if (pathname === "/control") return options.control.handle(request, () => srv.timeout(request, 0));
 			const guarded = pathname.startsWith("/api/") || pathname.startsWith("/ws/");
 			if (!guarded) {
 				if (request.method !== "GET") return fail(405, "method not allowed");
@@ -584,6 +589,10 @@ export function startServer(options: ServerOptions) {
 				return srv.upgrade(request, { data }) ? undefined : fail(400, "websocket upgrade failed");
 			}
 
+			// Bun closes a request that has no response after 10 s. These may wait longer
+			// (a TeX build up to 5 minutes, git up to 20 s, the folder dialog while it is
+			// open), so the server's limit is turned off for them.
+			if (LONG_REQUESTS.has(pathname) || pathname.startsWith("/api/git/")) srv.timeout(request, 0);
 			try {
 				return (await handleApi(pathname, searchParams, request)) ?? fail(404, "not found");
 			} catch (error) {
