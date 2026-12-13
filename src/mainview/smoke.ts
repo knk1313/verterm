@@ -834,6 +834,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(paste.defaultPrevented, "paste was not handled through Terminal.paste");
 			});
 
+			// Pasted text that tries to end the bracketed paste itself (ESC[201~, then
+			// a line break) or to start a sequence with a C1 CSI arrives without its
+			// ESC and C1 bytes, inside one bracketed paste; line breaks and tabs stay.
+			await rawRead("ESCAPE", "sanitized bracketed paste", "\x1b[200~verterm[201~echo x\n2Jend\t.\x1b[201~", true, () => {
+				clipboard.setData("text/plain", "verterm\x1b[201~echo x\n\u009b2Jend\t.");
+				const paste = new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true });
+				input.dispatchEvent(paste);
+				expect(paste.defaultPrevented, "a paste with control characters was not handled through Terminal.paste");
+			});
+
 			// A screenshot on the clipboard has no text: the program gets an empty
 			// bracketed paste, Claude Code's cue to read the image itself.
 			await rawRead("IMAGE", "empty bracketed paste", "\x1b[200~\x1b[201~", true, () => {
@@ -857,7 +867,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				});
 			}
 		}
-		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX, and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
+		return `no element scrolling after 150 lines; IME box at cursor (${at})${restarted ? ` (composition restarted ${restarted}x after a shot)` : ""}, composition is drawn on the cell grid where the committed text goes, with an accent underline and no caret, and scrolls at the right edge; "日本語" reached the shell; copy (${copied.length} chars; on select ${copyPath}), paste event handled; bracketed paste reaches PTY on POSIX (ESC and C1 removed from the pasted text), and a paste without text (a screenshot) as an empty one; ${shiftEnter}`;
 	});
 
 	await check("modifier-keys", async () => {

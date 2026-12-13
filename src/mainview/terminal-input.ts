@@ -11,6 +11,15 @@ import type { Terminal } from "ghostty-web";
 import { glyphX, rendererMetrics } from "./terminal-glyphs";
 import { copyText } from "./overlay";
 
+/**
+ * Pasted text with ESC (0x1b) and the C1 controls (U+0080-U+009F, of which
+ * CSI and OSC can start sequences on their own) removed. A web page can put
+ * "\x1b[201~" on the clipboard: inside a bracketed paste it would end the
+ * paste early, and the line breaks after it would then run as typed commands.
+ * Line breaks, tabs and the other C0 controls (which start no sequence) are kept.
+ */
+export const sanitizePaste = (text: string) => text.replace(/[\x1b\x80-\x9f]/g, "");
+
 
 /**
  * A composition that ended without the user confirming or cancelling it (#89:
@@ -399,7 +408,7 @@ export function attachTerminalInput(
 		}
 		event.preventDefault();
 		event.stopPropagation();
-		term.paste(text);
+		term.paste(sanitizePaste(text));
 	};
 	// On macOS, Ctrl+V is an application shortcut (e.g. Claude Code's image
 	// paste), not the system's text-paste shortcut. Forward its control byte.
