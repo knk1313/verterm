@@ -250,8 +250,10 @@ export async function installCli(dir = cliDir()) {
 		join(dir, "verterm"),
 		`#!/bin/sh\nif [ -z "$VERTERM_BUN" ]; then echo "${outside}" >&2; exit 1; fi\ncd "$(dirname "$0")" || exit 1\nexec "$VERTERM_BUN" --no-env-file ./verterm.mjs "$@"\n`,
 	);
+	// A .cmd runs inside the calling cmd.exe: without setlocal its `cd` would move the user's prompt
+	// into this folder (PowerShell runs it in a child cmd.exe, so it is not affected).
 	await installScript(
 		join(dir, "verterm.cmd"),
-		`@echo off\r\nif not defined VERTERM_BUN (echo ${outside} 1>&2& exit /b 1)\r\ncd /d "%~dp0" || exit /b 1\r\n"%VERTERM_BUN%" --no-env-file .\\verterm.mjs %*\r\nexit /b %ERRORLEVEL%\r\n`,
+		`@echo off\r\nsetlocal\r\nif not defined VERTERM_BUN (echo ${outside} 1>&2& exit /b 1)\r\ncd /d "%~dp0" || exit /b 1\r\n"%VERTERM_BUN%" --no-env-file .\\verterm.mjs %*\r\nexit /b %ERRORLEVEL%\r\n`,
 	);
 }

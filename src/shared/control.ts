@@ -64,9 +64,24 @@ export type ControlReply = { ok: true; result: ControlResult } | { ok: false; er
 
 /** One line with no control or invisible characters: a status or a title shows what it says. */
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * The invisible characters that are part of writing, where they are part of it: a
+ * subdivision flag's tags (🏴 + tags + cancel tag), ZWJ between emoji ("🧑‍💻"), and
+ * ZWJ / ZWNJ between letters of the scripts that use them (Arabic and Indic). Anywhere
+ * else (between Latin letters, say) they could carry text or bits that are not seen,
+ * so they are refused as before.
+ */
+// Only the three there are (England, Scotland, Wales: "gbeng", "gbsct", "gbwls"), not any tag-encoded ASCII behind a 🏴.
+const FLAG_TAGS = /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu;
+// No lookbehind: JavaScriptCore (the macOS view) does not match one before an emoji outside the BMP. The
+// character before is taken along and put back ("$1"); the one after is only looked at, so "👨‍👩‍👧" joins up.
+const EMOJI_JOINER = /(\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/gu;
+const JOINING_SCRIPTS = "\\p{sc=Arab}\\p{sc=Syrc}\\p{sc=Deva}\\p{sc=Beng}\\p{sc=Guru}\\p{sc=Gujr}\\p{sc=Orya}\\p{sc=Taml}\\p{sc=Telu}\\p{sc=Knda}\\p{sc=Mlym}\\p{sc=Sinh}";
+const SCRIPT_JOINER = new RegExp(`([${JOINING_SCRIPTS}])[\\u200C\\u200D](?=[${JOINING_SCRIPTS}])`, "gu");
+const oneLine = (value: string) => !CONTROL.test(value.replace(FLAG_TAGS, "\u{1F3F4}").replace(EMOJI_JOINER, "$1").replace(SCRIPT_JOINER, "$1"));
 
-const text = (value: unknown, max: number, oneLine: boolean): string | null =>
-	typeof value === "string" && value.length <= max && (!oneLine || !CONTROL.test(value)) ? value : null;
+const text = (value: unknown, max: number, single: boolean): string | null =>
+	typeof value === "string" && value.length <= max && (!single || oneLine(value)) ? value : null;
 
 /** `body` as one of the requests above, or why it is not one. */
 export function parseControlRequest(body: unknown): ControlRequest | string {
@@ -80,7 +95,11 @@ export function parseControlRequest(body: unknown): ControlRequest | string {
 		case "split": {
 			if (input.direction !== "right" && input.direction !== "down") return "direction must be right or down";
 			const command = input.command === undefined || input.command === null ? null : text(input.command, MAX_SEND_TEXT, true);
-			if (command === null && input.command !== undefined && input.command !== null) return "bad command (one line, no control characters)";
+			if (command === null && input.command !== undefined && input.command !== null) {
+				return typeof input.command === "string" && input.command.length > MAX_SEND_TEXT
+					? `command too long (up to ${MAX_SEND_TEXT} characters)`
+					: "bad command (one line, no control characters)";
+			}
 			return { op: "split", pane, direction: input.direction, command };
 		}
 		case "send": {

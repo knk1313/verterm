@@ -41,6 +41,12 @@ export interface TerminalSocketData {
 	pendingOutput: Uint8Array[];
 	pendingOutputBytes: number;
 	coalesceTimer: ReturnType<typeof setTimeout> | null;
+	/** Smoke runs only: wait this long before starting the shell, as a slow start (Windows' ConPTY) does. */
+	startDelayMs: number;
+	/** What the view sent before the shell was started (typing, a resize): replayed to it once it is. */
+	early: string[];
+	/** The shell has exited: the socket is closed once the output still waiting (and the "exit" message) has gone out. */
+	exiting: boolean;
 }
 
 type Socket = ServerWebSocket<TerminalSocketData>;
@@ -116,7 +122,7 @@ const clampCols = (value: unknown) => clamp(Number(value), 2, 500, 80);
 const clampRows = (value: unknown) => clamp(Number(value), 2, 300, 24);
 
 export function terminalSocketData(cwd: string, cols: unknown, rows: unknown, pane: string | null = null): TerminalSocketData {
-	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false, unackedBytes: 0, pendingOutput: [], pendingOutputBytes: 0, coalesceTimer: null };
+	return { pane, cwd, cols: clampCols(cols), rows: clampRows(rows), session: null, closed: false, backlog: [], backlogBytes: 0, droppedBytes: 0, backlogLimit: MAX_BACKLOG_BYTES, held: false, unackedBytes: 0, pendingOutput: [], pendingOutputBytes: 0, coalesceTimer: null, exiting: false, early: [], startDelayMs: 0 };
 }
 
 function chooseShell(config: VertermConfig, smoke: boolean): { shell: string; args: string[] } {
@@ -165,6 +171,13 @@ function shellEnvironment(extra: Record<string, string>): Record<string, string>
 	const env = withoutClaudeSessionMarkers(process.env);
 	return { ...env, ...utf8Locale(env), TERM: "xterm-256color", COLORTERM: "truecolor", TERM_PROGRAM: "verTerm", ...extra };
 }
+
+/** How long the output of a shell that exited may take to reach the view before its socket is closed anyway. */
+const EXIT_DRAIN_MS = 30_000;
+
+/** At most this many messages, and this much text, wait for a shell that is still starting (a paste is one message). */
+const MAX_EARLY_MESSAGES = 1000;
+const MAX_EARLY_CHARS = 4 * 1024 * 1024;
 
 export function terminalSocketHandler(
 	config: VertermConfig,
@@ -237,6 +250,8 @@ export function terminalSocketHandler(
 			const notice = JSON.stringify({ type: "dropped", bytes: data.droppedBytes } satisfies TerminalServerMessage);
 			if (sent(socket, notice)) data.droppedBytes = 0;
 		}
+		// The shell is gone and everything it wrote has gone out: now the view may be told the end.
+		if (data.exiting && data.backlog.length === 0 && data.droppedBytes === 0 && !data.closed) socket.close();
 	};
 	const deliver = (socket: Socket, frame: string | Uint8Array) => {
 		const { data } = socket;
@@ -410,9 +425,10 @@ export function terminalSocketHandler(
 		}
 	};
 
-	return {
+	const handler: WebSocketHandler<TerminalSocketData> = {
 		async open(socket) {
 			const shell = chooseShell(config, smoke);
+			if (socket.data.startDelayMs > 0) await Bun.sleep(socket.data.startDelayMs);
 			try {
 				const session = await spawnPty({
 					...shell,
@@ -485,9 +501,36 @@ export function terminalSocketHandler(
 					}
 				});
 				session.onExit((code) => {
+					// Told ahead of the output still waiting: from now on keys go nowhere (`verterm send` must not
+					// say they went). Straight to the socket, past the backlog; it is a few bytes. When the socket
+					// is full (a slow view, just when this matters) Bun refuses it: it then goes first in the backlog.
+					const ended = JSON.stringify({ type: "ended" } satisfies TerminalServerMessage);
+					if (!socket.data.closed && socket.send(ended) === 0) socket.data.backlog.unshift(ended);
+					// Nothing more to watch: the pid may soon be another process's. The pet's session ends with the shell.
+					// Not after the socket closed (a closed tab, a reload): close() did both, and a newer tab of the
+					// same pane may hold the pet's key by now.
+					if (!socket.data.closed) {
+						pets?.end(terminal.petKey);
+						untrack(socket);
+					}
+					// Not closed at once: output still waiting for a slow view (a long `cat` just before `exit`)
+					// would be thrown away with it, and so would the "exit" message behind it, leaving a tab that
+					// says the connection broke. flush() closes the socket once it has all gone.
 					send(socket, { type: "exit", code });
-					if (!socket.data.closed) socket.close();
+					// Only now, with "exit" sent or queued: a flush inside send() must not close the socket before it.
+					// (All of this runs at once: no input is taken in between.)
+					socket.data.exiting = true;
+					flush(socket);
+					// A view that stopped reading (#83) would keep the socket, and its backlog, forever.
+					setTimeout(() => {
+						if (!socket.data.closed) socket.close();
+					}, EXIT_DRAIN_MS);
 				});
+				// Starting the shell takes a while (on Windows, loading the ConPTY library first):
+				// keys typed and resizes made meanwhile reach it now, in order, instead of being lost.
+				const early = socket.data.early;
+				socket.data.early = [];
+				if (!socket.data.exiting) for (const message of early) void handler.message?.(socket, message);
 			} catch (error) {
 				send(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
 				socket.close();
@@ -495,13 +538,22 @@ export function terminalSocketHandler(
 		},
 		message(socket, message) {
 			const session = socket.data.session;
-			if (typeof message !== "string" || !session) return;
+			if (typeof message !== "string") return;
+			if (!session) {
+				if (socket.data.closed) return;
+				const kept = socket.data.early.reduce((sum, each) => sum + each.length, 0);
+				if (socket.data.early.length < MAX_EARLY_MESSAGES && kept + message.length <= MAX_EARLY_CHARS) socket.data.early.push(message);
+				else console.error("[verterm] input typed while a shell was starting was dropped: too much of it");
+				return;
+			}
 			let parsed: Unchecked<TerminalClientMessage>;
 			try {
 				parsed = JSON.parse(message);
 			} catch {
 				return;
 			}
+			// The shell has exited (its last output may still be on the way): nothing takes keys or a size now.
+			if (socket.data.exiting && (parsed.type === "input" || parsed.type === "resize")) return;
 			if (parsed.type === "input" && typeof parsed.data === "string") {
 				lastActivityAt = Date.now();
 				if (parsed.data.includes("\x03") && session.interruptDiscardsOutput()) discardWaitingOutput(socket);
@@ -534,10 +586,12 @@ export function terminalSocketHandler(
 			socket.data.backlog = [];
 			countBacklog(socket.data, -socket.data.backlogBytes);
 			socket.data.droppedBytes = 0;
+			socket.data.early = [];
 			socket.data.session?.kill();
-			const terminal = terminals.get(socket);
+			const terminal = terminals.get(socket); // gone already when the shell exited first
 			if (terminal) pets?.end(terminal.petKey);
 			untrack(socket);
 		},
 	};
+	return handler;
 }

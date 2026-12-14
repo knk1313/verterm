@@ -108,8 +108,12 @@ const server = startServer({
 	},
 	fs: {
 		// Smoke runs delete their own scratch files outright instead of
-		// leaving them in the developer's Trash.
-		moveToTrash: (path) => void (smoke ? rmSync(path, { recursive: true, force: true }) : Utils.moveToTrash(path)),
+		// leaving them in the developer's Trash. One name stands for an item the
+		// native call fails to move without a word (the check of files.ts must see it).
+		moveToTrash: (path) => {
+			if (!smoke) Utils.moveToTrash(path);
+			else if (!path.endsWith("smoke-untrashable")) rmSync(path, { recursive: true, force: true });
+		},
 		revealInFolder: (path) => void Utils.showItemInFolder(path),
 	},
 	onSmokeReport: finishSmoke,

@@ -64,6 +64,8 @@ const isInside = (path: string, folder: string) =>
 
 export class WorkspaceManager {
 	readonly list: Workspace[] = [];
+	/** Each folder's absolute path by its root id: tabs keep the root they were opened from (see followMove). */
+	private rootPaths = new Map<string, string>();
 	readonly notifications: NotificationCenter<Workspace>;
 	private active: Workspace | null = null;
 	/** What the tree was last told to select, and in which workspace (see notify). */
@@ -110,6 +112,7 @@ export class WorkspaceManager {
 	 */
 	create(root: RootInfo = this.current.root, saved?: LayoutState, folder?: FolderLayoutInfo): { workspace: Workspace; terminal: TerminalTab } {
 		const files = api.forRoot(root.id);
+		this.rootPaths.set(root.id, root.path);
 		let lastTerminal!: TerminalTab;
 		const workspace: Workspace = {
 			root,
@@ -123,6 +126,10 @@ export class WorkspaceManager {
 				root.path,
 				(path) => void this.openFile(workspace, path),
 				() => workspace.layout.activeView?.focus?.(),
+				{
+					blocker: (files, from) => this.moveBlocker(files, from),
+					moved: (files, from, to) => this.followMove(files, from, to),
+				},
 			),
 			layout: new PaneLayout({
 				createTerminal: () => {
@@ -346,6 +353,55 @@ export class WorkspaceManager {
 			if (workspace === this.active && workspace.layout.activeView === view) view.focus?.();
 		});
 		return { view, loaded };
+	}
+
+	/** Why `from` (a file, or a folder and what is in it) may not be moved or renamed now, or null. */
+	private moveBlocker(files: RootApi, from: string): string | null {
+		const unsaved = this.openUnder(files, from).find(({ view }) => view.dirty);
+		// Its edits would stay with the old name (and saving would write that back): save first.
+		return unsaved ? `「${unsaved.view.title}」に未保存の変更があります。保存してから移動・名前の変更をしてください` : null;
+	}
+
+	/** An absolute path, as one string to compare (with "/" between folders on Windows too). */
+	private absolute(rootId: string, relative: string): string | null {
+		const root = this.rootPaths.get(rootId);
+		if (root === undefined) return null;
+		const joined = `${root}/${relative}`;
+		// Only on Windows is a backslash a separator: elsewhere it is part of a name.
+		return this.boot.platform === "win32" ? joined.replace(/\\/g, "/") : joined;
+	}
+
+	/**
+	 * The open file tabs, in every workspace, of `from` (of `files`' folder) or of the files in it,
+	 * with what follows `from` in their path. Compared as absolute paths: a tab keeps the folder it
+	 * was opened from, which may be another than the tree's now (the workspace followed a `cd`).
+	 */
+	private openUnder(files: RootApi, from: string): { workspace: Workspace; view: TabView; rest: string }[] {
+		const target = this.absolute(files.id, from);
+		if (target === null) return [];
+		return this.list.flatMap((workspace) =>
+			workspace.layout.views().flatMap((view) => {
+				if (!view.key?.startsWith("file:") || view.path === undefined || !view.rootId) return [];
+				const path = this.absolute(view.rootId, view.path);
+				return path === target || path?.startsWith(`${target}/`) ? [{ workspace, view, rest: path.slice(target.length) }] : [];
+			}),
+		);
+	}
+
+	/** A file or folder was moved or renamed in the tree: its open file tabs (and those of the files in it) move with it, in the same place. */
+	private followMove(files: RootApi, from: string, to: string) {
+		const target = this.absolute(files.id, to);
+		if (target === null) return;
+		for (const { workspace, view, rest } of this.openUnder(files, from)) {
+			// Edited while the move was on its way: kept as it is (it tells the file is gone, and offers to save it back).
+			if (view.dirty) continue;
+			// Reopened in the folder it was opened from (its workspace keeps it, see snapshot), if the new place is
+			// still inside it; otherwise in the tree's.
+			const own = this.absolute(view.rootId!, "");
+			const moved = target + rest;
+			const [rootApi, path] = own !== null && moved.startsWith(own) ? [api.forRoot(view.rootId!), moved.slice(own.length)] : [files, to + rest];
+			workspace.layout.replaceView(view, this.createFileView(workspace, path, rootApi).view);
+		}
 	}
 
 	/** Build a file tab and start loading it (the caller puts it in a pane). */
@@ -606,6 +662,7 @@ export class WorkspaceManager {
 	private setRoot(workspace: Workspace, root: RootInfo) {
 		if (root.id === workspace.root.id) return;
 		workspace.root = root;
+		this.rootPaths.set(root.id, root.path);
 		workspace.files = api.forRoot(root.id);
 		workspace.git = null;
 		workspace.gitFailed = false;

@@ -9,7 +9,7 @@ import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
-import { ConflictError } from "../api";
+import { ConflictError, MissingError } from "../api";
 import { bannerParts, h } from "../dom";
 import { toast } from "../overlay";
 import { baseName } from "../paths";
@@ -137,11 +137,32 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		showBanner(`${name} のファイルとして読み込みました。保存すると UTF-8 に変換されます${paused}。`, [["閉じる", () => (banner.hidden = true)]]);
 	};
 
-	const save = async (force = false) => {
+	/**
+	 * The file went missing (deleted, moved or renamed, by the tree or another
+	 * program). The text and the version it was based on are kept; it is
+	 * written back under this name only when the user asks, and only if
+	 * nothing has appeared there meanwhile.
+	 */
+	const showMissing = () => {
+		missing = true;
+		showBanner("ディスク上にファイルがありません（削除・移動・名前の変更のどれか）。この名前で保存し直すときは「作り直す」を押してください。", [
+			["作り直す", () => void save("recreate")],
+		]);
+	};
+
+	/**
+	 * `check`: only over the version last read or written (refused if it changed or is gone).
+	 * `overwrite`: over whatever is on disk. `recreate`: only where nothing is (the file went missing).
+	 */
+	const save = async (how: "check" | "overwrite" | "recreate" = "check") => {
 		if (!view) return;
 		const text = view.state.doc.toString();
 		try {
-			const written = await ctx.files.writeText(path, (bom ? "\uFEFF" : "") + (lineBreak === "\n" ? text : text.replaceAll("\n", lineBreak)), force ? undefined : mtimeMs);
+			const content = (bom ? "\uFEFF" : "") + (lineBreak === "\n" ? text : text.replaceAll("\n", lineBreak));
+			const written =
+				how === "recreate"
+					? await ctx.files.writeNew(path, new Blob([content]))
+					: await ctx.files.writeText(path, content, how === "overwrite" ? undefined : mtimeMs);
 			mtimeMs = written.mtimeMs;
 			savedText = text;
 			encoding = "utf-8"; // what was written
@@ -152,15 +173,18 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 			hooks.onSaved?.();
 		} catch (error) {
 			const conflict = error instanceof ConflictError;
-			const reason = conflict ? "ディスク上のファイルが変更されています" : error instanceof Error ? error.message : String(error);
+			const gone = error instanceof MissingError;
+			const reason = conflict ? "ディスク上のファイルが変更されています" : gone ? "ディスク上にファイルがありません" : error instanceof Error ? error.message : String(error);
 			if (conflict) {
 				showBanner("保存できません。ディスク上のファイルが変更されています。", [
-					["上書き保存", () => void save(true)],
+					["上書き保存", () => void save("overwrite")],
 					["ディスクの内容を読み込む", () => void load(true)],
 				]);
+			} else if (gone) {
+				showMissing();
 			} else {
 				// Stays until resolved (a toast would vanish, and auto save would keep failing behind it).
-				showBanner(reason, [["もう一度保存", () => void save(force)]]);
+				showBanner(reason, [["もう一度保存", () => void save(how)]]);
 			}
 			// The banner only shows on the tab itself. When that tab is not in
 			// front (an auto save behind another tab), say so where it is seen.
@@ -283,13 +307,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				return;
 			}
 			// The file was there and now is not (deleted, moved, or renamed).
-			// Keep the text and the version it was based on: saving writes it
-			// back, but a different file that has appeared here meanwhile is not
-			// overwritten without asking (409).
-			missing = true;
-			showBanner("ディスク上にファイルがありません（削除または移動されました）。保存すると、この内容で作り直します。", [
-				["保存する", () => void save()],
-			]);
+			showMissing();
 		}
 	};
 

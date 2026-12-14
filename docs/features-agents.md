@@ -52,7 +52,7 @@ Claude Code、Codex CLI、OpenCode（と、その上に作った lca）が「実
 - ワークスペースの行に本文が出る
 - verTerm を見ていないとき（別のアプリや別のタブを見ているとき）は、OS の通知も出る
 
-通知の一覧は ⌘I、最新の未読へのジャンプは ⌘⇧U です。対応している通知は OSC 9、OSC 777、OSC 99 です。手で試すなら、次のコマンドを実行します。
+通知の一覧は ⌘I、最新の未読へのジャンプは ⌘⇧U です。対応している通知は OSC 9、OSC 777、OSC 99 です。OSC 99（kitty）は、同じ `i` で分けて送った題名と本文（`d=0`、`p=body`、base64 の `e=1`）を1件にまとめます。手で試すなら、次のコマンドを実行します。
 
 ```bash
 printf '\033]9;ビルドが終わりました\007'
@@ -66,18 +66,18 @@ verTerm のターミナルの中では、`verterm` コマンドで verTerm を�
 
 ```bash
 verterm list [--json]                         # ワークスペースとターミナルの一覧（ターミナルの ID つき）
-verterm split right|down [--cmd <コマンド>]    # 今のペインを左右か上下に分け、新しいターミナルの ID を出す
+verterm split right|down [--pane <ID>] [--cmd <コマンド>]  # ペインを左右か上下に分け、新しいターミナルの ID を出す
 verterm send [--pane <ID>] <文字>              # ターミナルに文字を打つ（Enter は送らない）
 verterm send-key [--pane <ID>] <キー>          # enter、tab、escape、backspace、up、down、left、right、ctrl-c、ctrl-d、ctrl-z、ctrl-l
-verterm notify [--title <見出し>] [--body <本文>] # OSC 9 などと同じ通知
-verterm status set <キー> <文字>               # ワークスペースの行に1行出す（同じキーで上書き）
-verterm status clear <キー>                   # その行を消す
+verterm notify [--pane <ID>] [--title <見出し>] [--body <本文>]  # OSC 9 などと同じ通知（`--body` なしの残りの語は本文）
+verterm status set <キー> <文字> [--pane <ID>]   # ワークスペースの行に1行出す（同じキーで上書き）
+verterm status clear <キー> [--pane <ID>]       # その行を消す
 ```
 
 - `--pane` を省くと、コマンドを実行したターミナルが対象です。各ターミナルには、自分の ID が `VERTERM_PANE_ID` に入っています。ID は、セッションの復元で戻したタブでも変わりません。
 - `split` の `--cmd` は、新しいターミナルのシェルが起動したあとに入力して実行します。裏のワークスペースで分けた新しいターミナルも、すぐにシェルを起動します（ふだんのターミナルは、初めて表示したときに起動します）。まだ表示していないターミナルに `send` したときも、そこで起動します。
 - `status` の行は、ワークスペースごとに8行までです。キーは英数字と `.` `_` `-` の32文字まで、文字は1行120文字までです。verTerm を閉じると消えます。
-- 失敗すると、理由を出して終了コード 1 で終わります（引数の誤りは 2）。verTerm の外（`sudo` や `env -i` で環境変数を落としたときも）で実行すると、「not in a verTerm terminal」と出して終わります。
+- 失敗すると、理由を出して終了コード 1 で終わります。コマンド自身が見つける引数の誤り（知らないコマンド、値のない `--pane` など、足りない引数）は 2 です。値が正しくないとき（知らないキーの名前、形の違う ID、長すぎる文字）は、verTerm が断り、1 で終わります。verTerm の外（`sudo` や `env -i` で環境変数を落としたときも）で実行すると、「not in a verTerm terminal」と出して終わります。
 
 使えるのは verTerm のターミナルの中で動くプログラムだけです。文字を打てる口は、悪用されるとどんなコマンドでも動かせるためです。
 

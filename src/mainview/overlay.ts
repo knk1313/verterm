@@ -31,11 +31,21 @@ export function overlayClosed() {
 // changes, so the host is added once, up front (the script runs after <body>).
 const toastHost = document.body.appendChild(h("div.toasts", { role: "status", "aria-live": "polite" }));
 
+/** About how long reading one character takes (Japanese, at an unhurried pace). */
+const TOAST_MS_PER_CHAR = 100;
+const TOAST_LONGEST_MS = 15_000;
+
+/** How long a toast stays: long enough to read, so a long message (a path, a reason and what to do) stays longer, up to a limit. */
+export function toastDuration(message: string, kind: "info" | "error"): number {
+	const shortest = kind === "error" ? 6000 : 4000;
+	return Math.min(TOAST_LONGEST_MS, Math.max(shortest, message.length * TOAST_MS_PER_CHAR));
+}
+
 export function toast(message: string, kind: "info" | "error" = "info") {
 	// Errors interrupt: a screen reader reads them at once.
 	const el = h(`div.toast.${kind}`, kind === "error" ? { role: "alert" } : null, message);
 	toastHost.append(el);
-	setTimeout(() => el.remove(), kind === "error" ? 6000 : 4000);
+	setTimeout(() => el.remove(), toastDuration(message, kind));
 }
 
 /** Keep Tab and Shift+Tab inside `container` (a modal dialog): wrap at its ends. */

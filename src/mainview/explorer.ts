@@ -47,6 +47,11 @@ export class Explorer {
 		private onOpen: (path: string) => void,
 		/** Escape was pressed in the tree: hand the keyboard back. */
 		private onLeave: () => void = () => {},
+		/** Moving or renaming an entry: why it may not be done now (null: it may), and what follows once it was. */
+		private moves: {
+			blocker(files: RootApi, from: string): string | null;
+			moved(files: RootApi, from: string, to: string): void;
+		} = { blocker: () => null, moved: () => {} },
 	) {
 		this.el.addEventListener("keydown", (event) => this.onKey(event));
 		// Right-click / drop on empty space targets the root folder.
@@ -202,8 +207,15 @@ export class Explorer {
 
 	/** Run a file operation, then re-read the tree. Errors are shown, not thrown. */
 	async apply(operation: Parameters<RootApi["fs"]>[0]): Promise<boolean> {
+		const files = this.files;
+		const blocked = operation.op === "move" ? this.moves.blocker(files, operation.path) : null;
+		if (blocked) {
+			toast(blocked, "error");
+			return false;
+		}
 		try {
-			await this.files.fs(operation);
+			await files.fs(operation);
+			if (operation.op === "move") this.moves.moved(files, operation.path, operation.to);
 			await this.refresh();
 			return true;
 		} catch (error) {
@@ -330,16 +342,30 @@ export class Explorer {
 	}
 
 	/** Text field shown in the tree while creating or renaming. */
-	private inputRow(depth: number, initial: string, commit: (name: string) => void): HTMLElement {
+	private inputRow(depth: number, initial: string, commit: (name: string) => Promise<unknown>): HTMLElement {
 		const input = h("input.tree-input", { type: "text", value: initial, spellcheck: "false" });
 		let done = false;
 		const finish = (accept: boolean) => {
 			if (done) return;
 			done = true;
+			// Ended by Enter or Escape (not by clicking elsewhere): the field is about to go with
+			// the redraw, so the keyboard goes back to the tree rather than to nowhere.
+			const keyboard = document.activeElement === input;
 			const name = input.value.trim();
 			this.editing = null;
-			if (accept && name && name !== initial) commit(name);
-			else this.render();
+			const back = () => {
+				if (keyboard && !this.el.contains(document.activeElement)) this.el.focus({ preventScroll: true });
+			};
+			if (accept && name && name !== initial) {
+				void commit(name).finally(() => {
+					// Refused or failed before the tree was read again: the field must not stay, dead.
+					if (input.isConnected && !this.editing) this.render();
+					back();
+				});
+			} else {
+				this.render();
+				back();
+			}
 		};
 		input.addEventListener("keydown", (event) => {
 			event.stopPropagation();
@@ -456,16 +482,23 @@ export class Explorer {
 		const walk = (parent: string, depth: number) => {
 			if (editing && editing.mode !== "rename" && editing.parent === parent) {
 				rows.push(
-					this.inputRow(depth, "", (name) => void this.create(editing.mode, join(parent, name))),
+					this.inputRow(depth, "", (name) => this.create(editing.mode, join(parent, name))),
 				);
 			}
 			const entries = this.children.get(parent) ?? [];
 			for (const entry of entries.slice(0, MAX_ROWS_PER_FOLDER)) {
 				if (editing?.mode === "rename" && editing.path === entry.path) {
 					rows.push(
-						this.inputRow(depth, entry.name, (name) =>
-							void this.apply({ op: "move", path: entry.path, to: join(dirName(entry.path), name) }),
-						),
+						this.inputRow(depth, entry.name, async (name) => {
+							// A name, not a path: "x/", "../x" would leave the open tab on a path the tree does not show.
+							if (name.includes("/")) {
+								toast("名前に / は使えません。別のフォルダーへは、ドラッグで移動してください", "error");
+								return;
+							}
+							const to = join(dirName(entry.path), name);
+							// The renamed entry stays selected, under its new name.
+							if (await this.apply({ op: "move", path: entry.path, to })) this.select(to);
+						}),
 					);
 				} else {
 					const row = this.row(entry, depth, `${this.idPrefix}${visible.length}`);

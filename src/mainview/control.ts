@@ -24,6 +24,8 @@ async function ready(view: TerminalTab) {
 	} finally {
 		clearTimeout(timer);
 	}
+	// Ready once, gone since: what is typed would go nowhere, and the caller would think it went.
+	if (!view.connected()) throw new Error("the pane's shell has ended or lost its connection (open a new tab)");
 }
 
 /** Answer the `verterm` command's requests for as long as the page is open. */

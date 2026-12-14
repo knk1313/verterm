@@ -293,13 +293,56 @@ async function sameEntryOtherCase(source: string, target: string): Promise<boole
 	}
 }
 
-/** Write a file. With `expectedMtimeMs`, refuses if the file changed on disk since it was read. */
+/** What the system's error codes mean to the user, and what they can do about it. */
+const FS_ERRORS: Record<string, string> = {
+	EACCES: "アクセスする権限がありません。ファイルやフォルダーの権限を確かめてください",
+	EPERM: "この操作は許可されていません。ファイルやフォルダーの権限やロックを確かめてください",
+	EROFS: "読み取り専用の場所には書き込めません",
+	ENOSPC: "ディスクの空きが足りません",
+	EDQUOT: "ディスクの割り当てを超えています",
+	ENOENT: "対象が見つかりません。ほかのアプリで移動・削除された可能性があります",
+	ENOTDIR: "途中のパスがフォルダーではありません",
+	EISDIR: "フォルダーには書き込めません",
+	ENAMETOOLONG: "名前が長すぎます",
+	EBUSY: "ほかのアプリが使用中です。閉じてからやり直してください",
+	ENOTEMPTY: "移動先に同じ名前の空でないフォルダーがあります",
+	EXDEV: "別のディスクへは移動できません",
+	EMFILE: "開いているファイルが多すぎます。しばらくしてからやり直してください",
+};
+
+/**
+ * A file system error as a message for the user: the meaning of the system's
+ * code (kept in parentheses for a bug report), or the message as it is.
+ */
+export function fsErrorMessage(error: unknown): string {
+	const code = (error as NodeJS.ErrnoException | null)?.code;
+	const known = typeof code === "string" ? FS_ERRORS[code] : undefined;
+	if (known) return `${known}（${code}）`;
+	return error instanceof Error ? error.message : String(error);
+}
+
+/** A request body that is a file operation the server knows (anything else: null). */
+export function readFsOperation(body: unknown): FsOperation | null {
+	if (body === null || typeof body !== "object") return null;
+	const { op, path, to } = body as Record<string, unknown>;
+	if (typeof path !== "string") return null;
+	if (op === "move") return typeof to === "string" ? { op, path, to } : null;
+	if (op === "create-file" || op === "create-dir" || op === "trash" || op === "reveal") return { op, path };
+	return null;
+}
+
+/**
+ * Write a file. With `expectedMtimeMs`, refuses if the file changed on disk
+ * since it was read, or is gone: renamed, moved or deleted, a save must not
+ * quietly bring it back under the old name (the editor asks first).
+ */
 export async function writeFile(
 	target: string,
 	body: ArrayBuffer,
 	expectedMtimeMs: number | null,
-): Promise<{ ok: true; mtimeMs: number } | { ok: false; reason: "conflict" }> {
-	if (expectedMtimeMs !== null && (await exists(target))) {
+): Promise<{ ok: true; mtimeMs: number } | { ok: false; reason: "conflict" | "missing" }> {
+	if (expectedMtimeMs !== null) {
+		if (!(await exists(target))) return { ok: false, reason: "missing" };
 		const current = (await stat(target)).mtimeMs;
 		if (Math.abs(current - expectedMtimeMs) > 1) return { ok: false, reason: "conflict" };
 	}
@@ -341,9 +384,17 @@ export async function applyFsOperation(
 		case "reveal":
 			host.revealInFolder(source);
 			return;
-		case "trash":
+		case "trash": {
 			host.moveToTrash(source);
+			// The native call may fail without a word (no permission, a volume without a Trash):
+			// what tells is whether the entry is still there.
+			const left = await lstat(source).then(
+				() => true,
+				() => false,
+			);
+			if (left) throw new Error("ゴミ箱に移動できませんでした。権限や、ゴミ箱のない場所（ネットワークのドライブなど）でないかを確かめてください");
 			break;
+		}
 		case "move": {
 			const target = roots.resolveNew(rootId, operation.to);
 			if (!target) throw new Error("その場所には移動できません");

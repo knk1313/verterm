@@ -10,12 +10,25 @@ import { errorBox, type ViewerContext } from "./shared";
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
 export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
 
+/**
+ * At most this many rows are drawn: a diff of a generated file or a lock file
+ * can run to hundreds of thousands of lines, and drawing them all at once
+ * holds up the whole window.
+ */
+export const MAX_DIFF_ROWS = 20_000;
+
 /** The diff as rows (exported for the smoke test). */
 export function renderDiff(diff: string): HTMLElement {
 	const table = h("div.diff");
 	let oldLine = 0;
 	let newLine = 0;
-	for (const line of diff.replace(/\n$/, "").split("\n")) {
+	const lines = diff.replace(/\n$/, "").split("\n");
+	for (const [index, line] of lines.entries()) {
+		if (index >= MAX_DIFF_ROWS) {
+			const left = (lines.length - index).toLocaleString();
+			table.append(h("div.diff-row.meta", null, h("span.diff-num"), h("span.diff-num"), h("span.diff-text", null, `…長いため、残りの ${left} 行は表示していません（ファイルを開くと全体を見られます）`)));
+			break;
+		}
 		const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
 		if (hunk) {
 			oldLine = Number(hunk[1]);

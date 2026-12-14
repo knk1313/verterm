@@ -11,7 +11,7 @@ cmux と同じ割り当てを基本にしています。設定画面の「キー
 | ワークスペースを上へ/下へ移動 | ⌃⌘↑ / ⌃⌘↓ | Ctrl+Shift+↑ / ↓ |
 | 新しいタブ（ターミナル） | ⌘T | Ctrl+Shift+T |
 | タブを閉じる | ⌘W | Ctrl+Shift+W |
-| 次/前のタブ | ⌘⇧] / ⌘⇧[、⌃Tab / ⌃⇧Tab | Ctrl+Shift+Alt+] / [、Ctrl+Tab |
+| 次/前のタブ | ⌘⇧] / ⌘⇧[、⌃Tab / ⌃⇧Tab | Ctrl+Shift+Alt+] / [、Ctrl+Tab / Ctrl+Shift+Tab |
 | タブを番号で選ぶ | ⌃1〜⌃9 | Alt+1〜9 |
 | 右に分割 | ⌘D | Ctrl+Shift+D |
 | 下に分割 | ⌘⇧D | Ctrl+Shift+Alt+D |
@@ -31,7 +31,8 @@ cmux と同じ割り当てを基本にしています。設定画面の「キー
 | 拡大 / 縮小 / 元に戻す | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | ターミナルの画面を消去 | ⌘K | Ctrl+Shift+K |
 | 設定 | ⌘, | Ctrl+Shift+, |
+| 終了（未保存の変更があれば確認） | ⌘Q（メニュー） | ウィンドウを閉じる |
 
 ワークスペースを上へ/下へ移動する Ctrl+Shift+↑ / ↓（Windows）は、ターミナルの中のアプリ（エディターの選択の広げ方など）には届きません。使うアプリとぶつかるときは、設定で割り当てを変えてください。
 
-Windows には Cmd キーがないため、`cmd` を Ctrl+Shift に、その組み合わせの中の `shift` を Alt に読み替えます。Ctrl+C や Ctrl+W をシェルに渡すためです。
+Windows と Linux には Cmd キーがないため、`cmd` を Ctrl+Shift に、その組み合わせの中の `shift` を Alt に読み替えます。Ctrl+C や Ctrl+W をシェルに渡すためです。
