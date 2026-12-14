@@ -4024,6 +4024,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		try {
 			layout.newTerminal();
 			tab = layout.activeView as TerminalTab;
+			// Started now even if this workspace is not the one in front (a terminal starts when first shown).
+			tab.startNow();
 			tab.send(isWindows ? 'Write-Output ("TABEARLY_" + (6*7))\r' : "echo TABEARLY_$((6*7))\r");
 			await withTimeout(tab.whenReady, 20_000, "the slow terminal's shell");
 		} finally {
@@ -4075,6 +4077,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const shown = [...document.querySelectorAll(".workspace-meta.script-status")].map((el) => el.textContent);
 			expect(shown.includes("CTRL_2"), `the sidebar shows ${JSON.stringify(shown)}`);
 			await shot("control-status");
+			// Windows: run from cmd.exe, verterm.cmd (which goes to its own folder) leaves the caller's folder as it was
+			// (setlocal). !CD! is read when the echo runs (delayed expansion), after verterm.cmd returned.
+			if (isWindows) {
+				shell!.send(`cmd /v:on /c "cd /d %TEMP% & verterm list >NUL & echo CMDCWD_!CD!_END"\r`);
+				// The typed line comes back too (with "!CD!", possibly coloured): only a folder counts as the answer.
+				const cwd = await until("verterm from cmd.exe", () => [...shell!.output().matchAll(/CMDCWD_([A-Za-z]:[^\r\n!]*?)_END/g)].at(-1)?.[1] ?? null);
+				expect(!/\\\.verterm\\bin$/i.test(cwd), `verterm.cmd moved cmd.exe's folder to ${cwd}`);
+			}
 
 			// Split beside the shell, with a command; then type into the new pane from the first.
 			shell!.send(isWindows ? "verterm split right\r" : "verterm split right --cmd 'echo SPLIT_$((2+3))'\r");

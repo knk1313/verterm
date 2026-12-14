@@ -73,10 +73,12 @@ const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
  */
 // Only the three there are (England, Scotland, Wales: "gbeng", "gbsct", "gbwls"), not any tag-encoded ASCII behind a 🏴.
 const FLAG_TAGS = /\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}/gu;
-const EMOJI_JOINER = /(?<=[\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}])\u200D(?=\p{Extended_Pictographic})/gu;
+// No lookbehind: JavaScriptCore (the macOS view) does not match one before an emoji outside the BMP. The
+// character before is taken along and put back ("$1"); the one after is only looked at, so "👨‍👩‍👧" joins up.
+const EMOJI_JOINER = /(\p{Extended_Pictographic}[\u{FE0F}\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})/gu;
 const JOINING_SCRIPTS = "\\p{sc=Arab}\\p{sc=Syrc}\\p{sc=Deva}\\p{sc=Beng}\\p{sc=Guru}\\p{sc=Gujr}\\p{sc=Orya}\\p{sc=Taml}\\p{sc=Telu}\\p{sc=Knda}\\p{sc=Mlym}\\p{sc=Sinh}";
-const SCRIPT_JOINER = new RegExp(`(?<=[${JOINING_SCRIPTS}])[\\u200C\\u200D](?=[${JOINING_SCRIPTS}])`, "gu");
-const oneLine = (value: string) => !CONTROL.test(value.replace(FLAG_TAGS, "\u{1F3F4}").replace(EMOJI_JOINER, "").replace(SCRIPT_JOINER, ""));
+const SCRIPT_JOINER = new RegExp(`([${JOINING_SCRIPTS}])[\\u200C\\u200D](?=[${JOINING_SCRIPTS}])`, "gu");
+const oneLine = (value: string) => !CONTROL.test(value.replace(FLAG_TAGS, "\u{1F3F4}").replace(EMOJI_JOINER, "$1").replace(SCRIPT_JOINER, "$1"));
 
 const text = (value: unknown, max: number, single: boolean): string | null =>
 	typeof value === "string" && value.length <= max && (!single || oneLine(value)) ? value : null;
