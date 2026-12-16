@@ -480,7 +480,9 @@ export function startServer(options: ServerOptions) {
 						// The groups as saved, if they are whole: a file edited by hand (or cut short) falls back to the one layout.
 						const groups = Array.isArray(workspace.groups) ? workspace.groups : [];
 						const whole = groups.length > 0 && groups.every((group) => group !== null && typeof group === "object" && typeof group.layout === "object" && group.layout !== null && (group.name === null || typeof group.name === "string"));
-						workspaces.push({ root: info, layout: workspace.layout, ...(whole ? { groups, activeGroup: Number.isInteger(workspace.activeGroup) ? workspace.activeGroup : 0 } : {}) });
+						const activeGroup = workspace.activeGroup;
+						const inRange = typeof activeGroup === "number" && Number.isInteger(activeGroup) && activeGroup >= 0 && activeGroup < groups.length;
+						workspaces.push({ root: info, layout: workspace.layout, ...(whole ? { groups, activeGroup: inRange ? activeGroup : 0 } : {}) });
 					} catch {
 						// the folder no longer exists
 					}

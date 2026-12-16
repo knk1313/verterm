@@ -3838,10 +3838,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 					workspaces.move(waiter, workspaces.list.length - 1);
 					workspaces.move(extra, 1);
 					workspaces.switchTo(workspaces.list[0]!);
-					second.terminal.status = { ...kept, agentState: { agent: "claude", state: "waiting", since: Date.now() } };
+					const waitingState = { agent: "claude", state: "waiting", since: Date.now() } as const;
+					const waitingTerminal = second.terminal;
+					waitingTerminal.status = { ...kept, agentState: waitingState };
 					sidebar.render();
 					list.scrollLeft = 0;
-					await until("the button counts the hidden tab that waits", () => overflow.textContent === "ほか 2 · 待ち 1").catch((error: Error) => {
+					// The real shell may report its status meanwhile and replace the one set here: set it again until the
+					// tab says it waits, and click in the same turn as that check, before another report can come in.
+					await until("the button counts the hidden tab that waits", () => {
+						if (waitingTerminal.status?.agentState?.state !== "waiting") {
+							waitingTerminal.status = { ...waitingTerminal.status!, agentState: waitingState };
+							sidebar.render();
+						}
+						return overflow.textContent === "ほか 2 · 待ち 1" && tabOf(workspaces, waiter)?.dataset.state === "waiting";
+					}).catch((error: Error) => {
 						throw new Error(`${error.message} (it says "${overflow.textContent}")`);
 					});
 					overflow.click();
