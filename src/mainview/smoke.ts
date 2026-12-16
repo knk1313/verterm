@@ -3688,6 +3688,39 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				await sleep(50); // past the moment in which the click that ends a drag is swallowed
 				overflow.click();
 				expect(list.scrollLeft > 0, "the button for the tabs out of view did not scroll the strip");
+
+				// A tab out of view whose terminal waits for the user is counted on the button, and is the one
+				// it goes to first, past a nearer tab that does not wait. A third workspace makes the nearer one.
+				const waiter = second.workspace;
+				const kept = second.terminal.status;
+				expect(kept, "the second workspace's terminal has reported no status yet");
+				const at = workspaces.list.indexOf(waiter);
+				const extra = workspaces.create(boot.root).workspace;
+				try {
+					workspaces.move(waiter, workspaces.list.length - 1);
+					workspaces.move(extra, 1);
+					workspaces.switchTo(workspaces.list[0]!);
+					second.terminal.status = { ...kept, agentState: { agent: "claude", state: "waiting", since: Date.now() } };
+					sidebar.render();
+					list.scrollLeft = 0;
+					await until("the button counts the hidden tab that waits", () => overflow.textContent === "ほか 2 · 待ち 1").catch((error: Error) => {
+						throw new Error(`${error.message} (it says "${overflow.textContent}")`);
+					});
+					overflow.click();
+					const strip = list.getBoundingClientRect();
+					const waiting = tabOf(workspaces, waiter)!.getBoundingClientRect();
+					expect(waiting.left >= strip.left - 1 && waiting.right <= strip.right + 1, `the button did not go to the tab that waits (${Math.round(waiting.left)}..${Math.round(waiting.right)}, strip ${Math.round(strip.left)}..${Math.round(strip.right)})`);
+					// A wheel turned up and down moves the strip sideways.
+					list.scrollLeft = 0;
+					const wheel = new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true });
+					list.dispatchEvent(wheel);
+					expect(list.scrollLeft > 0 && wheel.defaultPrevented, `a wheel turn did not move the strip sideways (scrolled ${list.scrollLeft}px)`);
+				} finally {
+					second.terminal.status = kept;
+					workspaces.close(extra);
+					workspaces.move(waiter, at);
+					sidebar.render();
+				}
 			} finally {
 				list.style.flex = "";
 				list.style.width = "";
