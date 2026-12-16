@@ -152,7 +152,7 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 		{
 			tabindex: "0",
 			"aria-current": active ? "true" : undefined,
-			title: `${activity.cwd ?? workspace.root.display}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}`,
+			title: `${activity.cwdPath ?? workspace.root.path}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}`,
 			// Which terminals it holds (the smoke test finds a terminal's row by it).
 			"data-panes": terminals.map((terminal) => terminal.scrollbackId).join(" "),
 		},

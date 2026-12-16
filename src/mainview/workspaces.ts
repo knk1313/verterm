@@ -61,7 +61,9 @@ export interface OpenedFile {
 
 /** What the sidebar shows about a group's terminals. */
 export interface WorkspaceActivity {
+	/** The directory as shown (with ~), and its full path for the tooltip. */
 	cwd: string | null;
+	cwdPath: string | null;
 	agent: string | null;
 	/** What an agent reported through its hooks; the most urgent one across the group's terminals. */
 	agentState: AgentState | null;
@@ -704,6 +706,7 @@ export class WorkspaceManager {
 		const reported = terminals.flatMap((terminal) => terminal.status?.agentState ?? []).sort((a, b) => rank[a.state] - rank[b.state])[0];
 		return {
 			cwd: primary?.cwd ?? null,
+			cwdPath: primary?.cwdPath ?? null,
 			agentState: reported ?? null,
 			agent: withAgent?.agent ?? null,
 			process: (withAgent ?? primary)?.process ?? null,
