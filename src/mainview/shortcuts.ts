@@ -107,10 +107,10 @@ export function formatChord(chord: string, isMac: boolean): string {
 
 /**
  * Number-row jumps, with the modifiers of the keys that open and close each (9 = last): Shift+Cmd+1..8
- * selects a workspace, Ctrl+Cmd+1..8 a group of the workspace in front (a row of the sidebar) and Ctrl+1..8
- * a tab in the focused pane. Shift+Cmd+3/4/5 are macOS's screenshots unless the user moved those.
+ * selects a workspace, Ctrl+Cmd+1..8 a group of the workspace in front (a row of the sidebar) and Cmd+1..8
+ * a tab in the focused pane (Ctrl+1..8 too, as before). Shift+Cmd+3/4/5 are macOS's screenshots unless the user moved those.
  * Windows/Linux (Cmd read as Ctrl+Shift, its Shift as Alt): Ctrl+Shift+Alt+digit for workspaces,
- * Ctrl+Shift+digit for groups, Alt+digit for tabs.
+ * Ctrl+Shift+digit for groups, Alt+digit for tabs (Cmd+digit would be Ctrl+Shift+digit, the groups').
  */
 function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" | "group" | "tab"; index: number } | null {
 	const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
@@ -121,7 +121,7 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
 	if (isMac) {
 		if (only(true, false, false, true)) return { target: "workspace", index };
 		if (only(true, true, false, false)) return { target: "group", index };
-		if (only(false, true, false, false)) return { target: "tab", index };
+		if (only(true, false, false, false) || only(false, true, false, false)) return { target: "tab", index };
 	} else {
 		if (only(false, true, true, true)) return { target: "workspace", index };
 		if (only(false, true, false, true)) return { target: "group", index };

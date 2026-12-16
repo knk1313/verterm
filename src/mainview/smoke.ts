@@ -3616,8 +3616,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		try {
 			// ⌘T: another tab in the focused pane, not another row.
 			const tabsBefore = one.layout.tabCount;
+			const firstTab = one.layout.activeView;
 			key("KeyT", "t");
 			expect(one.layout.tabCount === tabsBefore + 1 && first.groups.length === 1, `a new tab gave ${one.layout.tabCount - tabsBefore} tab(s) and ${first.groups.length} group(s)`);
+			const newTab = one.layout.activeView;
+			// A tab of the focused pane by its number: ⌘ (and ⌃, as before) on macOS, Alt elsewhere; 9 is the last.
+			const tabNumber = (digit: string, extra: KeyboardEventInit) =>
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: digit, code: `Digit${digit}`, bubbles: true, cancelable: true, ...extra }));
+			tabNumber("1", isMac ? { metaKey: true } : { altKey: true });
+			expect(one.layout.activeView === firstTab && first.groups.length === 1, "the number key did not select the first tab of the pane");
+			tabNumber("9", isMac ? { ctrlKey: true } : { altKey: true });
+			expect(one.layout.activeView === newTab, "the number 9 did not select the last tab of the pane");
 			one.layout.split("row");
 			await sleep(100);
 			expect(rows().length === 1, `a new tab and a split made ${rows().length} rows`);
