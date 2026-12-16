@@ -74,17 +74,18 @@ export default defineConfig({
 		focusRight: ["alt+cmd+right"],
 		focusUp: ["alt+cmd+up"],
 		focusDown: ["alt+cmd+down"],
-		// グループ（左の行）。cmux がサイドバーの行に使うキーと同じ。
-		newGroup: ["cmd+n"],
-		closeGroup: ["cmd+shift+w"],
+		// グループ（左の行）は ⌃⌘、ワークスペースは ⌘⇧ を、タブの ⌘T・⌘W に足す。
+		// Windows/Linux では ⌃⌘W が先の closeTab と同じ Ctrl+Shift+W になり、closeTab が使う。
+		newGroup: ["ctrl+cmd+n"],
+		closeGroup: ["ctrl+cmd+w"],
 		// Windows/Linux では Ctrl+Shift+↑ / ↓ になり、ターミナルの中のアプリには届かなくなる
 		nextGroup: ["ctrl+cmd+down", "ctrl+cmd+]"],
 		prevGroup: ["ctrl+cmd+up", "ctrl+cmd+["],
 		moveGroupUp: ["ctrl+cmd+shift+up"],
 		moveGroupDown: ["ctrl+cmd+shift+down"],
 		// ワークスペース（上のタブ）。新しいフォルダーは openFolder（⌘O）で開く。
-		newWorkspace: ["alt+cmd+n"],
-		closeWorkspace: ["alt+cmd+w"],
+		newWorkspace: ["cmd+shift+n"],
+		closeWorkspace: ["cmd+shift+w"],
 		nextWorkspace: ["ctrl+cmd+right"],
 		prevWorkspace: ["ctrl+cmd+left"],
 		moveWorkspaceLeft: ["ctrl+cmd+shift+left"],

@@ -3623,8 +3623,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(rows().length === 1, `a new tab and a split made ${rows().length} rows`);
 			done.push("a new tab and a split stay in the group");
 
-			// ⌘N: a new group, on screen in place of the first, whose terminals keep running behind it.
-			key("KeyN", "n");
+			// ⌃⌘N: a new group, on screen in place of the first, whose terminals keep running behind it.
+			key("KeyN", "n", isMac ? { ctrlKey: true } : {});
 			await drawn(2);
 			const two = first.group;
 			expect(two !== one && first.groups.indexOf(two) === 1, "the new group is not the one on screen, after the first");
@@ -3640,13 +3640,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Its row: pressing it shows the group; the number keys and ⌃⌘↑ / ⌃⌘↓ do too.
 			rows()[0]!.click();
 			expect(first.group === one && !one.layout.el.hidden && two.layout.el.hidden, "pressing a row did not show its group");
-			key("Digit2", "2", isMac ? { ctrlKey: true } : { altKey: true });
+			key("Digit2", "2", isMac ? { ctrlKey: true } : {});
 			expect(first.group === two, "the number key did not select the second group");
-			// ⌘ and a number (Ctrl+Shift elsewhere) pick a workspace, not a group.
+			// ⌘⇧ and a number (Ctrl+Shift+Alt elsewhere) pick a workspace, not a group.
 			const place = workspaces.list.indexOf(first);
 			if (place < 8) {
-				key(`Digit${place + 1}`, String(place + 1));
-				expect(workspaces.current === first && first.group === two, "⌘ and the workspace's number changed the group, or another workspace came in front");
+				key(`Digit${place + 1}`, String(place + 1), isMac ? { shiftKey: true } : { altKey: true });
+				expect(workspaces.current === first && first.group === two, "⌘⇧ and the workspace's number changed the group, or another workspace came in front");
 			}
 			const arrow = (name: "ArrowUp" | "ArrowDown", move = false) =>
 				window.dispatchEvent(new KeyboardEvent("keydown", { key: name, code: name, ctrlKey: true, metaKey: isMac, shiftKey: isMac ? move : true, bubbles: true, cancelable: true }));
@@ -3730,7 +3730,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			}
 			done.push("restored from a saved session");
 
-			// Closed by the button of its row (⌘⇧W does the same): the one beside it takes the screen.
+			// Closed by the button of its row (⌃⌘W does the same): the one beside it takes the screen.
 			workspaces.switchGroup(first, two);
 			rows()[first.groups.indexOf(two)]!.querySelector<HTMLElement>(".group-row-close")!.click();
 			if (first.groups.includes(two)) rows()[first.groups.indexOf(two)]!.querySelector<HTMLElement>(".group-row-close")!.click(); // a shell still starting counts as running: asked twice

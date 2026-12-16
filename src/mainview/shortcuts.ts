@@ -106,9 +106,11 @@ export function formatChord(chord: string, isMac: boolean): string {
 }
 
 /**
- * Number-row jumps: Cmd+1..8 selects a workspace (9 = last), Ctrl+Cmd+1..8 a group of the
- * workspace in front (a row of the sidebar; Ctrl+Cmd as for its arrows) and Ctrl+1..8 a tab in the focused pane.
- * Windows/Linux: Ctrl+Shift+digit for workspaces, Ctrl+Shift+Alt+digit for groups, Alt+digit for tabs.
+ * Number-row jumps, with the modifiers of the keys that open and close each (9 = last): Shift+Cmd+1..8
+ * selects a workspace, Ctrl+Cmd+1..8 a group of the workspace in front (a row of the sidebar) and Ctrl+1..8
+ * a tab in the focused pane. Shift+Cmd+3/4/5 are macOS's screenshots unless the user moved those.
+ * Windows/Linux (Cmd read as Ctrl+Shift, its Shift as Alt): Ctrl+Shift+Alt+digit for workspaces,
+ * Ctrl+Shift+digit for groups, Alt+digit for tabs.
  */
 function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" | "group" | "tab"; index: number } | null {
 	const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
@@ -117,12 +119,12 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
 	const only = (meta: boolean, ctrl: boolean, alt: boolean, shift: boolean) =>
 		event.metaKey === meta && event.ctrlKey === ctrl && event.altKey === alt && event.shiftKey === shift;
 	if (isMac) {
-		if (only(true, false, false, false)) return { target: "workspace", index };
+		if (only(true, false, false, true)) return { target: "workspace", index };
 		if (only(true, true, false, false)) return { target: "group", index };
 		if (only(false, true, false, false)) return { target: "tab", index };
 	} else {
-		if (only(false, true, false, true)) return { target: "workspace", index };
-		if (only(false, true, true, true)) return { target: "group", index };
+		if (only(false, true, true, true)) return { target: "workspace", index };
+		if (only(false, true, false, true)) return { target: "group", index };
 		if (only(false, false, true, false)) return { target: "tab", index };
 	}
 	return null;
