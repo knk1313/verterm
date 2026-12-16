@@ -60,15 +60,10 @@ export default defineConfig({
 		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
 		compact: "bar",
 	},
-	// cmux と同じ割り当て。Windows/Linux での読み替えは src/shared/config.ts を参照。
+	// タブ・ペイン・グループ・ワークスペースの順（内側から外側）。Windows/Linux での読み替えは src/shared/config.ts を参照。
+	// 切り替えは ⌃⌘＋矢印、並べ替えは ⌃⌘⇧＋矢印で、向きは画面での並び（グループは縦、ワークスペースは横）に合わせる。
+	// 同じキーに読み替わる割り当ては先に書いたほうが効くので、この順番を変えない（docs/platforms.md）。
 	keys: {
-		newWorkspace: ["cmd+n"],
-		closeWorkspace: ["cmd+shift+w"],
-		nextWorkspace: ["ctrl+cmd+]"],
-		prevWorkspace: ["ctrl+cmd+["],
-		// Windows/Linux では Ctrl+Shift+↑ / ↓ になり、ターミナルの中のアプリには届かなくなる
-		moveWorkspaceUp: ["ctrl+cmd+up"],
-		moveWorkspaceDown: ["ctrl+cmd+down"],
 		newTab: ["cmd+t"],
 		closeTab: ["cmd+w"],
 		nextTab: ["cmd+shift+]", "ctrl+tab"],
@@ -79,6 +74,21 @@ export default defineConfig({
 		focusRight: ["alt+cmd+right"],
 		focusUp: ["alt+cmd+up"],
 		focusDown: ["alt+cmd+down"],
+		// グループ（左の行）。cmux がサイドバーの行に使うキーと同じ。
+		newGroup: ["cmd+n"],
+		closeGroup: ["cmd+shift+w"],
+		// Windows/Linux では Ctrl+Shift+↑ / ↓ になり、ターミナルの中のアプリには届かなくなる
+		nextGroup: ["ctrl+cmd+down", "ctrl+cmd+]"],
+		prevGroup: ["ctrl+cmd+up", "ctrl+cmd+["],
+		moveGroupUp: ["ctrl+cmd+shift+up"],
+		moveGroupDown: ["ctrl+cmd+shift+down"],
+		// ワークスペース（上のタブ）。新しいフォルダーは openFolder（⌘O）で開く。
+		newWorkspace: ["alt+cmd+n"],
+		closeWorkspace: ["alt+cmd+w"],
+		nextWorkspace: ["ctrl+cmd+right"],
+		prevWorkspace: ["ctrl+cmd+left"],
+		moveWorkspaceLeft: ["ctrl+cmd+shift+left"],
+		moveWorkspaceRight: ["ctrl+cmd+shift+right"],
 		toggleSidebar: ["cmd+b"],
 		toggleFilePanel: ["cmd+shift+e"],
 		openFolder: ["cmd+o"],

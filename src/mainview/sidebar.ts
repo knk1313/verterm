@@ -1,6 +1,7 @@
-// Top bar: the workspaces, as tabs of one width. Left column: the terminals of
-// the workspace in front, one row each. Right column: a panel that switches
-// between the file tree, full-text search and git changes.
+// Top bar: the workspaces, as tabs of one width. Left column: the groups of the
+// workspace in front (each a screen of its own: split panes and their tabs), one
+// row each. Right column: a panel that switches between the file tree,
+// full-text search and git changes.
 
 import { agentTitle } from "../shared/config";
 import { columnMin } from "./columns";
@@ -8,9 +9,9 @@ import { dragHandle, trackDrag } from "./drag";
 import { $, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
+import { nameInput } from "./name-input";
 import { SearchPanel } from "./search-panel";
-import type { TerminalTab } from "./terminal";
-import type { Workspace, WorkspaceManager } from "./workspaces";
+import type { Group, Workspace, WorkspaceManager } from "./workspaces";
 
 export type SidePanel = "files" | "search" | "git";
 
@@ -89,75 +90,102 @@ function workspaceTab(workspace: Workspace, index: number, manager: WorkspaceMan
 
 const REPORTED = { running: "実行中", waiting: "入力待ち", done: "完了" } as const;
 
-/**
- * A terminal's row in the left column. Every row is the same height whatever
- * it has to say: what runs there and its state, the branch and folder the
- * shell is in (each terminal's own: they may be in different worktrees), and
- * two lines for what the agent asks or last said (or an unread notice).
- */
-function terminalRow(workspace: Workspace, terminal: TerminalTab, manager: WorkspaceManager, hooks: SidebarHooks) {
-	const status = terminal.status;
-	const active = workspace.layout.activeView === terminal;
-	const unread = manager.notifications.latestUnreadOf(terminal);
+/** A group being renamed in its row: the rows are not rebuilt meanwhile (see render). */
+interface Renaming {
+	group: Group;
+	/** Called when the name is taken or given up; `keyboard`: by Enter or Esc, with the keyboard still in the field. */
+	done(keyboard: boolean): void;
+}
 
-	// "claude" and "実行中" for an agent, "npm" and "Running" for any other foreground command.
+/**
+ * A group's row in the left column. Every row is the same height whatever it
+ * has to say: the group's name with what runs in it and its state, the branch
+ * and folder its terminal is in (the focused one, else one running an agent,
+ * else the first), and two lines for what the agent asks or last said (or an
+ * unread notice). A group with several terminals shows the most pressing one.
+ */
+function groupRow(workspace: Workspace, group: Group, index: number, manager: WorkspaceManager, hooks: SidebarHooks, jumpHint: string, renaming: Renaming | null) {
+	const active = workspace.group === group;
+	const activity = manager.activity(group);
+	const terminals = manager.groupTerminals(group);
+	const unread = manager.notifications.latestUnreadIn(new Set(group.layout.views()));
+
+	// "Claude · 実行中" for an agent, "npm · Running" for any other foreground command.
 	// When the agent reports its own state through hooks, that is exact;
 	// otherwise the state is inferred from the process and its output.
-	const reported = status?.agentState ?? null;
-	const running = reported ? agentTitle(reported.agent) : (status?.agent ?? status?.process ?? null);
-	const state = reported ? REPORTED[reported.state] : status?.agent ? (status.busy ? "Running" : unread ? "入力待ち" : "Idle") : running ? "Running" : "";
-	const stateClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : status?.busy ? ".busy" : "";
+	const reported = activity.agentState;
+	const running = reported ? agentTitle(reported.agent) : (activity.agent ?? activity.process);
+	const waiting = terminals.filter((terminal) => terminal.status?.agentState?.state === "waiting").length;
+	const state = reported ? `${REPORTED[reported.state]}${waiting > 1 ? ` ${waiting}` : ""}` : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
+	const stateClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : activity.busy ? ".busy" : "";
 
-	// The shell's own repository (see TerminalStatus.root); until it reports, the workspace's.
-	const root = status?.root ?? workspace.root;
+	// The repository of the terminal the group is in (see TerminalStatus.root); until it reports, or without a terminal, the workspace's.
+	const root = manager.primaryTerminal(group)?.status?.root ?? workspace.root;
 	const changed = root.id === workspace.root.id && (workspace.git?.files.length ?? 0) > 0;
 	const branch = root.branch
 		? h(
-				"span.terminal-row-meta.branch",
+				"span.group-row-meta.branch",
 				{ title: root.branch },
-				h("span.terminal-row-icon", { html: icons.branch }),
-				h("span.terminal-row-text", null, `${root.branch}${changed ? "*" : ""}`),
+				h("span.group-row-icon", { html: icons.branch }),
+				h("span.group-row-text", null, `${root.branch}${changed ? "*" : ""}`),
 			)
 		: null;
+
+	// The user's own name for it, else the tab in front (a terminal's is its folder).
+	const name = group.name ?? group.layout.activeView?.title ?? workspace.root.display;
+	const editing = renaming?.group === group;
+	// Typed into the same field as a file's name in the tree (name-input.ts).
+	const nameBox = editing
+		? nameInput(group.name ?? "", { placeholder: name, label: "グループの名前" }, (accept, input) => {
+				// Before the redraw takes the field away. (Left by a click or a shortcut, the keyboard is already elsewhere.)
+				const keyboard = document.activeElement === input;
+				if (accept) manager.renameGroup(group, input.value);
+				renaming?.done(keyboard);
+			})
+		: h("span.group-row-name", null, name);
 
 	// What the agent asks for or last said, from its transcript; else the notice nobody has read yet.
 	const detail = reported?.detail ?? (unread ? unread.body || unread.title : null);
 	const detailKind = reported?.detail ? (reported.asking ? ".asking" : "") : unread ? ".notice" : "";
 	const row = h(
-		`div.terminal-row${active ? ".active" : ""}`,
-		{ tabindex: "0", "aria-current": active ? "true" : undefined, title: status?.cwdPath ?? workspace.root.path, "data-pane": terminal.scrollbackId },
+		`div.group-row${active ? ".active" : ""}`,
+		{
+			tabindex: "0",
+			"aria-current": active ? "true" : undefined,
+			title: `${activity.cwd ?? workspace.root.display}${index < 9 ? `  (${jumpHint}${index + 1})` : ""}`,
+			// Which terminals it holds (the smoke test finds a terminal's row by it).
+			"data-panes": terminals.map((terminal) => terminal.scrollbackId).join(" "),
+		},
 		h(
-			"div.terminal-row-title",
+			"div.group-row-title",
 			null,
-			unread ? h("span.terminal-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
-			h("span.terminal-row-name", null, running ?? "シェル"),
-			h(`span.terminal-row-state${stateClass}`, null, state),
+			unread ? h("span.group-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
+			nameBox,
+			h(`span.group-row-state${stateClass}`, null, running ? `${running} · ${state}` : ""),
 		),
 		h(
-			"div.terminal-row-line",
+			"div.group-row-line",
 			null,
 			branch,
-			h("span.terminal-row-meta.cwd", null, status?.cwd ?? workspace.root.display),
-			...(status?.ports ?? []).map((port) =>
+			h("span.group-row-meta.cwd", null, activity.cwd ?? workspace.root.display),
+			...activity.ports.map((port) =>
 				h("button.chip", { title: `http://localhost:${port} を内蔵ブラウザーで開く`, onClick: stop(() => hooks.openBrowser(`http://localhost:${port}`)) }, `:${port}`),
 			),
 		),
 		// Always two lines tall, with or without words.
 		h(
-			`div.terminal-row-detail${detailKind}`,
+			`div.group-row-detail${detailKind}`,
 			detail ? { title: detail } : null,
-			detail ? h("span.terminal-row-icon", { html: reported?.detail ? (reported.asking ? icons.warning : icons.bot) : icons.bell }) : null,
-			detail ? h("span.terminal-row-detail-text", null, detail) : null,
+			detail ? h("span.group-row-icon", { html: reported?.detail ? (reported.asking ? icons.warning : icons.bot) : icons.bell }) : null,
+			detail ? h("span.group-row-detail-text", null, detail) : null,
 		),
+		iconButton(icons.close, "グループを閉じる", stop(() => manager.requestCloseGroup(workspace, group)), { className: "group-row-close" }),
 	);
-	pressable(row, () => {
-		workspace.layout.revealView(terminal);
-		terminal.focus?.();
-	});
+	pressable(row, () => manager.switchGroup(workspace, group));
 	return row;
 }
 
-/** The line above the terminals: the workspace's folder, what programs set with `verterm status set`, and its pull request. */
+/** The line above the rows: the workspace's folder, what programs set with `verterm status set`, and its pull request. */
 function workspaceInfo(workspace: Workspace, hooks: SidebarHooks): HTMLElement[] {
 	const pr = workspace.pullRequest;
 	return [
@@ -201,40 +229,51 @@ function redraw<Item extends object>(list: HTMLElement, selector: string, owners
 	if (newRow) (focusables(newRow)[inRow] ?? (newRow as HTMLElement)).focus({ preventScroll: true });
 }
 
-/** Pixels from the strip's left or right edge within which a drag scrolls it. */
+/** Pixels from an end of a list within which a drag scrolls it. */
 const AUTO_SCROLL_EDGE = 28;
 
-function trackWorkspaceDrag(down: MouseEvent, workspace: Workspace, list: HTMLElement, manager: WorkspaceManager) {
-	const tabs = () => [...list.children] as HTMLElement[];
+/**
+ * Drag an item of a list to another place in it: the workspace tabs (a strip,
+ * along x) and the group rows (a column, along y). The list's children are the
+ * items, in order; `from` says where the dragged one is now.
+ */
+function trackListDrag(down: MouseEvent, list: HTMLElement, axis: "x" | "y", drag: { label: string; from(): number; move(to: number): void }) {
+	const items = () => [...list.children] as HTMLElement[];
+	const [start, end, scroll] = axis === "x" ? (["left", "right", "scrollLeft"] as const) : (["top", "bottom", "scrollTop"] as const);
 	trackDrag<{ before: number }>(down, {
-		label: () => ({ icon: icons.folder, title: workspace.root.display }),
+		label: () => ({ icon: icons.folder, title: drag.label }),
 		targetAt(x, y) {
 			const box = list.getBoundingClientRect();
-			if (y < box.top || y > box.bottom) return null;
-			// Near an end of a strip wider than the bar: bring the tabs beyond it into view.
-			if (x < box.left + AUTO_SCROLL_EDGE) list.scrollLeft -= 12;
-			else if (x > box.right - AUTO_SCROLL_EDGE) list.scrollLeft += 12;
-			// Between which tabs: before the first tab whose middle is right of the pointer.
-			const before = tabs().filter((tab) => {
-				const rect = tab.getBoundingClientRect();
-				return rect.left + rect.width / 2 < x;
+			const along = axis === "x" ? x : y;
+			if (axis === "x" ? y < box.top || y > box.bottom : x < box.left || x > box.right) return null;
+			// Near an end of a list longer than what shows: bring the items beyond it into view.
+			if (along < box[start] + AUTO_SCROLL_EDGE) list[scroll] -= 12;
+			else if (along > box[end] - AUTO_SCROLL_EDGE) list[scroll] += 12;
+			// Between which items: before the first one whose middle is past the pointer.
+			const before = items().filter((item) => {
+				const rect = item.getBoundingClientRect();
+				return (rect[start] + rect[end]) / 2 < along;
 			}).length;
-			const from = manager.list.indexOf(workspace);
-			// Either side of the tab itself: it would stay where it is.
+			const from = drag.from();
+			// Either side of the item itself: it would stay where it is.
 			return before === from || before === from + 1 ? null : { before };
 		},
 		marker({ before }) {
-			const all = tabs();
-			const tab = all[Math.min(before, all.length - 1)]!.getBoundingClientRect();
-			// A line on the edge between the two tabs (after the last one, at the end).
-			// Kept inside the strip's visible part: the tab may have scrolled out of it.
+			const all = items();
+			const item = all[Math.min(before, all.length - 1)]!.getBoundingClientRect();
+			// A line in the gap before that item (after the last one, at the end).
+			// Kept inside the list's visible part: the item may have scrolled out of it.
 			const box = list.getBoundingClientRect();
-			const x = Math.min(Math.max(before < all.length ? tab.left - 1 : tab.right - 1, box.left), box.right - 2);
-			return { box: new DOMRect(x, tab.top + 4, 2, tab.height - 8), bar: true };
+			if (axis === "x") {
+				const x = Math.min(Math.max(before < all.length ? item.left - 1 : item.right - 1, box.left), box.right - 2);
+				return { box: new DOMRect(x, item.top + 4, 2, item.height - 8), bar: true };
+			}
+			const y = Math.min(Math.max(before < all.length ? item.top - 3 : item.bottom + 1, box.top), box.bottom - 2);
+			return { box: new DOMRect(item.left + 4, y, item.width - 8, 2), bar: true };
 		},
 		drop({ before }) {
-			const from = manager.list.indexOf(workspace);
-			manager.move(workspace, before > from ? before - 1 : before);
+			const from = drag.from();
+			drag.move(before > from ? before - 1 : before);
 		},
 	});
 }
@@ -323,10 +362,10 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		};
 	});
 
-	/** Which workspace each tab stands for, and which terminal each row (they are rebuilt; the lists may have changed since). */
+	/** Which workspace each tab stands for, and which group each row (they are rebuilt; the lists may have changed since). */
 	const tabOwners = new WeakMap<Element, Workspace>();
-	const rowOwners = new WeakMap<Element, TerminalTab>();
-	const terminalList = $("terminals");
+	const rowOwners = new WeakMap<Element, Group>();
+	const groupList = $("groups");
 	const info = $("workspace-info");
 	const overflow = $("workspace-overflow");
 	// Drag a tab to reorder the workspaces. Listened for on the strip, not the
@@ -336,8 +375,55 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		const tab = target.closest<HTMLElement>(".workspace");
 		if (event.button !== 0 || !tab || target.closest("button")) return;
 		const workspace = tabOwners.get(tab);
-		if (workspace && manager.list.includes(workspace)) trackWorkspaceDrag(event, workspace, list, manager);
+		if (workspace && manager.list.includes(workspace)) {
+			trackListDrag(event, list, "x", { label: workspace.root.display, from: () => manager.list.indexOf(workspace), move: (to) => manager.move(workspace, to) });
+		}
 	});
+	// The same for the group rows, up and down.
+	groupList.addEventListener("mousedown", (event) => {
+		const target = event.target as Element;
+		const row = target.closest<HTMLElement>(".group-row");
+		if (event.button !== 0 || !row || target.closest("button, input")) return;
+		const group = rowOwners.get(row);
+		const workspace = manager.current;
+		if (!group || !workspace.groups.includes(group)) return;
+		trackListDrag(event, groupList, "y", {
+			label: row.querySelector(".group-row-name")?.textContent ?? workspace.root.display,
+			from: () => workspace.groups.indexOf(group),
+			move: (to) => manager.moveGroup(workspace, group, to),
+		});
+	});
+
+	/** The group whose name is being typed, if any. */
+	let renaming: Renaming | null = null;
+	const rename = (group: Group) => {
+		if (renaming || !manager.current.groups.includes(group)) return;
+		renaming = {
+			group,
+			done: (keyboard) => {
+				renaming = null;
+				render();
+				// Back to the row, if the field had the keyboard: it is gone. Not when the keyboard
+				// already went elsewhere (a pane clicked, a shortcut that showed another group).
+				if (keyboard) (groupList.children[manager.current.groups.indexOf(group)] as HTMLElement | undefined)?.focus({ preventScroll: true });
+			},
+		};
+		render();
+	};
+	// A double click on a row, or F2 with the keyboard on it, names its group.
+	groupList.addEventListener("dblclick", (event) => {
+		const row = (event.target as Element).closest<HTMLElement>(".group-row");
+		const group = row && !(event.target as Element).closest("button") ? rowOwners.get(row) : undefined;
+		if (group) rename(group);
+	});
+	groupList.addEventListener("keydown", (event) => {
+		const row = event.target as HTMLElement;
+		const group = event.key === "F2" && row.matches(".group-row") ? rowOwners.get(row) : undefined;
+		if (!group) return;
+		event.preventDefault();
+		rename(group);
+	});
+	button("btn-new-group", icons.plus, () => void manager.newGroup());
 
 	/** The tabs cut off by an end of the strip (or wholly beyond it). */
 	const cutOff = () => {
@@ -402,38 +488,40 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		if (next) bringIntoView(next);
 	});
 
-	const jumpHint = isMac ? "⌘" : "Ctrl+Shift+";
+	const groupHint = isMac ? "⌘" : "Ctrl+Shift+";
+	const jumpHint = isMac ? "⌥⌘" : "Ctrl+Shift+Alt+";
 	/** What the workspace's own line last showed: it is rebuilt only when that changed, so its buttons keep the keyboard and their clicks. */
 	let infoShown = "";
 	/** The workspace whose tab was last brought into view (a switch scrolls to its tab; a redraw does not). */
 	let shown: Workspace | null = null;
-	return {
-		search,
-		show,
-		render() {
-			const current = manager.current;
-			redraw(list, ".workspace", tabOwners, manager.list, (workspace, index) => workspaceTab(workspace, index, manager, jumpHint));
-			if (shown !== current) {
-				shown = current;
-				const tab = list.children[manager.list.indexOf(current)] as HTMLElement | undefined;
-				if (tab) bringIntoView(tab);
-			}
-			queueOverflow();
-			const pr = current.pullRequest;
-			const infoNow = JSON.stringify([current.root.path, current.root.display, [...current.status], pr && [pr.number, pr.title, pr.state, pr.draft, pr.url]]);
-			if (infoNow !== infoShown) {
-				infoShown = infoNow;
-				info.replaceChildren(...workspaceInfo(current, hooks));
-			}
-			redraw(terminalList, ".terminal-row", rowOwners, manager.terminals(current), (terminal) => terminalRow(current, terminal, manager, hooks));
-			const unread = manager.notifications.unreadCount;
-			bell.classList.toggle("has-unread", unread > 0);
-			bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";
-			const changes = current.git?.files.length ?? 0;
-			$("tab-git").dataset.count = changes > 0 ? String(Math.min(changes, 99)) : "";
-			// The badge is drawn by CSS only: say the count in the name too.
-			$("tab-git").title = changes > 0 ? `変更（${changes} 件）` : "変更";
-			if (panel === "git") git.render(current.git, current.gitFailed, current.files);
-		},
+	const render = () => {
+		const current = manager.current;
+		redraw(list, ".workspace", tabOwners, manager.list, (workspace, index) => workspaceTab(workspace, index, manager, jumpHint));
+		if (shown !== current) {
+			shown = current;
+			const tab = list.children[manager.list.indexOf(current)] as HTMLElement | undefined;
+			if (tab) bringIntoView(tab);
+		}
+		queueOverflow();
+		const pr = current.pullRequest;
+		const infoNow = JSON.stringify([current.root.path, current.root.display, [...current.status], pr && [pr.number, pr.title, pr.state, pr.draft, pr.url]]);
+		if (infoNow !== infoShown) {
+			infoShown = infoNow;
+			info.replaceChildren(...workspaceInfo(current, hooks));
+		}
+		// While a name is being typed in a row, the rows stay as they are: a redraw would take the box away.
+		// (Its end redraws. A group closed or a workspace switched meanwhile ends it.)
+		if (renaming && !current.groups.includes(renaming.group)) renaming = null;
+		const typing = groupList.querySelector(".name-input");
+		if (!renaming || !typing) redraw(groupList, ".group-row", rowOwners, current.groups, (group, index) => groupRow(current, group, index, manager, hooks, groupHint, renaming));
+		const unread = manager.notifications.unreadCount;
+		bell.classList.toggle("has-unread", unread > 0);
+		bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";
+		const changes = current.git?.files.length ?? 0;
+		$("tab-git").dataset.count = changes > 0 ? String(Math.min(changes, 99)) : "";
+		// The badge is drawn by CSS only: say the count in the name too.
+		$("tab-git").title = changes > 0 ? `変更（${changes} 件）` : "変更";
+		if (panel === "git") git.render(current.git, current.gitFailed, current.files);
 	};
+	return { search, show, render };
 }

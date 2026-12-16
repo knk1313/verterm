@@ -21,12 +21,18 @@ import { zoomText } from "./zoom";
 
 /** Names shown in the command palette. */
 const ACTION_TITLES: Record<KeyAction, string> = {
+	newGroup: "新しいグループ",
+	closeGroup: "グループを閉じる",
+	nextGroup: "次のグループ",
+	prevGroup: "前のグループ",
+	moveGroupUp: "グループを上へ移動",
+	moveGroupDown: "グループを下へ移動",
 	newWorkspace: "新しいワークスペース",
 	closeWorkspace: "ワークスペースを閉じる",
 	nextWorkspace: "次のワークスペース",
 	prevWorkspace: "前のワークスペース",
-	moveWorkspaceUp: "ワークスペースを左へ移動",
-	moveWorkspaceDown: "ワークスペースを右へ移動",
+	moveWorkspaceLeft: "ワークスペースを左へ移動",
+	moveWorkspaceRight: "ワークスペースを右へ移動",
 	newTab: "新しいターミナル",
 	closeTab: "タブを閉じる",
 	nextTab: "次のタブ",
@@ -37,7 +43,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	focusRight: "右のペインへ移動",
 	focusUp: "上のペインへ移動",
 	focusDown: "下のペインへ移動",
-	toggleSidebar: "ターミナル一覧の表示を切り替える",
+	toggleSidebar: "グループ一覧の表示を切り替える",
 	toggleFilePanel: "ファイルパネルの表示を切り替える",
 	openFolder: "フォルダーを開く",
 	quickOpen: "ファイルを名前で開く",
@@ -67,7 +73,7 @@ async function main() {
 	let reportedUnsaved = "";
 	const reportUnsaved = () => {
 		const titles = workspaces.list.flatMap((workspace) =>
-			workspace.layout.views().flatMap((view) => (view.dirty ? [`${workspace.root.name} — ${view.path ?? view.title}`] : [])),
+			workspaces.views(workspace).flatMap((view) => (view.dirty ? [`${workspace.root.name} — ${view.path ?? view.title}`] : [])),
 		);
 		const serialized = JSON.stringify(titles);
 		if (serialized === reportedUnsaved) return;
@@ -82,7 +88,7 @@ async function main() {
 	// Starts unset: after a reload of the view, the native title may still name an old folder.
 	let reportedTitle = "";
 	const reportWindowTitle = () => {
-		const cwd = workspaces.activity(workspaces.current).cwd;
+		const cwd = workspaces.activity(workspaces.current.group).cwd;
 		const title = cwd ? `${cwd} — verTerm` : "verTerm";
 		if (title === reportedTitle) return;
 		reportedTitle = title;
@@ -110,8 +116,14 @@ async function main() {
 		closeWorkspace: () => workspaces.requestClose(current()),
 		nextWorkspace: () => workspaces.cycle(1),
 		prevWorkspace: () => workspaces.cycle(-1),
-		moveWorkspaceUp: () => workspaces.move(current(), workspaces.list.indexOf(current()) - 1),
-		moveWorkspaceDown: () => workspaces.move(current(), workspaces.list.indexOf(current()) + 1),
+		moveWorkspaceLeft: () => workspaces.move(current(), workspaces.list.indexOf(current()) - 1),
+		moveWorkspaceRight: () => workspaces.move(current(), workspaces.list.indexOf(current()) + 1),
+		newGroup: () => void workspaces.newGroup(),
+		closeGroup: () => workspaces.requestCloseGroup(current(), current().group),
+		nextGroup: () => workspaces.cycleGroup(1),
+		prevGroup: () => workspaces.cycleGroup(-1),
+		moveGroupUp: () => workspaces.moveGroup(current(), current().group, current().groups.indexOf(current().group) - 1),
+		moveGroupDown: () => workspaces.moveGroup(current(), current().group, current().groups.indexOf(current().group) + 1),
 		newTab: () => layout().newTerminal(),
 		closeTab: () => layout().closeActive(),
 		nextTab: () => layout().cycleTab(1),
@@ -176,7 +188,7 @@ async function main() {
 				apply() {
 					applyTheme(boot.config);
 					refreshShortcuts();
-					for (const workspace of workspaces.list) for (const view of workspace.layout.views()) view.configChanged?.();
+					for (const workspace of workspaces.list) for (const view of workspaces.views(workspace)) view.configChanged?.();
 					usage.redraw();
 				},
 				saved() {
@@ -214,6 +226,7 @@ async function main() {
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
 		selectWorkspace: (index) => workspaces.select(index),
+		selectGroup: (index) => workspaces.selectGroup(index),
 		selectTab: (index) => layout().selectTab(index),
 	});
 
@@ -234,7 +247,8 @@ async function main() {
 	let first = null as ReturnType<typeof workspaces.create> | null;
 	if (session) {
 		for (const saved of session.workspaces) {
-			const created = workspaces.create(saved.root, saved.layout);
+			// A session saved before groups existed has the one layout only.
+			const created = workspaces.create(saved.root, saved.layout, undefined, saved.groups?.length ? { groups: saved.groups, active: saved.activeGroup ?? 0 } : undefined);
 			first ??= created;
 		}
 		workspaces.select(session.active);

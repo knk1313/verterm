@@ -84,7 +84,8 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 			};
 		case "split": {
 			const { workspace, view } = findPane(workspaces, request.pane);
-			const added = workspace.layout.splitBeside(view, request.direction === "right" ? "row" : "column");
+			// In the group the pane is in, which need not be the one on screen.
+			const added = workspaces.groupOf(workspace, view)?.layout.splitBeside(view, request.direction === "right" ? "row" : "column");
 			if (!added || added.kind !== "terminal") throw new Error("could not split the pane");
 			const terminal = added as TerminalTab;
 			if (request.command !== null) {

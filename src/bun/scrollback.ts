@@ -44,7 +44,11 @@ export function scrollbackIds(session: SessionState | null): Set<string> {
 		}
 		for (const tab of layout.tabs) if (tab.kind === "terminal" && isScrollbackId(tab.id)) ids.add(tab.id);
 	};
-	for (const workspace of session?.workspaces ?? []) walk(workspace.layout);
+	// Every group's terminals: the one on screen is in `layout`, and again in `groups` with the rest.
+	for (const workspace of session?.workspaces ?? []) {
+		walk(workspace.layout);
+		for (const group of Array.isArray(workspace.groups) ? workspace.groups : []) if (group?.layout) walk(group.layout);
+	}
 	return ids;
 }
 

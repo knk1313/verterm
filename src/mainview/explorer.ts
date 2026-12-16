@@ -7,7 +7,7 @@ import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor, icons } from "./icons";
 import { draggingFiles, droppedItems, importDropped } from "./file-import";
-import { composing } from "./ime";
+import { nameInput } from "./name-input";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
@@ -343,11 +343,7 @@ export class Explorer {
 
 	/** Text field shown in the tree while creating or renaming. */
 	private inputRow(depth: number, initial: string, commit: (name: string) => Promise<unknown>): HTMLElement {
-		const input = h("input.tree-input", { type: "text", value: initial, spellcheck: "false" });
-		let done = false;
-		const finish = (accept: boolean) => {
-			if (done) return;
-			done = true;
+		const input = nameInput(initial, { select: "stem" }, (accept) => {
 			// Ended by Enter or Escape (not by clicking elsewhere): the field is about to go with
 			// the redraw, so the keyboard goes back to the tree rather than to nowhere.
 			const keyboard = document.activeElement === input;
@@ -366,19 +362,6 @@ export class Explorer {
 				this.render();
 				back();
 			}
-		};
-		input.addEventListener("keydown", (event) => {
-			event.stopPropagation();
-			if (composing(event)) return; // the Enter that confirms a conversion is not the name
-			if (event.key === "Enter") finish(true);
-			else if (event.key === "Escape") finish(false);
-		});
-		input.addEventListener("blur", () => finish(true));
-		// Focus once the row is in the document; select the name without its extension.
-		queueMicrotask(() => {
-			input.focus();
-			const dot = initial.lastIndexOf(".");
-			input.setSelectionRange(0, dot > 0 ? dot : initial.length);
 		});
 		return h("div.tree-row.editing", { style: `padding-left:${8 + depth * 14}px` }, h("span.tree-chevron"), input);
 	}
@@ -466,7 +449,7 @@ export class Explorer {
 			[...this.children],
 			[...this.git],
 		]);
-		const typing = this.editing && this.el.contains(document.activeElement) && this.el.querySelector(".tree-input");
+		const typing = this.editing && this.el.contains(document.activeElement) && this.el.querySelector(".name-input");
 		if (signature !== this.signature && !typing) {
 			this.signature = signature;
 			this.redraw();

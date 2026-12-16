@@ -99,8 +99,8 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
-/** A terminal's row in the left column (only the terminals of the workspace in front have one). */
-const rowOf = (terminal: TerminalTab) => document.querySelector<HTMLElement>(`#terminals .terminal-row[data-pane="${terminal.scrollbackId}"]`);
+/** The row, in the left column, of the group that holds a terminal (only the groups of the workspace in front have one). */
+const rowOf = (terminal: TerminalTab) => document.querySelector<HTMLElement>(`#groups .group-row[data-panes~="${terminal.scrollbackId}"]`);
 /** A workspace's tab in the top bar. */
 const tabOf = (workspaces: WorkspaceManager, workspace: Workspace) => document.querySelectorAll<HTMLElement>("#workspaces .workspace")[workspaces.list.indexOf(workspace)] ?? null;
 
@@ -2567,16 +2567,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The panel header has one button per kind, and no root label.
 		for (const [id, placeholder] of [["btn-new-file", "create-file"], ["btn-new-folder", "create-dir"]] as const) {
 			document.getElementById(id)!.click();
-			const input = await until(`name field for ${placeholder}`, () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+			const input = await until(`name field for ${placeholder}`, () => explorer.el.querySelector<HTMLInputElement>(".name-input"));
 			await until("the name field has the keyboard", () => document.activeElement === input);
 			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-			await until("name field closes", () => !explorer.el.querySelector(".tree-input"));
+			await until("name field closes", () => !explorer.el.querySelector(".name-input"));
 			expect(document.activeElement === explorer.el, `Escape in the name field left the keyboard on ${document.activeElement?.tagName}`);
 		}
 		expect(!document.getElementById("root-name"), "the root label is still in the panel header");
 		// Naming a new file in the tree creates it, selects it and opens it.
 		explorer.beginCreate("create-file", "");
-		const nameField = await until("name field for a new file", () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+		const nameField = await until("name field for a new file", () => explorer.el.querySelector<HTMLInputElement>(".name-input"));
 		nameField.value = "smoke-made.md";
 		nameField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 		await until("the new file opens", () => layout.activeView?.path === "smoke-made.md");
@@ -2588,7 +2588,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// F2 renames it: it stays selected under the new name, and the keyboard is back in the tree.
 		// Its open tab follows, in the same place, instead of telling that the file is gone.
 		explorer.el.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
-		const renameField = await until("name field for a rename", () => explorer.el.querySelector<HTMLInputElement>(".tree-input"));
+		const renameField = await until("name field for a rename", () => explorer.el.querySelector<HTMLInputElement>(".name-input"));
 		await until("the rename field has the keyboard", () => document.activeElement === renameField);
 		renameField.value = "smoke-made2.md";
 		renameField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -2840,7 +2840,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 		// Rebinding a shortcut: record a key, and the new chord runs the action.
 		panel.querySelector<HTMLElement>('[data-page="keys"]')!.click();
-		const key = () => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((row) => row.textContent?.includes("ターミナル一覧"))!.querySelector<HTMLElement>(".settings-key")!;
+		const key = () => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((row) => row.textContent?.includes("グループ一覧"))!.querySelector<HTMLElement>(".settings-key")!;
 		const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 		const original = [...boot.config.keys.toggleSidebar];
 		key().click();
@@ -3244,7 +3244,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		done.push("change row: Shift+Enter, focus kept over a redraw");
 
 		// Workspace tabs and terminal rows take the keyboard and keep it over a redraw.
-		for (const [selector, what] of [["#workspaces .workspace.active", "workspace tab"], ["#terminals .terminal-row", "terminal row"]] as const) {
+		for (const [selector, what] of [["#workspaces .workspace.active", "workspace tab"], ["#groups .group-row", "terminal row"]] as const) {
 			const row = document.querySelector<HTMLElement>(selector);
 			expect(row, `no ${what} (${selector})`);
 			expect(row.tabIndex === 0, `the ${what} is not focusable`);
@@ -3365,9 +3365,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			})
 			.map(({ id }) => id);
 		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
-		// The row of the terminal in front is drawn in the full text-on-accent colour, nothing thinned out.
-		first.layout.focusTerminal();
-		const activeRow = await until("the terminal in front has its row selected", () => document.querySelector<HTMLElement>(".terminal-row.active"));
+		// The row of the group on screen is drawn in the full text-on-accent colour, nothing thinned out.
+		// (Read after the redraw that follows: a row taken before it is no longer in the page, and has no colours.)
+		sidebar.render();
+		const activeRow = document.querySelector<HTMLElement>(".group-row.active");
+		expect(activeRow, "the group on screen has no selected row");
 		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
 		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
 			.filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
@@ -3378,7 +3380,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
 			})
 			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
-		expect(thinned.length === 0, `text in the selected terminal row is not full ${onAccent}: ${thinned.join(", ")}`);
+		expect(thinned.length === 0, `text in the selected group row is not full ${onAccent}: ${thinned.join(", ")}`);
 		// What is on screen, not only the formula: a link is drawn in the readable accent.
 		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
 		const probe = document.body.appendChild(document.createElement("button"));
@@ -3596,6 +3598,142 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 	});
 
+	await check("groups", async () => {
+		// A workspace holds groups: each a screen of its own (split panes, each with its tabs) and a row in
+		// the sidebar. Opening a tab or splitting a pane stays inside the group; only a new group adds a row.
+		workspaces.switchTo(first);
+		const rows = () => [...document.querySelectorAll<HTMLElement>("#groups .group-row")];
+		const drawn = (count: number) => until(`${count} group row(s)`, () => rows().length === count && first.groups.length === count);
+		const one = first.group;
+		// What is open now stays as it is: the checks after this one go on from it.
+		const kept = new Set(one.layout.views());
+		const terminalsBefore = workspaces.terminals(first).length;
+		await drawn(1);
+		const key = (code: string, text: string, extra: KeyboardEventInit = {}) =>
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: text, code, metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true, ...extra }));
+		const done: string[] = [];
+		try {
+			// ⌘T: another tab in the focused pane, not another row.
+			const tabsBefore = one.layout.tabCount;
+			key("KeyT", "t");
+			expect(one.layout.tabCount === tabsBefore + 1 && first.groups.length === 1, `a new tab gave ${one.layout.tabCount - tabsBefore} tab(s) and ${first.groups.length} group(s)`);
+			one.layout.split("row");
+			await sleep(100);
+			expect(rows().length === 1, `a new tab and a split made ${rows().length} rows`);
+			done.push("a new tab and a split stay in the group");
+
+			// ⌘N: a new group, on screen in place of the first, whose terminals keep running behind it.
+			key("KeyN", "n");
+			await drawn(2);
+			const two = first.group;
+			expect(two !== one && first.groups.indexOf(two) === 1, "the new group is not the one on screen, after the first");
+			expect(one.layout.el.hidden && !two.layout.el.hidden, "the new group's panes are not shown in place of the first's");
+			expect(two.layout.tabCount === 1 && two.layout.activeView?.kind === "terminal", "the new group does not start with one terminal");
+			expect(rows()[1]!.classList.contains("active") && !rows()[0]!.classList.contains("active"), "the row of the group on screen is not the selected one");
+			const behind = workspaces.groupTerminals(one)[0]!;
+			const mark = `group-bg-${Date.now().toString(36)}`;
+			behind.send(`echo ${mark.replace("-", "-''")}\r`);
+			await until("a terminal of the group behind still runs", () => behind.output().includes(mark));
+			done.push("a new group shows in place of the first, which keeps running");
+
+			// Its row: pressing it shows the group; the number keys and ⌃⌘↑ / ⌃⌘↓ do too.
+			rows()[0]!.click();
+			expect(first.group === one && !one.layout.el.hidden && two.layout.el.hidden, "pressing a row did not show its group");
+			key("Digit2", "2");
+			expect(first.group === two, "the number key did not select the second group");
+			const arrow = (name: "ArrowUp" | "ArrowDown", move = false) =>
+				window.dispatchEvent(new KeyboardEvent("keydown", { key: name, code: name, ctrlKey: true, metaKey: isMac, shiftKey: isMac ? move : true, bubbles: true, cancelable: true }));
+			arrow("ArrowUp");
+			expect(first.group === one, "the shortcut did not go to the previous group");
+			arrow("ArrowDown");
+			expect(first.group === two, "the shortcut did not go to the next group");
+			done.push("row, number key and ⌃⌘↑↓ switch groups");
+
+			// A name of the user's own: a double click on the row, typed, Enter. Esc leaves it as it was; an empty one goes back to the tab's name.
+			const named = async (text: string, end: "Enter" | "Escape") => {
+				rows()[1]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+				const input = await until("the name can be typed in the row", () => document.querySelector<HTMLInputElement>("#groups .name-input"));
+				expect(document.activeElement === input, "the box for the name does not have the keyboard");
+				const height = rows()[1]!.getBoundingClientRect().height;
+				expect(Math.round(height) === Math.round(rows()[0]!.getBoundingClientRect().height), `the row being named is ${Math.round(height)}px tall, the other ${Math.round(rows()[0]!.getBoundingClientRect().height)}px`);
+				input.value = text;
+				// Windows/Linux: Ctrl+Shift+arrow in a field extends the selection; it is not the group switch there.
+				if (!isMac) {
+					const front = first.group;
+					input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+					expect(first.group === front && document.querySelector("#groups .name-input") === input, "Ctrl+Shift+↑ typed in the name switched groups");
+				}
+				// A redraw while typing (a terminal reports something) leaves the box alone.
+				sidebar.render();
+				expect(document.querySelector("#groups .name-input") === input && input.value === text, "a redraw took the name being typed away");
+				input.dispatchEvent(new KeyboardEvent("keydown", { key: end, bubbles: true, cancelable: true }));
+				await until("the box is gone", () => !document.querySelector("#groups .name-input"));
+				// Ended from the keyboard: it is on the row again, not nowhere.
+				expect(document.activeElement === rows()[1], `after ${end} the keyboard is on ${(document.activeElement as HTMLElement | null)?.className || document.activeElement?.tagName}`);
+			};
+			await named("レビュー", "Enter");
+			expect(two.name === "レビュー" && rows()[1]!.querySelector(".group-row-name")?.textContent === "レビュー", `the group is named ${JSON.stringify(two.name)}, its row says "${rows()[1]!.textContent}"`);
+			await named("ちがう名前", "Escape");
+			expect(two.name === "レビュー", `Esc changed the name to ${JSON.stringify(two.name)}`);
+			done.push("named by a double click, Esc keeps the old name");
+
+			// Reordered by dragging a row, and saved with the session: every group, its name, and which was on screen.
+			const from = rows()[1]!.getBoundingClientRect();
+			const onto = rows()[0]!.getBoundingClientRect();
+			rows()[1]!.dispatchEvent(pointer("mousedown", from.left + 40, from.top + 10));
+			window.dispatchEvent(pointer("mousemove", from.left + 40, from.top - 20));
+			window.dispatchEvent(pointer("mousemove", onto.left + 40, onto.top + 4));
+			const line = document.querySelector<HTMLElement>(".drag-marker:not([hidden])")?.getBoundingClientRect();
+			expect(line && line.height <= 3 && Math.abs(line.top - onto.top) < 8, "dragging a group row shows no line above the first row");
+			window.dispatchEvent(pointer("mouseup", onto.left + 40, onto.top + 4));
+			rows()[0]?.dispatchEvent(pointer("click", onto.left + 40, onto.top + 4)); // the click that ends the drag
+			expect(first.groups[0] === two && first.group === two, `dropping the second row above the first gave ${first.groups.indexOf(two)}, with group ${first.groups.indexOf(first.group)} on screen`);
+			await sleep(50);
+			const saved = workspaces.snapshot()[workspaces.list.indexOf(first)]!;
+			expect(saved.groups?.length === 2 && saved.groups[0]!.name === "レビュー" && saved.groups[1]!.name === null && saved.activeGroup === 0, `the session keeps ${JSON.stringify(saved.groups?.map((group) => group.name))}, on screen ${saved.activeGroup}`);
+			expect(JSON.stringify(saved.layout) === JSON.stringify(saved.groups[0]!.layout), "the session's own layout is not the group on screen");
+			if (isMac) {
+				arrow("ArrowDown", true);
+				expect(first.groups[1] === two, "the shortcut did not move the group down");
+			} else workspaces.moveGroup(first, two, 1);
+			done.push("reordered by dragging, saved with the session");
+
+			// A notice from a group behind: its tab is marked in the bar's count, and jumping to it shows the group.
+			workspaces.switchGroup(first, one);
+			workspaces.notice(first, two.layout.activeView!, "", "group-notice");
+			await until("the row of the group behind shows the notice", () => rows()[1]?.querySelector(".group-row-detail.notice")?.textContent?.includes("group-notice"));
+			expect(workspaces.notifications.jumpToUnread() && first.group === two, "jumping to the notice did not show its group");
+			done.push("a notice from a group behind leads to it");
+
+			// Reopened as saved: a workspace made from that session has both groups again.
+			const again = workspaces.create(boot.root, undefined, undefined, { groups: saved.groups!.map((group) => ({ name: group.name, layout: group.layout })), active: saved.activeGroup! }).workspace;
+			try {
+				expect(again.groups.length === 2 && again.groups[0]!.name === "レビュー" && again.group === again.groups[0], `restored ${again.groups.length} group(s), named ${JSON.stringify(again.groups.map((group) => group.name))}`);
+				expect(again.groups.every((group) => group.layout.tabCount >= 1), "a restored group has no tab");
+				expect(again.groups.filter((group) => !group.layout.el.hidden).length === 1, "more than one group of the restored workspace is on screen");
+			} finally {
+				workspaces.close(again);
+				workspaces.switchTo(first);
+			}
+			done.push("restored from a saved session");
+
+			// Closed by the button of its row (⌘⇧W does the same): the one beside it takes the screen.
+			workspaces.switchGroup(first, two);
+			rows()[first.groups.indexOf(two)]!.querySelector<HTMLElement>(".group-row-close")!.click();
+			if (first.groups.includes(two)) rows()[first.groups.indexOf(two)]!.querySelector<HTMLElement>(".group-row-close")!.click(); // a shell still starting counts as running: asked twice
+			await drawn(1);
+			expect(first.group === one && !one.layout.el.hidden, "closing the group on screen did not show the one beside it");
+			expect(!document.body.contains(two.layout.el), "the closed group's panes are still in the page");
+			done.push("closed by its row's button");
+		} finally {
+			for (const group of [...first.groups]) if (group !== one) workspaces.closeGroup(first, group);
+			workspaces.switchGroup(first, one);
+			for (const view of one.layout.views()) if (!kept.has(view)) one.layout.closeView(view);
+			await until("the first group is as it was", () => workspaces.terminals(first).length === terminalsBefore && first.groups.length === 1, 10_000).catch(() => {});
+		}
+		return done.join("; ");
+	});
+
 	await check("workspace-order", async () => {
 		expect(second, "no second workspace");
 		const original = [...workspaces.list];
@@ -3735,11 +3873,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// before the terminal's next real report replaces what was put in.
 			const full = second.workspace;
 			const shell = second.terminal;
-			const before = { status: shell.status, root: full.root };
+			const before = { status: shell.status, root: full.root, name: full.group.name };
 			const long = (text: string) => text.repeat(12);
 			let sizes: Set<string>;
 			try {
 				full.root = { ...full.root, name: long("a-very-long-folder-name-"), branch: long("feat/a-very-long-branch-") };
+				full.group.name = long("とても長いグループの名前 ");
 				shell.status = {
 					cwd: long("/a/long/folder"),
 					cwdPath: full.root.path,
@@ -3755,17 +3894,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				sidebar.render();
 				const fullRow = rowOf(shell);
 				expect(fullRow, "the terminal given much to show has no row");
-				expect(fullRow.querySelector(".terminal-row-detail.asking") && fullRow.querySelectorAll(".chip").length === 8, "the row was not drawn with what the terminal was given to show");
+				expect(fullRow.querySelector(".group-row-detail.asking") && fullRow.querySelectorAll(".chip").length === 8, "the row was not drawn with what the terminal was given to show");
 				expect(tabOf(workspaces, full)?.querySelector(".workspace-badge")?.textContent === "待ち 1", "the tab was not drawn with its waiting count");
 				const box = (el: Element) => el.getBoundingClientRect();
 				const rowHeights = new Set([Math.round(box(fullRow).height)]);
 				// Where the state ends and the lines begin does not move with their length either.
-				const stateEnds = new Set([Math.round(box(fullRow).right - box(fullRow.querySelector(".terminal-row-state")!).right)]);
+				const stateEnds = new Set([Math.round(box(fullRow).right - box(fullRow.querySelector(".group-row-state")!).right)]);
 				workspaces.switchTo(workspaces.list.find((each) => each !== full)!);
 				sidebar.render();
-				for (const row of document.querySelectorAll("#terminals .terminal-row")) {
+				for (const row of document.querySelectorAll("#groups .group-row")) {
 					rowHeights.add(Math.round(box(row).height));
-					stateEnds.add(Math.round(box(row).right - box(row.querySelector(".terminal-row-state")!).right));
+					stateEnds.add(Math.round(box(row).right - box(row.querySelector(".group-row-state")!).right));
 				}
 				expect(rowHeights.size === 1, `a terminal row with much to show and one with little differ in height: ${[...rowHeights].join(", ")}px`);
 				expect(stateEnds.size === 1, `the state does not end at the same place in every terminal row: ${[...stateEnds].join(", ")}px from the right`);
@@ -3777,22 +3916,35 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			} finally {
 				shell.status = before.status;
 				full.root = before.root;
+				full.group.name = before.name;
 				workspaces.switchTo(last);
 				sidebar.render();
 			}
 
 
-			// The keyboard moves the current workspace: ↓ towards the end of the strip, ↑ towards its start (⌃⌘↑ / ⌃⌘↓; Ctrl+Shift+↑ / ↓ elsewhere).
+			// The keyboard: ⌃⌘→ / ⌃⌘← go to the next and the previous workspace (Ctrl+Shift+→ / ← elsewhere),
+			// and with ⇧ they move the one in front along the strip.
 			workspaces.switchTo(last);
-			const arrow = (key: "ArrowUp" | "ArrowDown") =>
-				window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, ctrlKey: true, metaKey: isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
-			arrow("ArrowDown");
-			expect(workspaces.list[1] === last, `the shortcut did not move the workspace right: order ${order()}`);
-			arrow("ArrowUp");
-			arrow("ArrowUp"); // already the first: stays there
-			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back left: order ${order()}`);
-			await rendered("tabs follow the shortcut");
-			return `dragged the last of ${original.length} workspaces to the front (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the strip scrolls at its end and says how many tabs it hides, every tab is ${[...sizes][0]}, the shortcuts moved it right and back`;
+			const arrow = (key: "ArrowLeft" | "ArrowRight", move = false) =>
+				window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, ctrlKey: true, metaKey: isMac, shiftKey: isMac ? move : true, bubbles: true, cancelable: true }));
+			arrow("ArrowRight");
+			expect(workspaces.current === workspaces.list[1], `the shortcut did not go to the next workspace (now at ${workspaces.list.indexOf(workspaces.current)})`);
+			arrow("ArrowLeft");
+			expect(workspaces.current === last, `the shortcut did not go back to the previous workspace (now at ${workspaces.list.indexOf(workspaces.current)})`);
+			if (isMac) {
+				arrow("ArrowRight", true);
+				expect(workspaces.list[1] === last, `the shortcut did not move the workspace right: order ${order()}`);
+				arrow("ArrowLeft", true);
+				arrow("ArrowLeft", true); // already the first: stays there
+			} else {
+				// Ctrl+Shift+Alt+arrows are the moves between panes there (docs/platforms.md): no key moves a workspace by default.
+				workspaces.move(last, 1);
+				expect(workspaces.list[1] === last, `the workspace did not move right: order ${order()}`);
+				workspaces.move(last, 0);
+			}
+			expect(workspaces.list[0] === last, `the workspace did not move back left: order ${order()}`);
+			await rendered("tabs follow the move");
+			return `dragged the last of ${original.length} workspaces to the front (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the strip scrolls at its end and says how many tabs it hides, every tab is ${[...sizes][0]}, the shortcuts went to the next workspace and back${isMac ? " and moved it right and back" : ""}`;
 		} finally {
 			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
 			workspaces.switchTo(active);
@@ -3817,7 +3969,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const state = shell.status?.agentState;
 		expect(state?.agent === "claude" && state.state === "waiting", `malformed reports changed the state to ${JSON.stringify(state)}`);
 		const row = await until("the terminal's row shows the state", () => {
-			const text = rowOf(shell)?.querySelector(".terminal-row-title")?.textContent ?? "";
+			const text = rowOf(shell)?.querySelector(".group-row-title")?.textContent ?? "";
 			return text.includes("Claude") && text.includes("入力待ち") ? text : null;
 		});
 		expect(tabOf(workspaces, second.workspace)?.querySelector(".workspace-badge")?.textContent === "待ち 1", `the workspace's tab does not count the terminal waiting: "${tabOf(workspaces, second.workspace)?.textContent}"`);
@@ -3838,14 +3990,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			`printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/${file}"; sleep 3\r`;
 		const line = (wanted: string) =>
 			until(`the terminal's row shows "${wanted}"`, () => {
-				const text = rowOf(shell)?.querySelector(".terminal-row-detail")?.textContent ?? "";
+				const text = rowOf(shell)?.querySelector(".group-row-detail")?.textContent ?? "";
 				return text.includes(wanted) ? text : null;
 			});
 		const prompt = () => until("back at the prompt", () => (shell.status?.agentState === null ? true : null), 12_000);
 		shell.send(report("waiting", "waiting.jsonl"));
 		const asking = await line("Bash(npm test) の実行を許可しますか");
-		expect(rowOf(shell)?.querySelector(".terminal-row-detail.asking"), "the permission request is not marked as asking");
-		await shot("terminal-row-asking");
+		expect(rowOf(shell)?.querySelector(".group-row-detail.asking"), "the permission request is not marked as asking");
+		await shot("group-row-asking");
 		await prompt();
 		shell.send(report("done", "done.jsonl"));
 		const said = await line("テストはすべて通りました");
@@ -3853,7 +4005,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// "waiting" with nothing left to allow (Claude Code says so after sitting idle): its words, not a request.
 		shell.send(report("waiting", "done.jsonl"));
 		await line("テストはすべて通りました");
-		expect(!rowOf(shell)?.querySelector(".terminal-row-detail.asking"), "an idle session is shown as asking");
+		expect(!rowOf(shell)?.querySelector(".group-row-detail.asking"), "an idle session is shown as asking");
 		await prompt();
 		// A .jsonl outside Claude Code's projects folder, directly or through a link inside it, is not read:
 		// the state shows, without a line.
@@ -3862,7 +4014,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("the state arrives", () => (shell.status?.agentState?.state === "waiting" ? true : null));
 			await sleep(1500);
 			// The row keeps its two lines for it, empty (or with the notice that the agent waits): never the transcript's words.
-			const words = rowOf(shell)?.querySelector(".terminal-row-detail");
+			const words = rowOf(shell)?.querySelector(".group-row-detail");
 			expect(words && !words.matches(".asking") && ["", "Claude が入力を待っています"].includes(words.textContent ?? ""), `a transcript outside the projects folder was read (${path}): "${words?.textContent}"`);
 			await prompt();
 		}
@@ -3975,13 +4127,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(petNameB !== petNameA, "panes A and B share one pet file");
 				petNames.push(petNameB);
 			}
-			// In front, each pane has a row of its own with its own state, and the tab counts the one waiting: the shot shows them.
+			// In front, the two panes are one group with one row: it leads with the most pressing of their states
+			// (pane B waiting, over pane A done), and the workspace's tab counts the one waiting. The shot shows them.
 			workspaces.notifications.forget((each) => each.owner === workspace);
 			workspaces.switchTo(workspace);
-			await until("each pane's row shows its own state", () => {
-				const titleOf = (pane: TerminalTab) => rowOf(pane)?.querySelector(".terminal-row-title")?.textContent ?? "";
-				if (!titleOf(paneA).includes("Codex") || !titleOf(paneA).includes("完了")) return false;
-				return python === "no" || (titleOf(paneB).includes("入力待ち") && tabOf(workspaces, workspace)?.querySelector(".workspace-badge")?.textContent === "待ち 1");
+			await until("the group's row leads with the most pressing state", () => {
+				const title = rowOf(paneA)?.querySelector(".group-row-title")?.textContent ?? "";
+				if (rowOf(paneA) !== rowOf(paneB)) return false;
+				if (python === "no") return title.includes("Codex · 完了");
+				return title.includes("Codex · 入力待ち") && tabOf(workspaces, workspace)?.querySelector(".workspace-badge")?.textContent === "待ち 1";
 			});
 			await shot("sidebar-codex");
 			workspaces.switchTo(first);
@@ -4774,12 +4928,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Workspace tabs are all one size and terminal rows all one height, however much each has to show.
 			const tabSizes = new Set([...document.querySelectorAll("#workspaces .workspace")].map((el) => `${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
 			if (tabSizes.size > 1) note(`workspace tabs differ in size: ${[...tabSizes].join(", ")}`);
-			const rowHeights = new Set([...document.querySelectorAll("#terminals .terminal-row")].map((el) => Math.round(el.getBoundingClientRect().height)));
+			const rowHeights = new Set([...document.querySelectorAll("#groups .group-row")].map((el) => Math.round(el.getBoundingClientRect().height)));
 			if (rowHeights.size > 1) note(`terminal rows differ in height: ${[...rowHeights].join(", ")}px`);
 			const barBox = document.getElementById("workspace-bar")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#workspace-bar > *")) inside(el, barBox, `top bar ${el.className || el.id}`);
 			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
-			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .terminal-row, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .group-row, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
 			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#filepanel .files-head, #filepanel .files-head > *")) inside(el, panelBox, `file panel ${el.className || el.id}`);
 			for (const pane of first.layout.el.querySelectorAll<HTMLElement>(".pane")) {
