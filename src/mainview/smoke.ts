@@ -3830,7 +3830,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await sleep(1500);
 			// The row keeps its two lines for it, empty (or with the notice that the agent waits): never the transcript's words.
 			const words = rowOf(shell)?.querySelector(".terminal-row-detail");
-			expect(words && !words.matches(".asking") && !words.textContent?.includes("npm test"), `a transcript outside the projects folder was read (${path}): "${words?.textContent}"`);
+			expect(words && !words.matches(".asking") && ["", "Claude が入力を待っています"].includes(words.textContent ?? ""), `a transcript outside the projects folder was read (${path}): "${words?.textContent}"`);
 			await prompt();
 		}
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
