@@ -45,7 +45,7 @@ export interface TerminalSocketData {
 	startDelayMs: number;
 	/** What the view sent before the shell was started (typing, a resize): replayed to it once it is. */
 	early: string[];
-	/** The shell has exited: the socket is closed once the output still waiting (and the "exit" message) has gone out. */
+	/** The shell has exited: nothing takes keys or a size now; the view closes the socket once it has taken "exit". */
 	exiting: boolean;
 }
 
@@ -250,8 +250,6 @@ export function terminalSocketHandler(
 			const notice = JSON.stringify({ type: "dropped", bytes: data.droppedBytes } satisfies TerminalServerMessage);
 			if (sent(socket, notice)) data.droppedBytes = 0;
 		}
-		// The shell is gone and everything it wrote has gone out: now the view may be told the end.
-		if (data.exiting && data.backlog.length === 0 && data.droppedBytes === 0 && !data.closed) socket.close();
 	};
 	const deliver = (socket: Socket, frame: string | Uint8Array) => {
 		const { data } = socket;
@@ -513,14 +511,12 @@ export function terminalSocketHandler(
 						pets?.end(terminal.petKey);
 						untrack(socket);
 					}
-					// Not closed at once: output still waiting for a slow view (a long `cat` just before `exit`)
-					// would be thrown away with it, and so would the "exit" message behind it, leaving a tab that
-					// says the connection broke. flush() closes the socket once it has all gone.
+					// Not closed here, nor once the output still waiting for a slow view (a long `cat` just before
+					// `exit`) has gone out: the view closes the socket when it takes "exit". Closed from this side
+					// right after the last frames, WebKit (macOS) lost some of them and the "exit" behind them, leaving
+					// a tab that stayed open (seen on CI when the output went out from a message's handler).
 					send(socket, { type: "exit", code });
-					// Only now, with "exit" sent or queued: a flush inside send() must not close the socket before it.
-					// (All of this runs at once: no input is taken in between.)
 					socket.data.exiting = true;
-					flush(socket);
 					// A view that stopped reading (#83) would keep the socket, and its backlog, forever.
 					setTimeout(() => {
 						if (!socket.data.closed) socket.close();
