@@ -1,5 +1,7 @@
-// cmux-style workspaces: each one is a folder with its own pane layout, file
-// tree and row in the sidebar. Terminals of hidden workspaces keep running.
+// Workspaces: each one is a folder with its own file tree and tab in the top
+// bar. A workspace holds one or more groups: a group is one screen (its own
+// split panes and their tabs) with a row in the sidebar, and the workspace
+// shows one of them at a time. Terminals of hidden groups and workspaces keep running.
 
 import type {
 	ClientBootstrap,
@@ -19,17 +21,29 @@ import { agentTitle, sameJson } from "../shared/config";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { approvalBar, specFromLayout } from "./folder-layout";
-import { PaneLayout, type TabView } from "./layout";
+import { PaneLayout, type PaneGitInfo, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
+/** One screen of a workspace: its own split panes and their tabs. */
+export interface Group {
+	layout: PaneLayout;
+	/** The name the user gave it; null: it is named after the tab in front. */
+	name: string | null;
+}
+
 export interface Workspace {
 	root: RootInfo;
 	files: RootApi;
-	layout: PaneLayout;
+	/** The workspace's screens, in the sidebar's order. Never empty. */
+	groups: Group[];
+	/** The group on screen while the workspace is in front. */
+	group: Group;
+	/** The layout of that group. */
+	readonly layout: PaneLayout;
 	explorer: Explorer;
 	/** Changed files, refreshed by the watcher. null = not loaded yet (or the last read failed). */
 	git: GitStatus | null;
@@ -45,11 +59,13 @@ export interface OpenedFile {
 	loaded: Promise<void>;
 }
 
-/** What the sidebar shows about a workspace's terminals. */
+/** What the sidebar shows about a group's terminals. */
 export interface WorkspaceActivity {
+	/** The directory as shown (with ~), and its full path for the tooltip. */
 	cwd: string | null;
+	cwdPath: string | null;
 	agent: string | null;
-	/** What an agent reported through its hooks; the most urgent one across the workspace's terminals. */
+	/** What an agent reported through its hooks; the most urgent one across the group's terminals. */
 	agentState: AgentState | null;
 	process: string | null;
 	busy: boolean;
@@ -72,8 +88,10 @@ export class WorkspaceManager {
 	private revealedIn: Workspace | null = null;
 	private revealedPath: string | null = null;
 	private notifyQueued = false;
-	/** Workspaces whose close was refused with a warning a moment ago: closing them again goes through. */
-	private closeWarned = new Set<Workspace>();
+	/** Workspaces and groups whose close was refused with a warning a moment ago: closing them again goes through. */
+	private closeWarned = new Set<Workspace | Group>();
+	/** The terminal made last (see create). */
+	private lastTerminal: TerminalTab | null = null;
 	/** The last agent state each terminal reported (see noticeAgentState). */
 	private agentStates = new WeakMap<TerminalTab, Pick<AgentState, "state" | "since"> | null>();
 
@@ -90,7 +108,10 @@ export class WorkspaceManager {
 			isVisible: (owner, view) => owner === this.active && owner.layout.visibleViews().includes(view),
 			reveal: (owner, view) => {
 				this.switchTo(owner);
-				owner.layout.revealView(view);
+				const group = this.groupOf(owner, view);
+				if (!group) return;
+				this.switchGroup(owner, group);
+				group.layout.revealView(view);
 			},
 			ownerName: (owner) => owner.root.name,
 			onChange: () => this.notify(),
@@ -106,17 +127,26 @@ export class WorkspaceManager {
 
 	/**
 	 * Open a workspace on `root` (default: same folder as the current one).
-	 * It starts with one terminal, or with `saved` tabs and splits from a previous run.
-	 * With `folder` (the folder's own layout, as `saved`), its terminals run their commands
-	 * once allowed (see startCommands).
+	 * It starts with one group holding one terminal, or with `saved` tabs and splits from a previous run
+	 * (`session`: every group it had then). With `folder` (the folder's own layout, as `saved`), its
+	 * terminals run their commands once allowed (see startCommands).
 	 */
-	create(root: RootInfo = this.current.root, saved?: LayoutState, folder?: FolderLayoutInfo): { workspace: Workspace; terminal: TerminalTab } {
+	create(
+		root: RootInfo = this.current.root,
+		saved?: LayoutState,
+		folder?: FolderLayoutInfo,
+		session?: { groups: { name: string | null; layout: LayoutState }[]; active: number },
+	): { workspace: Workspace; terminal: TerminalTab } {
 		const files = api.forRoot(root.id);
 		this.rootPaths.set(root.id, root.path);
-		let lastTerminal!: TerminalTab;
 		const workspace: Workspace = {
 			root,
 			files,
+			groups: [],
+			group: null as unknown as Group, // set just below
+			get layout() {
+				return this.group.layout;
+			},
 			git: null,
 			gitFailed: false,
 			pullRequest: null,
@@ -131,26 +161,157 @@ export class WorkspaceManager {
 					moved: (files, from, to) => this.followMove(files, from, to),
 				},
 			),
+		};
+		workspace.group = this.addGroup(workspace, session?.groups[0]?.name ?? null);
+		const at = this.active ? this.list.indexOf(this.active) + 1 : this.list.length;
+		this.list.splice(at, 0, workspace);
+		workspace.explorer.refresh().catch(console.error);
+		this.switchTo(workspace);
+		this.lastTerminal = null;
+		// Each group is filled while it is the one on screen, as a workspace is.
+		const fill = (group: Group, layout: LayoutState | undefined) => {
+			const restored = layout ? group.layout.restore(layout, (tab) => this.restoreTab(workspace, group, tab, !!folder)) : false;
+			if (!restored) group.layout.newTerminal();
+			return restored;
+		};
+		const restored = fill(workspace.group, session ? session.groups[0]?.layout : saved);
+		const terminal = this.lastTerminal;
+		for (const more of session?.groups.slice(1) ?? []) {
+			const group = this.addGroup(workspace, more.name);
+			this.switchGroup(workspace, group);
+			fill(group, more.layout);
+		}
+		if (session) this.switchGroup(workspace, workspace.groups[Math.min(Math.max(session.active, 0), workspace.groups.length - 1)]!);
+		if (folder && restored) this.startCommands(workspace, folder);
+		return { workspace, terminal: terminal! };
+	}
+
+	/** A new, empty group of `workspace` at `at` (default: last), not shown yet. */
+	private addGroup(workspace: Workspace, name: string | null = null, at = workspace.groups.length): Group {
+		const group: Group = {
+			name,
 			layout: new PaneLayout({
-				createTerminal: () => {
-					lastTerminal = this.createTerminal(workspace);
-					return lastTerminal;
-				},
-				createBrowser: () => createBrowserTab("about:blank", this.viewerContext(workspace)),
+				createTerminal: () => this.createTerminal(workspace, group),
+				createBrowser: () => createBrowserTab("about:blank", this.viewerContext(workspace, group)),
 				onChange: () => this.notify(),
 				// A closed tab's notices can no longer be read by looking at it.
 				onViewClosed: (view) => this.notifications.forget((notice) => notice.view === view),
 			}),
 		};
-		const at = this.active ? this.list.indexOf(this.active) + 1 : this.list.length;
-		this.list.splice(at, 0, workspace);
-		this.stage.append(workspace.layout.el);
-		workspace.explorer.refresh().catch(console.error);
-		this.switchTo(workspace);
-		const restored = saved ? workspace.layout.restore(saved, (tab) => this.restoreTab(workspace, tab, !!folder)) : false;
-		if (!restored) workspace.layout.newTerminal();
-		if (folder && restored) this.startCommands(workspace, folder);
-		return { workspace, terminal: lastTerminal };
+		workspace.groups.splice(at, 0, group);
+		group.layout.el.hidden = true;
+		this.stage.append(group.layout.el);
+		group.layout.setGitInfo(gitInfo(workspace.git));
+		return group;
+	}
+
+	/** Whether `group` is what the window shows now. */
+	private shows(workspace: Workspace, group: Group): boolean {
+		return workspace === this.active && workspace.group === group;
+	}
+
+	/** The group of `workspace` that holds `view`, if any. */
+	groupOf(workspace: Workspace, view: TabView): Group | null {
+		return workspace.groups.find((group) => group.layout.views().includes(view)) ?? null;
+	}
+
+	/** Every tab of the workspace, in all its groups. */
+	views(workspace: Workspace): TabView[] {
+		return workspace.groups.flatMap((group) => group.layout.views());
+	}
+
+	/** Open another group in the workspace, after the one on screen, with one terminal, and show it. */
+	newGroup(workspace: Workspace = this.current): Group {
+		const group = this.addGroup(workspace, null, workspace.groups.indexOf(workspace.group) + 1);
+		this.switchGroup(workspace, group);
+		group.layout.newTerminal();
+		return group;
+	}
+
+	/** Show `group` in its workspace (on screen at once if the workspace is in front). */
+	switchGroup(workspace: Workspace, group: Group) {
+		if (!workspace.groups.includes(group)) return;
+		const front = workspace === this.active;
+		if (workspace.group !== group) {
+			if (front) workspace.group.layout.hide();
+			workspace.group = group;
+		}
+		if (front) {
+			for (const each of workspace.groups) each.layout.el.hidden = each !== group;
+			group.layout.show();
+		}
+		// The workspace's folder is where the shell of the group on screen is: this group's may be elsewhere (another worktree).
+		const status = this.primaryTerminal(group)?.status;
+		if (status) this.followShell(workspace, status);
+		this.notify();
+	}
+
+	/** Select a group of the current workspace by position; indexes past the end select the last. */
+	selectGroup(index: number) {
+		const workspace = this.current;
+		this.switchGroup(workspace, workspace.groups[Math.min(index, workspace.groups.length - 1)]!);
+	}
+
+	cycleGroup(delta: number) {
+		const { groups, group } = this.current;
+		this.switchGroup(this.current, groups[(groups.indexOf(group) + delta + groups.length) % groups.length]!);
+	}
+
+	/** Put a group at `index` in the sidebar's order (as it is without it). */
+	moveGroup(workspace: Workspace, group: Group, index: number) {
+		const from = workspace.groups.indexOf(group);
+		if (from < 0) return;
+		const to = Math.max(0, Math.min(index, workspace.groups.length - 1));
+		if (to === from) return;
+		workspace.groups.splice(from, 1);
+		workspace.groups.splice(to, 0, group);
+		this.notify();
+	}
+
+	/** Give a group a name of the user's own; an empty one goes back to the name of the tab in front. */
+	renameGroup(group: Group, name: string) {
+		group.name = name.trim() || null;
+		this.notify();
+	}
+
+	/**
+	 * Close a group as the user asked to (its row's button, the shortcut): as for a workspace, a tab
+	 * with unsaved edits or a running command makes the first request only warn. The last group of a
+	 * workspace takes the workspace with it.
+	 */
+	requestCloseGroup(workspace: Workspace, group: Group) {
+		if (workspace.groups.length === 1) return this.requestClose(workspace);
+		const warnings = group.layout.closeWarnings();
+		if (warnings.length > 0 && !this.closeWarned.has(group)) {
+			this.closeWarned.add(group);
+			setTimeout(() => this.closeWarned.delete(group), 4000);
+			toast(warnings.length === 1 ? warnings[0]! : `このグループに、未保存の変更か実行中のコマンドがあるタブが ${warnings.length} 件あります。もう一度閉じると、まとめて閉じます。`);
+			return;
+		}
+		this.closeGroup(workspace, group);
+	}
+
+	/** Close a group and everything in it, without asking. */
+	closeGroup(workspace: Workspace, group: Group) {
+		this.closeWarned.delete(group);
+		const index = workspace.groups.indexOf(group);
+		if (index < 0) return;
+		if (workspace.groups.length === 1) return this.close(workspace);
+		const wasShown = workspace.group === group;
+		// Hidden first, while its views are still whole.
+		if (this.shows(workspace, group)) group.layout.hide();
+		workspace.groups.splice(index, 1);
+		const closed = new Set(group.layout.views());
+		group.layout.dispose();
+		this.notifications.forget((notice) => closed.has(notice.view));
+		if (wasShown) {
+			workspace.group = workspace.groups[Math.max(0, index - 1)]!;
+			if (workspace === this.active) {
+				for (const each of workspace.groups) each.layout.el.hidden = each !== workspace.group;
+				workspace.group.layout.show();
+			}
+		}
+		this.notify();
 	}
 
 	/**
@@ -160,6 +321,7 @@ export class WorkspaceManager {
 	 * remembered until the file changes.
 	 */
 	private startCommands(workspace: Workspace, folder: FolderLayoutInfo) {
+		// The layout was restored into the group on screen.
 		const terminals = workspace.layout
 			.views()
 			.filter((view): view is TerminalTab => view.kind === "terminal" && !!(view as TerminalTab).startCommand);
@@ -177,7 +339,9 @@ export class WorkspaceManager {
 	 */
 	private askToRun(workspace: Workspace, view: TerminalTab, folder: FolderLayoutInfo, run: () => void) {
 		// In front, so the card is seen (a pane opens on its first tab, which may have no command).
-		workspace.layout.revealView(view);
+		const group = this.groupOf(workspace, view);
+		if (group) this.switchGroup(workspace, group);
+		group?.layout.revealView(view);
 		approvalBar(view.el, folder.repoCommands, {
 			run: () => {
 				if (!folder.hash) return;
@@ -197,7 +361,7 @@ export class WorkspaceManager {
 	runFolderCommand(workspace: Workspace, command: FolderCommand, folder: FolderLayoutInfo) {
 		// Not the tab's start command: a palette run is not part of the layout, and saving it would
 		// add a tab that runs it again on every open.
-		const view = this.createTerminal(workspace, null, null, null);
+		const view = this.createTerminal(workspace, workspace.group, null, null, null);
 		workspace.layout.open(view);
 		if (command.source === "personal" || folder.trusted) runIn(view, command.command);
 		else this.askToRun(workspace, view, folder, () => runIn(view, command.command));
@@ -210,7 +374,7 @@ export class WorkspaceManager {
 	}
 
 	/**
-	 * Write the workspace's terminals (their split, folders and layout commands) as its folder's
+	 * Write the terminals of the workspace's group on screen (their split, folders and layout commands) as its folder's
 	 * layout. A command goes with its terminal only if it ran there: one left unapproved would
 	 * otherwise run without a question from the user's own layout.
 	 */
@@ -240,7 +404,7 @@ export class WorkspaceManager {
 	 * and a second one within a few seconds closes it anyway, as for tabs.
 	 */
 	requestClose(workspace: Workspace) {
-		const warnings = workspace.layout.closeWarnings();
+		const warnings = workspace.groups.flatMap((group) => group.layout.closeWarnings());
 		if (warnings.length > 0 && !this.closeWarned.has(workspace)) {
 			this.closeWarned.add(workspace);
 			setTimeout(() => this.closeWarned.delete(workspace), 4000);
@@ -263,7 +427,7 @@ export class WorkspaceManager {
 		// Hidden first, while its views are still whole (switchTo would otherwise hide a layout already disposed).
 		const wasActive = workspace === this.active;
 		if (wasActive) workspace.layout.hide();
-		workspace.layout.dispose();
+		for (const group of workspace.groups) group.layout.dispose();
 		this.notifications.forget((notice) => notice.owner === workspace);
 		if (this.list.length === 0) {
 			this.active = null;
@@ -279,7 +443,7 @@ export class WorkspaceManager {
 	switchTo(workspace: Workspace) {
 		if (this.active && this.active !== workspace) this.active.layout.hide();
 		this.active = workspace;
-		for (const each of this.list) each.layout.el.hidden = each !== workspace;
+		for (const each of this.list) for (const group of each.groups) group.layout.el.hidden = each !== workspace || group !== each.group;
 		this.treeHost.replaceChildren(workspace.explorer.el);
 		workspace.layout.show();
 		this.notify();
@@ -345,7 +509,7 @@ export class WorkspaceManager {
 			jump(existing);
 			return { view: existing, loaded: Promise.resolve() };
 		}
-		const { view, loaded } = this.createFileView(workspace, path, files);
+		const { view, loaded } = this.createFileView(workspace, workspace.group, path, files);
 		this.place(workspace, view);
 		void loaded.then(() => {
 			jump(view);
@@ -376,15 +540,17 @@ export class WorkspaceManager {
 	 * with what follows `from` in their path. Compared as absolute paths: a tab keeps the folder it
 	 * was opened from, which may be another than the tree's now (the workspace followed a `cd`).
 	 */
-	private openUnder(files: RootApi, from: string): { workspace: Workspace; view: TabView; rest: string }[] {
+	private openUnder(files: RootApi, from: string): { workspace: Workspace; group: Group; view: TabView; rest: string }[] {
 		const target = this.absolute(files.id, from);
 		if (target === null) return [];
 		return this.list.flatMap((workspace) =>
-			workspace.layout.views().flatMap((view) => {
-				if (!view.key?.startsWith("file:") || view.path === undefined || !view.rootId) return [];
-				const path = this.absolute(view.rootId, view.path);
-				return path === target || path?.startsWith(`${target}/`) ? [{ workspace, view, rest: path.slice(target.length) }] : [];
-			}),
+			workspace.groups.flatMap((group) =>
+				group.layout.views().flatMap((view) => {
+					if (!view.key?.startsWith("file:") || view.path === undefined || !view.rootId) return [];
+					const path = this.absolute(view.rootId, view.path);
+					return path === target || path?.startsWith(`${target}/`) ? [{ workspace, group, view, rest: path.slice(target.length) }] : [];
+				}),
+			),
 		);
 	}
 
@@ -392,7 +558,7 @@ export class WorkspaceManager {
 	private followMove(files: RootApi, from: string, to: string) {
 		const target = this.absolute(files.id, to);
 		if (target === null) return;
-		for (const { workspace, view, rest } of this.openUnder(files, from)) {
+		for (const { workspace, group, view, rest } of this.openUnder(files, from)) {
 			// Edited while the move was on its way: kept as it is (it tells the file is gone, and offers to save it back).
 			if (view.dirty) continue;
 			// Reopened in the folder it was opened from (its workspace keeps it, see snapshot), if the new place is
@@ -400,13 +566,13 @@ export class WorkspaceManager {
 			const own = this.absolute(view.rootId!, "");
 			const moved = target + rest;
 			const [rootApi, path] = own !== null && moved.startsWith(own) ? [api.forRoot(view.rootId!), moved.slice(own.length)] : [files, to + rest];
-			workspace.layout.replaceView(view, this.createFileView(workspace, path, rootApi).view);
+			group.layout.replaceView(view, this.createFileView(workspace, group, path, rootApi).view);
 		}
 	}
 
 	/** Build a file tab and start loading it (the caller puts it in a pane). */
-	private createFileView(workspace: Workspace, path: string, files = workspace.files): OpenedFile {
-		const view = createFileTab(path, this.viewerContext(workspace, files));
+	private createFileView(workspace: Workspace, group: Group, path: string, files = workspace.files): OpenedFile {
+		const view = createFileTab(path, this.viewerContext(workspace, group, files));
 		const loaded = (async () => {
 			try {
 				await view.reload?.();
@@ -426,20 +592,20 @@ export class WorkspaceManager {
 	}
 
 	/** Recreate a tab remembered from the previous run. */
-	private restoreTab(workspace: Workspace, tab: TabState, withCommands = false): TabView | null {
+	private restoreTab(workspace: Workspace, group: Group, tab: TabState, withCommands = false): TabView | null {
 		switch (tab.kind) {
 			case "terminal":
 				// Commands come only with the folder's own layout, never from a saved session.
-				return this.createTerminal(workspace, tab.cwd, tab.id ?? null, tab.resume ?? null, withCommands ? (tab.command ?? null) : null);
+				return this.createTerminal(workspace, group, tab.cwd, tab.id ?? null, tab.resume ?? null, withCommands ? (tab.command ?? null) : null);
 			case "file":
-				return this.createFileView(workspace, tab.path).view;
+				return this.createFileView(workspace, group, tab.path).view;
 			case "diff": {
-				const view = createDiffTab(tab.path, this.viewerContext(workspace));
+				const view = createDiffTab(tab.path, this.viewerContext(workspace, group));
 				void view.reload?.();
 				return view;
 			}
 			case "browser":
-				return createBrowserTab(tab.url, this.viewerContext(workspace));
+				return createBrowserTab(tab.url, this.viewerContext(workspace, group));
 		}
 	}
 
@@ -449,10 +615,16 @@ export class WorkspaceManager {
 		// After the folder followed a `cd`, tabs opened in the previous folder
 		// would be reopened against the new one (a different file of the same
 		// name, or none), so they are left out.
-		return this.list.map((workspace) => ({
-			root: workspace.root.path,
-			layout: workspace.layout.serialize((view) => !view.rootId || view.rootId === workspace.root.id),
-		}));
+		return this.list.map((workspace) => {
+			const keep = (view: TabView) => !view.rootId || view.rootId === workspace.root.id;
+			return {
+				root: workspace.root.path,
+				// The group on screen, also on its own: what the folder is reopened with (src/bun/settings.ts, saveProjectLayouts).
+				layout: workspace.layout.serialize(keep),
+				groups: workspace.groups.map((group) => ({ name: group.name, layout: group.layout.serialize(keep) })),
+				activeGroup: workspace.groups.indexOf(workspace.group),
+			};
+		});
 	}
 
 	/** Show a file's changes against HEAD. */
@@ -462,7 +634,7 @@ export class WorkspaceManager {
 			workspace.layout.revealView(existing);
 			return { view: existing, loaded: existing.reload?.() ?? Promise.resolve() };
 		}
-		const view = createDiffTab(path, this.viewerContext(workspace));
+		const view = createDiffTab(path, this.viewerContext(workspace, workspace.group));
 		this.place(workspace, view);
 		const loaded = view.reload?.() ?? Promise.resolve();
 		loaded.catch(console.error);
@@ -476,7 +648,7 @@ export class WorkspaceManager {
 			workspace.layout.revealView(existing);
 			return { view: existing, loaded: existing.reload?.() ?? Promise.resolve() };
 		}
-		const view = createCommitDiffTab(commit, shortHash, path, this.viewerContext(workspace));
+		const view = createCommitDiffTab(commit, shortHash, path, this.viewerContext(workspace, workspace.group));
 		this.place(workspace, view);
 		const loaded = view.reload?.() ?? Promise.resolve();
 		loaded.catch(console.error);
@@ -485,7 +657,7 @@ export class WorkspaceManager {
 
 	/** Open the built-in browser in a pane to the right (cmux's Cmd+Shift+L). */
 	openBrowser(workspace: Workspace, url = "about:blank") {
-		const view = createBrowserTab(url, this.viewerContext(workspace));
+		const view = createBrowserTab(url, this.viewerContext(workspace, workspace.group));
 		workspace.layout.openBeside(view);
 		return view;
 	}
@@ -499,28 +671,34 @@ export class WorkspaceManager {
 		workspace.git = status;
 		workspace.gitFailed = status === null;
 		workspace.explorer.setGitStatus(status);
-		workspace.layout.setGitInfo(status?.repo ? { branch: status.branch, files: status.files.length, insertions: status.insertions, deletions: status.deletions } : null);
+		for (const group of workspace.groups) group.layout.setGitInfo(gitInfo(status));
 		this.notify();
 	}
 
+	/** The terminals of the workspace, in all its groups. */
 	terminals(workspace: Workspace): TerminalTab[] {
-		return workspace.layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+		return this.views(workspace).filter((view): view is TerminalTab => view.kind === "terminal");
 	}
 
-	/** The terminal the workspace "is in": the focused one, else one running an agent, else the first. */
-	private primaryTerminal(workspace: Workspace): TerminalTab | null {
-		const terminals = this.terminals(workspace);
+	/** The terminals of one group. */
+	groupTerminals(group: Group): TerminalTab[] {
+		return group.layout.views().filter((view): view is TerminalTab => view.kind === "terminal");
+	}
+
+	/** The terminal the group "is in": the focused one, else one running an agent, else the first. */
+	primaryTerminal(group: Group): TerminalTab | null {
+		const terminals = this.groupTerminals(group);
 		return (
-			terminals.find((terminal) => terminal === workspace.layout.activeView) ??
+			terminals.find((terminal) => terminal === group.layout.activeView) ??
 			terminals.find((terminal) => terminal.status?.agent) ??
 			terminals[0] ??
 			null
 		);
 	}
 
-	activity(workspace: Workspace): WorkspaceActivity {
-		const terminals = this.terminals(workspace);
-		const primary = this.primaryTerminal(workspace)?.status ?? null;
+	activity(group: Group): WorkspaceActivity {
+		const terminals = this.groupTerminals(group);
+		const primary = this.primaryTerminal(group)?.status ?? null;
 		const withAgent = terminals.find((terminal) => terminal.status?.agent)?.status ?? null;
 		const ports = new Set(terminals.flatMap((terminal) => terminal.status?.ports ?? []));
 		// "Waiting for you" outranks "working", which outranks "finished".
@@ -528,6 +706,7 @@ export class WorkspaceManager {
 		const reported = terminals.flatMap((terminal) => terminal.status?.agentState ?? []).sort((a, b) => rank[a.state] - rank[b.state])[0];
 		return {
 			cwd: primary?.cwd ?? null,
+			cwdPath: primary?.cwdPath ?? null,
 			agentState: reported ?? null,
 			agent: withAgent?.agent ?? null,
 			process: (withAgent ?? primary)?.process ?? null,
@@ -537,34 +716,35 @@ export class WorkspaceManager {
 	}
 
 	/** `files`: the folder the tab was opened from, which stays its own when the workspace follows `cd`. */
-	private viewerContext(workspace: Workspace, files = workspace.files): ViewerContext {
+	/** `group`: where the tab lives (tabs do not move between groups). */
+	private viewerContext(workspace: Workspace, group: Group, files = workspace.files): ViewerContext {
 		return {
 			boot: this.boot,
 			files,
 			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined, files),
-			changed: (view) => workspace.layout.refresh(view),
-			findFile: (target) => workspace.layout.findByKey(fileKey(files.id, target)),
+			changed: (view) => group.layout.refresh(view),
+			findFile: (target) => group.layout.findByKey(fileKey(files.id, target)),
 			openBesideOf: async (target, anchor) => {
-				const { view, loaded } = this.createFileView(workspace, target, files);
-				if (this.boot.config.preview.openBeside) workspace.layout.openBesideOf(view, anchor);
-				else workspace.layout.open(view);
+				const { view, loaded } = this.createFileView(workspace, group, target, files);
+				if (this.boot.config.preview.openBeside) group.layout.openBesideOf(view, anchor);
+				else group.layout.open(view);
 				await loaded;
 				return view;
 			},
 		};
 	}
 
-	private createTerminal(workspace: Workspace, startDirectory: string | null = null, savedId: string | null = null, savedResume: unknown = null, startCommand: string | null = null): TerminalTab {
+	private createTerminal(workspace: Workspace, group: Group, startDirectory: string | null = null, savedId: string | null = null, savedResume: unknown = null, startCommand: string | null = null): TerminalTab {
 		// Per-terminal memo of "is this text a file?" answers, so hovering a
 		// screenful of paths does not ask the server over and over.
 		const known = new Map<string, Promise<string | null>>();
 		const title = workspace.root.display;
-		return createTerminalTab(
+		const terminal = createTerminalTab(
 			this.boot,
 			workspace.files,
 			title,
 			{
-				onExit: (view) => workspace.layout.closeView(view),
+				onExit: (view) => group.layout.closeView(view),
 				resolvePath: (view, text) => {
 					const cwd = (view as TerminalTab).status?.cwdPath ?? workspace.root.path;
 					const key = `${workspace.root.id}\0${cwd}\0${text}`;
@@ -582,26 +762,32 @@ export class WorkspaceManager {
 				},
 				onOpenPath: (_view, path, line, column) =>
 					void this.openFile(workspace, path, line ? { line, column: column ? column - 1 : 0 } : undefined),
-				onTitle: (view, title) => workspace.layout.setTitle(view, title),
-				onBell: (view) => workspace.layout.markAttention(view, workspace === this.active),
+				onTitle: (view, title) => group.layout.setTitle(view, title),
+				onBell: (view) => group.layout.markAttention(view, this.shows(workspace, group)),
 				onNotify: (view, title, body) => this.notice(workspace, view, title, body),
-				onStatus: (view, status) => this.onTerminalStatus(workspace, view as TerminalTab, status),
+				onStatus: (view, status) => this.onTerminalStatus(workspace, group, view as TerminalTab, status),
 			},
 			startDirectory,
 			savedId,
 			savedResume,
 			startCommand,
 		);
+		this.lastTerminal = terminal;
+		return terminal;
 	}
 
 	/** A notice from a terminal (OSC 9 and the like, or `verterm notify`): unread until looked at. */
 	notice(workspace: Workspace, view: TabView, title: string, body: string) {
-		if (this.notifications.add(workspace, view, title, body)) {
-			workspace.layout.markAttention(view, workspace === this.active);
-		}
+		if (this.notifications.add(workspace, view, title, body)) this.markAttention(workspace, view);
 	}
 
-	/** Set (or with null, clear) a status line of the workspace's sidebar row. */
+	/** The dot and ring on a tab that asks for attention, in whichever group holds it. */
+	private markAttention(workspace: Workspace, view: TabView) {
+		const group = this.groupOf(workspace, view);
+		group?.layout.markAttention(view, this.shows(workspace, group));
+	}
+
+	/** Set (or with null, clear) a status line of the workspace (shown above the sidebar's rows). */
 	setStatus(workspace: Workspace, key: string, text: string | null) {
 		if (text === null) workspace.status.delete(key);
 		else workspace.status.set(key, text);
@@ -620,21 +806,26 @@ export class WorkspaceManager {
 	}
 
 	/** Shell integration: tab titles and the workspace's folder follow `cd`. */
-	private onTerminalStatus(workspace: Workspace, terminal: TerminalTab, status: TerminalStatus) {
-		if (status.cwd) workspace.layout.setTitle(terminal, status.cwd);
+	private onTerminalStatus(workspace: Workspace, group: Group, terminal: TerminalTab, status: TerminalStatus) {
+		if (status.cwd) group.layout.setTitle(terminal, status.cwd);
 		this.noticeAgentState(workspace, terminal, status.agentState);
 		// The workspace's folder (file tree, search, git) is where the shell is:
 		// the repository it is in, or else the directory itself, so the tree
 		// matches the folder named in the workspace's row. One exception: a
 		// folder opened inside a repository stays put while the shell moves
 		// around within it.
-		const target = status.root;
-		if (target && status.cwdPath !== null && terminal === this.primaryTerminal(workspace)) {
-			const here = workspace.root.path;
-			const settled = target.branch !== null && isInside(here, target.path) && isInside(status.cwdPath, here);
-			if (!settled) this.setRoot(workspace, target);
-		}
+		// (Of the group on screen: a group in the background does not move the workspace.)
+		if (terminal === this.primaryTerminal(workspace.group)) this.followShell(workspace, status);
 		this.notify();
+	}
+
+	/** Move the workspace's folder to where the shell that reported `status` is (see onTerminalStatus). */
+	private followShell(workspace: Workspace, status: TerminalStatus) {
+		const target = status.root;
+		if (!target || status.cwdPath === null) return;
+		const here = workspace.root.path;
+		const settled = target.branch !== null && isInside(here, target.path) && isInside(status.cwdPath, here);
+		if (!settled) this.setRoot(workspace, target);
 	}
 
 	/**
@@ -656,7 +847,7 @@ export class WorkspaceManager {
 		if (before?.state === state.state && state.since - before.since < SAME_TURN_MS) return;
 		const name = agentTitle(state.agent);
 		const body = state.state === "waiting" ? `${name} が入力を待っています` : `${name} の応答が終わりました`;
-		if (this.notifications.add(workspace, terminal, "", body)) workspace.layout.markAttention(terminal, workspace === this.active);
+		if (this.notifications.add(workspace, terminal, "", body)) this.markAttention(workspace, terminal);
 	}
 
 	private setRoot(workspace: Workspace, root: RootInfo) {
@@ -666,7 +857,7 @@ export class WorkspaceManager {
 		workspace.files = api.forRoot(root.id);
 		workspace.git = null;
 		workspace.gitFailed = false;
-		workspace.layout.setGitInfo(null);
+		for (const group of workspace.groups) group.layout.setGitInfo(null);
 		workspace.pullRequest = null;
 		workspace.explorer.reset(workspace.files, root.path).catch(console.error);
 		this.revealedIn = null; // the tree starts over: select the file in front again
@@ -696,6 +887,11 @@ export class WorkspaceManager {
 			this.onChange();
 		});
 	}
+}
+
+/** What a pane's tab strip shows of the workspace's git status. */
+function gitInfo(status: GitStatus | null): PaneGitInfo | null {
+	return status?.repo ? { branch: status.branch, files: status.files.length, insertions: status.insertions, deletions: status.deletions } : null;
 }
 
 /** Type `command` into the terminal once its shell is up. */

@@ -101,8 +101,14 @@ export type KeyAction =
 	| "closeWorkspace"
 	| "nextWorkspace"
 	| "prevWorkspace"
-	| "moveWorkspaceUp"
-	| "moveWorkspaceDown"
+	| "moveWorkspaceLeft"
+	| "moveWorkspaceRight"
+	| "newGroup"
+	| "closeGroup"
+	| "nextGroup"
+	| "prevGroup"
+	| "moveGroupUp"
+	| "moveGroupDown"
 	| "newTab"
 	| "closeTab"
 	| "nextTab"
@@ -283,9 +289,27 @@ export type LayoutState =
 	| { type: "pane"; tabs: TabState[]; active: number; focused: boolean }
 	| { type: "split"; direction: "row" | "column"; ratio: number; a: LayoutState; b: LayoutState };
 
+/** One group of a workspace as saved: its name (null: named after the tab in front) and its panes. */
+export interface GroupState {
+	name: string | null;
+	layout: LayoutState;
+}
+
+/**
+ * A workspace as saved. `layout` is the group that was on screen: all there was before groups, and
+ * still what the folder is reopened with (project layouts). `groups` holds every group, that one
+ * included, in the sidebar's order; absent in sessions saved before groups existed.
+ */
+export interface WorkspaceState {
+	root: string;
+	layout: LayoutState;
+	groups?: GroupState[];
+	activeGroup?: number;
+}
+
 export interface SessionState {
 	version: 1;
-	workspaces: { root: string; layout: LayoutState }[];
+	workspaces: WorkspaceState[];
 	active: number;
 	sidebarWidth: number | null;
 	panelWidth: number | null;
@@ -295,7 +319,7 @@ export interface SessionState {
 
 /** A saved session with its folders already registered as roots. */
 export interface RestoredSession extends Omit<SessionState, "workspaces"> {
-	workspaces: { root: RootInfo; layout: LayoutState }[];
+	workspaces: (Omit<WorkspaceState, "root"> & { root: RootInfo })[];
 }
 
 /** A folder the view may browse. Files are addressed as (root id, relative path). */

@@ -106,21 +106,23 @@ export function formatChord(chord: string, isMac: boolean): string {
 }
 
 /**
- * Number-row jumps, as in cmux: Cmd+1..8 selects a workspace (9 = last) and
- * Ctrl+1..8 selects a tab in the focused pane (9 = last).
- * Windows/Linux: Ctrl+Shift+digit for workspaces, Alt+digit for tabs.
+ * Number-row jumps: Cmd+1..8 selects a group of the workspace in front (9 = last; a
+ * row of the sidebar, as in cmux), Alt+Cmd+1..8 a workspace and Ctrl+1..8 a tab in the focused pane.
+ * Windows/Linux: Ctrl+Shift+digit for groups, Ctrl+Shift+Alt+digit for workspaces, Alt+digit for tabs.
  */
-function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" | "tab"; index: number } | null {
+function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" | "group" | "tab"; index: number } | null {
 	const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
 	if (!digit) return null;
 	const index = digit === "9" ? Number.MAX_SAFE_INTEGER : Number(digit) - 1;
 	const only = (meta: boolean, ctrl: boolean, alt: boolean, shift: boolean) =>
 		event.metaKey === meta && event.ctrlKey === ctrl && event.altKey === alt && event.shiftKey === shift;
 	if (isMac) {
-		if (only(true, false, false, false)) return { target: "workspace", index };
+		if (only(true, false, false, false)) return { target: "group", index };
+		if (only(true, false, true, false)) return { target: "workspace", index };
 		if (only(false, true, false, false)) return { target: "tab", index };
 	} else {
-		if (only(false, true, false, true)) return { target: "workspace", index };
+		if (only(false, true, false, true)) return { target: "group", index };
+		if (only(false, true, true, true)) return { target: "workspace", index };
 		if (only(false, false, true, false)) return { target: "tab", index };
 	}
 	return null;
@@ -132,7 +134,7 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
  * the ones that close or wipe what is behind it, which the person is not
  * looking at. Cmd+W typed into quick open closed the tab behind it.
  */
-const NOT_UNDER_AN_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["closeTab", "closeWorkspace", "clearTerminal"]);
+const NOT_UNDER_AN_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["closeTab", "closeGroup", "closeWorkspace", "clearTerminal"]);
 
 let suspended = false;
 let rebuild = () => {};
@@ -199,7 +201,20 @@ export function sameChord(a: string, b: string): boolean {
 export interface ShortcutHandlers {
 	run(action: KeyAction): void;
 	selectWorkspace(index: number): void;
+	selectGroup(index: number): void;
 	selectTab(index: number): void;
+}
+
+/**
+ * Windows/Linux: Ctrl+Shift+arrow extends the selection in a text field (by word, by line), and it is
+ * also what the group and workspace switches translate to there. In a field (the editor, a search
+ * box, a name being typed) the key is the field's; everywhere else, the terminal included, it is the shortcut.
+ */
+function selectsText(event: KeyboardEvent, isMac: boolean): boolean {
+	if (isMac || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || !event.code.startsWith("Arrow")) return false;
+	const target = event.target;
+	if (!(target instanceof HTMLElement) || target.closest(".terminal-view")) return false;
+	return target.isContentEditable || target.matches("input, textarea");
 }
 
 /** Listen in the capture phase so shortcuts win over the focused terminal. */
@@ -211,7 +226,7 @@ export function bindShortcuts(bindings: Record<KeyAction, string[]>, isMac: bool
 	window.addEventListener(
 		"keydown",
 		(event) => {
-			if (suspended) return;
+			if (suspended || selectsText(event, isMac)) return;
 			const action = keymap(event);
 			const jump = action ? null : digitJump(event, isMac);
 			if (!action && !jump) return;
@@ -221,6 +236,7 @@ export function bindShortcuts(bindings: Record<KeyAction, string[]>, isMac: bool
 			if (action && overlayIsOpen() && NOT_UNDER_AN_OVERLAY.has(action)) return;
 			if (action) handlers.run(action);
 			else if (jump?.target === "workspace") handlers.selectWorkspace(jump.index);
+			else if (jump?.target === "group") handlers.selectGroup(jump.index);
 			else if (jump) handlers.selectTab(jump.index);
 		},
 		true,

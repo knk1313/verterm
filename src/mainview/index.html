@@ -20,9 +20,12 @@
 	</header>
 	<div id="columns">
 		<aside id="sidebar">
-			<!-- The workspace in front: its folder, then one row per terminal. -->
-			<div id="workspace-info" class="workspace-info"></div>
-			<div id="terminals" class="terminal-list"></div>
+			<!-- The workspace in front: its folder, then one row per group (a screen of split panes and tabs). -->
+			<div class="sidebar-head">
+				<div id="workspace-info" class="workspace-info"></div>
+				<button id="btn-new-group" class="icon-btn" title="新しいグループ"></button>
+			</div>
+			<div id="groups" class="group-list"></div>
 			<section id="usage" class="usage" hidden></section>
 		</aside>
 		<div id="sidebar-resizer" class="resizer vertical" aria-label="サイドバーの幅"></div>
