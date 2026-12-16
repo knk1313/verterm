@@ -9,7 +9,7 @@
 | WebView | WKWebView | WebView2 |
 | PTY | Bun 内蔵の `Bun.Terminal` | `bun-pty`（ConPTY）。読み込めなければパイプ接続に切り替え |
 | 既定のシェル | `$SHELL -l` | `powershell.exe` |
-| タイトルバー | 信号ボタンをサイドバーに埋め込み | OS 標準のタイトルバー |
+| タイトルバー | 信号ボタンを上のバーの左端に置き、バーの空きをウィンドウの移動に使う | OS 標準のタイトルバー |
 | 実行中のコマンド、エージェント、ポート | `ps` と `lsof` で取得（ポートは10秒に1回まで） | 取得しない |
 | `cd` への追従 | `lsof` で取得（シェルの設定は不要。前面でコマンドが動いている間は、コマンドが変わったときに1回だけ調べる） | シェルが OSC 7 か OSC 9;9 を出す場合だけ |
 | エージェントの状態（Claude Code・Codex CLI・OpenCode のフックとプラグインの登録） | 設定から登録できる | 未対応 |
@@ -20,14 +20,14 @@
 | 実行中アプリへの Ctrl+V | 制御文字としてアプリに渡す | OS標準の文字貼り付け |
 | TeX の自動ビルド | 使える（`/Library/TeX/texbin` を PATH に足す） | 確かめていない（MiKTeX や TeX Live のコマンドが PATH にあれば動く見込み） |
 | スモークテストのスクリーンショット | `screencapture` で `smoke-shots/` に保存 | 撮らない |
-| ワークスペースを上へ/下へ移動する既定のキー | ⌃⌘↑ / ⌃⌘↓ | Ctrl+Shift+↑ / ↓。ターミナルの中のアプリには、このキーが届かなくなる |
+| ワークスペースを左へ/右へ移動する既定のキー | ⌃⌘↑ / ⌃⌘↓ | Ctrl+Shift+↑ / ↓。ターミナルの中のアプリには、このキーが届かなくなる |
 
 Windows で注意が必要な点は次のとおりです。
 
 - Bun 内蔵の PTY は macOS と Linux だけで動きます。Windows は `bun-pty` の DLL をアプリに同梱して使います。CI では、この DLL で ConPTY が動いています。
 - DLL を読み込めないときは、パイプ接続のシェルで代用します。この状態では vim や Claude Code のような全画面のプログラムと、画面サイズの追従が動きません。ターミナルの最初の行に警告が出ます。
 - スモークテストの `window-resize` は、ウィンドウの枠とタイトルバーの分を差し引いて、画面がウィンドウに追従したかを比べます。Windows は OS 標準のタイトルバーを使うため、枠の分だけ画面が狭くなります。CI の Windows ではまだ流していません。
-- サイドバーの「実行中のコマンド」と「ポート」は出ません。スモークテストの `sidebar-info` と `cwd-while-busy` は、Windows では省略した旨を出して通します。`shell-integration` は、Windows では `cd` への追従の代わりに、シェルが出す OSC 9;9 に作業フォルダーが追従することだけを確かめます。`agent-state` は、Windows ではプロンプトに戻ったときに表示が消えることの確認を省きます。`agent-detail`（エージェントが許可を待つ操作や最後の応答の行）、`codex-state`（Codex CLI の登録と状態）、`opencode-state`（OpenCode のプラグインの登録と状態）は、フックのスクリプトが POSIX のシェルのため、Windows では省略した旨を出して通します。OpenCode の登録のボタンも「Windows では未対応です」と返します。Codex CLI は Windows でもフック（`commandWindows`）と `notify` を持ちますが、verTerm は Windows 用のスクリプトを用意しておらず、登録のボタンは「Windows では未対応です」と返します。
+- ターミナルの行の「実行中のコマンド」と「ポート」は出ません。スモークテストの `sidebar-info` と `cwd-while-busy` は、Windows では省略した旨を出して通します。`shell-integration` は、Windows では `cd` への追従の代わりに、シェルが出す OSC 9;9 に作業フォルダーが追従することだけを確かめます。`agent-state` は、Windows ではプロンプトに戻ったときに表示が消えることの確認を省きます。`agent-detail`（エージェントが許可を待つ操作や最後の応答の行）、`codex-state`（Codex CLI の登録と状態）、`opencode-state`（OpenCode のプラグインの登録と状態）は、フックのスクリプトが POSIX のシェルのため、Windows では省略した旨を出して通します。OpenCode の登録のボタンも「Windows では未対応です」と返します。Codex CLI は Windows でもフック（`commandWindows`）と `notify` を持ちますが、verTerm は Windows 用のスクリプトを用意しておらず、登録のボタンは「Windows では未対応です」と返します。
 - エージェントの会話の再開は、フックのスクリプトが POSIX のシェルのため、Windows では出ません。スモークテストの `agent-resume` は、Windows では省略した旨を出して通します。
 - ファイル名の `\` は、Windows ではフォルダーの区切りとして扱い、名前には使えません。macOS では名前の一部として扱い、そのような名前のファイルも保存・名前の変更・削除できます（`src/bun/roots.ts`）。
 - スモークテストの `file-ops` は、Windows ではシンボリックリンクの確認（リンクの先を読まない、リンクそのものをゴミ箱に入れる・名前を変える）を省きます。リンクを作るには開発者モードか管理者の権限が要るためです。`\` を含む名前の確認も省きます。Windows では `\` がフォルダーの区切りで、そのような名前を作れないためです。
