@@ -41,6 +41,10 @@
 	--sidebar-min: 170px;
 	--filepanel-min: 210px;
 	--stage-min: 300px;
+	/* One size for every workspace tab and every terminal row, whatever they say (src/mainview/sidebar.ts). */
+	--workspace-tab: 184px;
+	--workspace-slot: 44px; /* the waiting count, or the close button */
+	--terminal-row: 90px;
 
 	/* Fixed colours, by meaning. Themes set the ones above; these stay. */
 	--text-strong: #ffffff;
@@ -66,6 +70,7 @@
 	--shadow-soft: rgba(0, 0, 0, 0.25); /* the start page's search box */
 	--find-match: rgba(255, 213, 79, 0.45);
 	--find-current-text: #000000;
+	--on-warning: #000000; /* text on a --warning surface (the waiting count) */
 }
 
 * { box-sizing: border-box; }
@@ -83,7 +88,7 @@ html, body {
 	-webkit-font-smoothing: antialiased;
 }
 
-body { display: flex; user-select: none; -webkit-user-select: none; cursor: default; }
+body { display: flex; flex-direction: column; user-select: none; -webkit-user-select: none; cursor: default; }
 body.resizing * { pointer-events: none; }
 body.resizing-col { cursor: col-resize; }
 body.resizing-row { cursor: row-resize; }
@@ -98,7 +103,7 @@ body.resizing-row { cursor: row-resize; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* On an accent-coloured surface the accent ring would vanish: use the text colour that sits on it. */
-button.primary:focus-visible, .settings-tab.active:focus-visible, .workspace.active:focus-visible, .workspace.active :focus-visible { outline: 2px solid var(--on-accent); outline-offset: -3px; }
+button.primary:focus-visible, .settings-tab.active:focus-visible, .terminal-row.active:focus-visible, .terminal-row.active :focus-visible { outline: 2px solid var(--on-accent); outline-offset: -3px; }
 
 /* ── Shared controls ──────────────────────────────── */
 /* padding: 0 — WebKit gives buttons side padding that leaves less room than the 14px icon, pushing it off centre. */
@@ -112,13 +117,15 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--t
 .link { border: 0; background: transparent; color: var(--accent-text); cursor: pointer; padding: 0 var(--space-2); font-size: var(--font-sm); }
 /* A name or line that may not fit ends in "…" instead of being cut off: one rule for all of them.
    The boxes holding them need min-width: 0 too, or the long text widens them past the edge and the "…" is cut off with it. */
-.workspace-title > span:last-child, .workspace-text, .workspace-notice, .usage-compact-name, .usage-compact-amount.wide, .usage-compact-column > .usage-link, .usage-plan, .usage-label, .tree-name, .search-file-name, .git-name, .search-file-dir, .git-dir, .palette-dir, .search-text, .git-section-title, .git-commit-subject, .git-ref-label, .pane-git-branch, .tab-title, .viewer-path, .outline-item, .browser-start-card-title, .browser-start-card-url, .palette-name, .notice-title, .drag-ghost-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-name, .workspace-info-folder, .script-status, .terminal-row-name, .terminal-row-text, .terminal-row-meta.cwd, .usage-compact-name, .usage-compact-amount.wide, .usage-compact-column > .usage-link, .usage-plan, .usage-label, .tree-name, .search-file-name, .git-name, .search-file-dir, .git-dir, .palette-dir, .search-text, .git-section-title, .git-commit-subject, .git-ref-label, .pane-git-branch, .tab-title, .viewer-path, .outline-item, .browser-start-card-title, .browser-start-card-url, .palette-name, .notice-title, .drag-ghost-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link:hover { text-decoration: underline; }
 .spacer { flex: 1; }
 .offscreen { position: fixed; left: -9999px; }
 .fatal { position: fixed; inset: 0; display: grid; place-items: center; padding: 40px; background: var(--bg); color: var(--danger-text); font: var(--font-lg) var(--mono); white-space: pre-wrap; z-index: 10; }
 
 /* ── Columns ──────────────────────────────────────── */
+/* Under the top bar: the terminal list, the panes, the file panel. */
+#columns { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
 /* The side columns give way before the panes do. */
 #sidebar { width: 260px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
 body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: none; }
@@ -131,8 +138,6 @@ body.sidebar-overlay #sidebar { left: 0; }
 body.filepanel-overlay #filepanel { right: 0; }
 body.sidebar-overlay #sidebar-resizer, body.filepanel-overlay #panel-resizer { display: none; }
 #stage { flex: 1; min-width: min(var(--stage-min), 100%); position: relative; display: flex; overflow: clip; }
-/* With the sidebar hidden the traffic lights overlap the first tab strip. */
-body.mac.sidebar-hidden #stage { padding-top: 28px; }
 
 .resizer { flex: none; background: var(--border); position: relative; z-index: 2; }
 .resizer.vertical { width: 1px; cursor: col-resize; }
@@ -144,56 +149,95 @@ body.mac.sidebar-hidden #stage { padding-top: 28px; }
 .resizer:hover { background: var(--border-strong); }
 .resizer.dragging, .resizer:focus-visible { background: var(--accent); outline: none; }
 
-/* ── Sidebar ──────────────────────────────────────── */
-.titlebar { flex: none; height: 34px; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); padding: 0 var(--space-3); min-width: 0; overflow: hidden; }
-/* macOS: room for the inset traffic lights; the strip doubles as the drag area. */
-body.mac .titlebar { height: 38px; }
+/* ── Top bar: the workspaces ──────────────────────── */
+#workspace-bar { flex: none; height: 34px; display: flex; align-items: stretch; background: var(--surface); border-bottom: 1px solid var(--border); min-width: 0; overflow: clip; }
+/* macOS: room for the inset traffic lights; the bar's empty part doubles as the drag area. */
+body.mac #workspace-bar { height: 38px; padding-left: 78px; }
+#workspace-bar > .icon-btn { align-self: center; margin: 0 var(--space-1); }
+/* Never squeezed away: there is always somewhere to drag the window by. */
+#workspace-bar > .spacer { min-width: var(--space-6); }
+#btn-settings { margin-right: var(--space-3); }
 #btn-notifications { position: relative; }
 #btn-notifications.has-unread { color: var(--accent-text); }
 #btn-notifications.has-unread::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
-.workspaces { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 6px; display: flex; flex-direction: column; gap: var(--space-1); }
-.workspace { position: relative; flex: none; padding: var(--space-3) 26px var(--space-3) 10px; border-radius: var(--radius-md); cursor: pointer; color: var(--text-muted); }
-.workspace:hover { background: var(--hover); }
-.workspace-title { display: flex; align-items: center; gap: 6px; font-size: var(--font-md); font-weight: 600; color: var(--text); }
-.workspace-meta { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font: var(--font-sm)/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The two lines under the title: fixed height, each item cut with an ellipsis when it does not fit. */
-.workspace-line { display: flex; align-items: center; gap: var(--space-3); height: 17px; margin-top: var(--space-1); font: var(--font-sm)/17px var(--mono); white-space: pre; overflow: hidden; }
-.workspace-line > * { flex: 0 1 auto; min-width: 0; margin-top: 0; }
-.workspace-line > .chip { flex: none; }
-.workspace-line > .cwd { display: block; }
-/* Beside the folder, the branch keeps its name readable (up to half the line); the folder gives way first. */
-.workspace-line > .branch:not(:only-child) { flex: 0 0 auto; max-width: 50%; }
-/* A line a program set with `verterm status set`: never pushes the folder off the row. */
-.workspace-meta.script-status { flex-shrink: 1; min-width: 0; max-width: 60%; }
-.workspace-icon { display: grid; place-items: center; flex: none; }
-.workspace-icon svg { width: 11px; height: 11px; }
-.workspace-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
-.workspace-close { position: absolute; top: 6px; right: 5px; display: none; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; }
-.workspace:hover .workspace-close, .workspace:focus-within .workspace-close { display: grid; }
-.workspace-close:hover { background: rgba(0, 0, 0, 0.18); color: inherit; }
-/* Selected workspace: the one solid block of accent colour. */
-.workspace.active { background: var(--accent); color: var(--on-accent); }
-.workspace.active .workspace-title { color: var(--on-accent); }
-.workspace-meta.status.busy .workspace-icon { animation: pulse 1.2s ease-in-out infinite; }
-.workspace:not(.active) .workspace-meta.status.busy { color: var(--accent-text); }
+/* The strip of tabs: as wide as its tabs, and scrolled sideways (its cut-off ends faded) when the bar is narrower. */
+.workspaces { flex: 0 1 auto; min-width: 0; position: relative; display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; --fade-left: 0px; --fade-right: 0px; -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); }
+.workspaces::-webkit-scrollbar { display: none; }
+.workspaces.more-left { --fade-left: 28px; }
+.workspaces.more-right { --fade-right: 28px; }
+/* One width for every tab; the name gives way (ellipsis), the mark and the slot stay where they are. */
+.workspace { box-sizing: border-box; flex: none; width: var(--workspace-tab); display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3) 0 10px; border-top: 2px solid transparent; border-right: 1px solid var(--border); color: var(--text-muted); cursor: pointer; }
+.workspace:hover { color: var(--text); background: var(--hover); }
+/* The workspace in front: as the focused pane's active tab. */
+.workspace.active { background: var(--bg); border-top-color: var(--accent); color: var(--text-strong); }
+.workspace-name { flex: 1; font-size: var(--font-md); font-weight: 600; }
+/* The most pressing thing among its terminals. Told apart by lightness and shape as well as hue. */
+.workspace-state { box-sizing: border-box; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.workspace-state.idle { border: 1.5px solid var(--text-muted); }
+.workspace-state.running { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.workspace-state.unread { background: var(--text-strong); }
+.workspace-state.waiting { background: var(--warning); border-radius: 2px; }
 @keyframes pulse { 50% { opacity: 0.35; } }
-.workspace-notice { font: var(--font-sm)/17px var(--sans); color: var(--text); }
-.workspace.active .workspace-notice { color: var(--on-accent); }
-.workspace.active .workspace-dot { background: var(--on-accent); }
+/* The slot at the right end: the waiting count, and over it the close button while the pointer or the keyboard is on the tab. */
+.workspace-slot { flex: none; display: grid; place-items: center; width: var(--workspace-slot); height: 18px; }
+.workspace-slot > * { grid-area: 1 / 1; }
+.workspace-badge { box-sizing: border-box; width: 100%; height: 18px; border-radius: var(--radius-pill); font-size: var(--font-xs); font-weight: 600; line-height: 18px; text-align: center; white-space: nowrap; }
+.workspace-badge:not(:empty) { background: var(--warning); color: var(--on-warning); }
+/* Hidden by opacity, not visibility: a redraw has to be able to give the keyboard back to it (src/mainview/sidebar.ts, redraw). */
+.workspace-close { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; opacity: 0; pointer-events: none; }
+.workspace:hover .workspace-close, .workspace:focus-within .workspace-close { opacity: 1; pointer-events: auto; }
+.workspace:hover .workspace-badge, .workspace:focus-within .workspace-badge { visibility: hidden; }
+.workspace-close:hover { background: var(--hover); color: inherit; }
+/* How many tabs the strip cannot show, and how many of those wait for the user. */
+.workspace-overflow { flex: none; align-self: center; height: 22px; margin: 0 var(--space-2); padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-pill); background: transparent; color: var(--text-muted); font-size: var(--font-xs); white-space: nowrap; cursor: pointer; }
+.workspace-overflow:hover { color: var(--text); background: var(--hover); }
+.workspace-overflow.waiting { color: var(--warning); border-color: var(--warning); }
+.workspace-overflow[hidden] { display: none; }
 
+/* ── Sidebar: the terminals of the workspace in front ─ */
+/* The workspace's own line: its folder (it gives way first), what programs set with `verterm status set`, its pull request. */
+.workspace-info { flex: none; height: 30px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); border-bottom: 1px solid var(--border); color: var(--text-muted); font: var(--font-sm) var(--mono); white-space: nowrap; overflow: hidden; }
+.workspace-info-folder { flex: 1 1 0; }
+.workspace-info > .script-status { flex: 0 1 auto; max-width: 60%; }
+.workspace-info > .chip { flex: none; }
+
+.terminal-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: var(--space-1); }
+/* One height for every row: a title line, a line for branch and folder, two lines for what the agent says (empty or not). */
+.terminal-row { box-sizing: border-box; flex: none; height: var(--terminal-row); padding: var(--space-3) 10px; border-radius: var(--radius-md); cursor: pointer; color: var(--text-muted); overflow: hidden; }
+.terminal-row:hover { background: var(--hover); }
+.terminal-row-title { display: flex; align-items: center; gap: 6px; height: 19px; font-size: var(--font-md); font-weight: 600; color: var(--text); }
+.terminal-row-name { flex: 1; }
+/* The state keeps to the right end; the name gives way. */
+.terminal-row-state { flex: none; font-size: var(--font-sm); font-weight: 400; color: var(--text-muted); white-space: nowrap; }
+.terminal-row-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
+.terminal-row-line { display: flex; align-items: center; gap: var(--space-3); height: 17px; margin-top: var(--space-1); font: var(--font-sm)/17px var(--mono); white-space: pre; overflow: hidden; }
+.terminal-row-line > * { flex: 0 1 auto; min-width: 0; }
+.terminal-row-line > .chip { flex: none; }
+.terminal-row-meta { display: flex; align-items: center; gap: var(--space-2); }
+.terminal-row-meta.cwd { display: block; }
+/* Beside the folder, the branch keeps its name readable (up to half the line); the folder gives way first. */
+.terminal-row-line > .branch { flex: 0 0 auto; max-width: 50%; }
+.terminal-row-icon { display: grid; place-items: center; flex: none; }
+.terminal-row-icon svg { width: 11px; height: 11px; }
+.terminal-row-detail { display: flex; align-items: flex-start; gap: var(--space-2); height: 34px; margin-top: var(--space-1); font: var(--font-sm)/17px var(--sans); overflow: hidden; }
+.terminal-row-detail .terminal-row-icon { height: 17px; }
+.terminal-row-detail-text { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.terminal-row-detail.notice { color: var(--text); }
 /* What an agent reports through its hooks. */
-.workspace-meta.status.agent-waiting { color: var(--accent-text); font-weight: 600; }
-.workspace.active .workspace-meta.status.agent-waiting { color: inherit; text-decoration: underline; }
-.workspace-agent { display: flex; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-1); font: var(--font-sm)/17px var(--sans); }
-.workspace-agent .workspace-icon { height: 17px; }
-.workspace-agent-text { min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.workspace-agent.asking { color: var(--warning); }
-.workspace.active .workspace-agent.asking { color: var(--on-accent); font-weight: 600; }
+.terminal-row-state.busy { color: var(--accent-text); }
+.terminal-row-state.agent-waiting { color: var(--warning); font-weight: 600; }
+.terminal-row-detail.asking { color: var(--warning); }
+/* The terminal in front: the one solid block of accent colour. */
+.terminal-row.active { background: var(--accent); color: var(--on-accent); }
+.terminal-row.active .terminal-row-title, .terminal-row.active .terminal-row-state, .terminal-row.active .terminal-row-detail { color: var(--on-accent); }
+.terminal-row.active .terminal-row-state.agent-waiting { text-decoration: underline; }
+.terminal-row.active .terminal-row-detail.asking { font-weight: 600; }
+.terminal-row.active .terminal-row-dot { background: var(--on-accent); }
 
 .chip { padding: 0 var(--space-1); border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .chip:hover { color: var(--text); }
-.workspace.active .chip:hover { color: var(--on-accent); }
+.terminal-row.active .chip:hover { color: var(--on-accent); }
 
 /* ── Usage panel (AI plans) ───────────────────────── */
 .usage { flex: none; display: flex; flex-direction: column; gap: var(--space-3); padding: 6px var(--space-4) 10px; border-top: 1px solid var(--border); font-size: var(--font-sm); min-width: 0; overflow: hidden; }
@@ -731,6 +775,6 @@ select.settings-input { appearance: none; -webkit-appearance: none; padding-righ
 /* The OS asks for less motion: the endless pulses stop (their colour and frame
    still say the same thing) and transitions jump to their end. */
 @media (prefers-reduced-motion: reduce) {
-	.workspace-meta.status.busy .workspace-icon, .pane.attention::after, .usage-head .icon-btn.busy svg { animation: none; }
+	.workspace-state.running, .pane.attention::after, .usage-head .icon-btn.busy svg { animation: none; }
 	*, *::before, *::after { transition-duration: 0s !important; }
 }

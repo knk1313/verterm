@@ -49,6 +49,11 @@ export class NotificationCenter<Owner extends object> {
 		return this.notices.findLast((notice) => notice.owner === owner && !notice.read) ?? null;
 	}
 
+	/** Newest unread notice of one view (for its row in the terminal list). */
+	latestUnreadOf(view: TabView): Notice<Owner> | null {
+		return this.notices.findLast((notice) => notice.view === view && !notice.read) ?? null;
+	}
+
 	/** Record a notification. Returns false if the user is already looking at the source. */
 	add(owner: Owner, view: TabView, title: string, body: string): boolean {
 		const seen = this.host.isVisible(owner, view) && document.hasFocus();

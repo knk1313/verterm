@@ -99,6 +99,11 @@ function expect(condition: unknown, message: string): asserts condition {
 	if (!condition) throw new Error(message);
 }
 
+/** A terminal's row in the left column (only the terminals of the workspace in front have one). */
+const rowOf = (terminal: TerminalTab) => document.querySelector<HTMLElement>(`#terminals .terminal-row[data-pane="${terminal.scrollbackId}"]`);
+/** A workspace's tab in the top bar. */
+const tabOf = (workspaces: WorkspaceManager, workspace: Workspace) => document.querySelectorAll<HTMLElement>("#workspaces .workspace")[workspaces.list.indexOf(workspace)] ?? null;
+
 /** A left-button mouse event at a point, as the pointer would make it (for drags: the button is held until mouseup). */
 function pointer(type: string, x: number, y: number) {
 	return new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "mouseup" || type === "click" ? 0 : 1, clientX: x, clientY: y });
@@ -2835,7 +2840,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 		// Rebinding a shortcut: record a key, and the new chord runs the action.
 		panel.querySelector<HTMLElement>('[data-page="keys"]')!.click();
-		const key = () => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((row) => row.textContent?.includes("ワークスペース一覧"))!.querySelector<HTMLElement>(".settings-key")!;
+		const key = () => [...panel.querySelectorAll<HTMLElement>(".settings-row")].find((row) => row.textContent?.includes("ターミナル一覧"))!.querySelector<HTMLElement>(".settings-key")!;
 		const press = (init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
 		const original = [...boot.config.keys.toggleSidebar];
 		key().click();
@@ -3238,13 +3243,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(document.getElementById("tab-files")!.getAttribute("aria-pressed") === "true", "the panel switcher does not say which is on");
 		done.push("change row: Shift+Enter, focus kept over a redraw");
 
-		// Workspace rows take the keyboard and keep it over a redraw.
-		const row = document.querySelector<HTMLElement>("#workspaces .workspace.active")!;
-		expect(row.tabIndex === 0 && row.getAttribute("aria-current") === "true", "the workspace row is not focusable or not marked current");
-		row.focus();
-		sidebar.render();
-		expect(active()?.matches("#workspaces .workspace.active"), "a sidebar redraw dropped the keyboard");
-		done.push("workspace row focusable, kept over a redraw");
+		// Workspace tabs and terminal rows take the keyboard and keep it over a redraw.
+		for (const [selector, what] of [["#workspaces .workspace.active", "workspace tab"], ["#terminals .terminal-row", "terminal row"]] as const) {
+			const row = document.querySelector<HTMLElement>(selector);
+			expect(row, `no ${what} (${selector})`);
+			expect(row.tabIndex === 0, `the ${what} is not focusable`);
+			row.focus();
+			sidebar.render();
+			expect(active()?.matches(selector), `a redraw dropped the keyboard from the ${what}`);
+		}
+		expect(document.querySelector("#workspaces .workspace.active")?.getAttribute("aria-current") === "true", "the workspace tab in front is not marked current");
+		done.push("workspace tab and terminal row focusable, kept over a redraw");
 
 		// Command palette: a combobox whose aria-activedescendant follows the arrows; Escape gives the keyboard back.
 		const opener = document.getElementById("btn-settings")!;
@@ -3356,12 +3365,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			})
 			.map(({ id }) => id);
 		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
-		// The selected workspace's text is drawn in the full text-on-accent colour, nothing thinned out.
-		const activeRow = document.querySelector<HTMLElement>(".workspace.active");
-		expect(activeRow, "no selected workspace row");
+		// The row of the terminal in front is drawn in the full text-on-accent colour, nothing thinned out.
+		first.layout.focusTerminal();
+		const activeRow = await until("the terminal in front has its row selected", () => document.querySelector<HTMLElement>(".terminal-row.active"));
 		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
 		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
-			.filter((el) => el.closest(".workspace-close") === null && [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
+			.filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
 			.filter((el) => {
 				let opacity = 1;
 				for (let at: HTMLElement | null = el; at && at !== activeRow!.parentElement; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
@@ -3369,7 +3378,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
 			})
 			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
-		expect(thinned.length === 0, `text in the selected workspace row is not full ${onAccent}: ${thinned.join(", ")}`);
+		expect(thinned.length === 0, `text in the selected terminal row is not full ${onAccent}: ${thinned.join(", ")}`);
 		// What is on screen, not only the formula: a link is drawn in the readable accent.
 		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
 		const probe = document.body.appendChild(document.createElement("button"));
@@ -3554,11 +3563,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(!shell.output().includes("sidebar-port-busy-42"), "port 39411 is taken by another process (a server left by an earlier run?): `lsof -nP -iTCP:39411 -sTCP:LISTEN` shows which");
 				return shell.status?.ports.includes(39411) ? shell.status.ports : null;
 			});
-			const row = document.querySelector(".workspace.active")?.textContent ?? "";
-			expect(row.includes("sleep · Running"), `sidebar row shows "${row}"`);
+			const row = rowOf(shell)?.textContent ?? "";
+			expect(row.includes("sleep") && row.includes("Running"), `the terminal's row shows "${row}"`);
 			expect(row.includes(":39411"), "port is not listed in the sidebar");
 			expect(row.includes(second.workspace.root.branch ?? "\0"), "branch is not listed in the sidebar");
-			return `row shows "sleep · Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+			return `row shows "sleep" and "Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
 		} finally {
 			shell.send("\x03");
 			await sleep(300);
@@ -3593,40 +3602,40 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const name = (workspace: Workspace) => original.indexOf(workspace);
 		const order = () => workspaces.list.map(name).join(",");
 		const rows = () => [...document.querySelectorAll<HTMLElement>("#workspaces .workspace")];
-		const rendered = (what: string) => until(what, () => rows().length === workspaces.list.length && rows().every((row, index) => row.textContent?.includes(workspaces.list[index]!.layout.activeView?.title ?? workspaces.list[index]!.root.display)));
+		const rendered = (what: string) => until(what, () => rows().length === workspaces.list.length && rows().every((row, index) => row.textContent?.includes(workspaces.list[index]!.root.name || workspaces.list[index]!.root.display)));
 		const active = workspaces.current;
 		try {
-			// Drag the last row above the first: the marker shows the gap, the drop moves it there.
+			// Drag the last tab before the first: the marker shows the gap, the drop moves it there.
 			const last = workspaces.list[workspaces.list.length - 1]!;
 			const from = rows()[rows().length - 1]!.getBoundingClientRect();
 			const onto = rows()[0]!.getBoundingClientRect();
 			rows()[rows().length - 1]!.dispatchEvent(pointer("mousedown", from.left + 40, from.top + 10));
-			window.dispatchEvent(pointer("mousemove", from.left + 40, from.top - 20));
-			window.dispatchEvent(pointer("mousemove", onto.left + 40, onto.top + 4));
+			window.dispatchEvent(pointer("mousemove", from.left + 10, from.top + 10));
+			window.dispatchEvent(pointer("mousemove", onto.left + 4, onto.top + 10));
 			const marker = document.querySelector<HTMLElement>(".drag-marker");
 			const line = marker && !marker.hidden ? marker.getBoundingClientRect() : null;
-			expect(document.querySelector(".drag-ghost") && line, "dragging a workspace row shows no drop marker");
-			expect(line.height <= 3 && Math.abs(line.top - onto.top) < 8, `the drop marker is at ${Math.round(line.top)} (${Math.round(line.height)}px tall), the first row at ${Math.round(onto.top)}`);
+			expect(document.querySelector(".drag-ghost") && line, "dragging a workspace tab shows no drop marker");
+			expect(line.width <= 3 && Math.abs(line.left - onto.left) < 8, `the drop marker is at ${Math.round(line.left)} (${Math.round(line.width)}px wide), the first tab at ${Math.round(onto.left)}`);
 			await shot("workspace-drag");
-			window.dispatchEvent(pointer("mouseup", onto.left + 40, onto.top + 4));
-			rows()[0]?.dispatchEvent(pointer("click", onto.left + 40, onto.top + 4)); // the click that ends the drag
-			expect(workspaces.list[0] === last, `dropping the last row on top gave order ${order()}`);
+			window.dispatchEvent(pointer("mouseup", onto.left + 4, onto.top + 10));
+			rows()[0]?.dispatchEvent(pointer("click", onto.left + 4, onto.top + 10)); // the click that ends the drag
+			expect(workspaces.list[0] === last, `dropping the last tab before the first gave order ${order()}`);
 			expect(workspaces.current === active, "the click that ends a drag switched workspaces");
 			expect(!document.querySelector(".drag-ghost, .drag-marker"), "the drag marker was left behind");
 			expect(workspaces.snapshot()[0]!.root === last.root.path, "the saved session does not follow the new order");
-			await rendered("rows follow the new order");
+			await rendered("tabs follow the new order");
 			const dragged = order();
 
-			// Esc cancels: nothing moves, and the release is not a click on the row under it.
-			const top = rows()[0]!.getBoundingClientRect();
-			const bottom = rows()[rows().length - 1]!.getBoundingClientRect();
-			rows()[0]!.dispatchEvent(pointer("mousedown", top.left + 40, top.top + 10));
-			window.dispatchEvent(pointer("mousemove", top.left + 40, top.top + 30));
-			window.dispatchEvent(pointer("mousemove", bottom.left + 40, bottom.bottom - 4));
+			// Esc cancels: nothing moves, and the release is not a click on the tab under it.
+			const left = rows()[0]!.getBoundingClientRect();
+			const right = rows()[rows().length - 1]!.getBoundingClientRect();
+			rows()[0]!.dispatchEvent(pointer("mousedown", left.left + 40, left.top + 10));
+			window.dispatchEvent(pointer("mousemove", left.left + 70, left.top + 10));
+			window.dispatchEvent(pointer("mousemove", right.right - 4, right.top + 10));
 			pressEscape();
 			expect(!document.querySelector(".drag-ghost, .drag-marker"), "Esc left the drag marker on screen");
-			window.dispatchEvent(pointer("mouseup", bottom.left + 40, bottom.bottom - 4));
-			rows()[rows().length - 1]?.dispatchEvent(pointer("click", bottom.left + 40, bottom.bottom - 4));
+			window.dispatchEvent(pointer("mouseup", right.right - 4, right.top + 10));
+			rows()[rows().length - 1]?.dispatchEvent(pointer("click", right.right - 4, right.top + 10));
 			expect(order() === dragged, `Esc did not cancel the drag: order ${dragged} -> ${order()}`);
 			expect(workspaces.current === active, "releasing a cancelled drag switched workspaces");
 
@@ -3634,61 +3643,123 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const head = rows()[0]!.getBoundingClientRect();
 			const end = rows()[rows().length - 1]!.getBoundingClientRect();
 			rows()[0]!.dispatchEvent(pointer("mousedown", head.left + 40, head.top + 10));
-			window.dispatchEvent(pointer("mousemove", end.left + 40, end.bottom - 4));
-			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: end.left + 40, clientY: end.bottom - 4, buttons: 0 }));
+			window.dispatchEvent(pointer("mousemove", end.right - 4, end.top + 10));
+			window.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: end.right - 4, clientY: end.top + 10, buttons: 0 }));
 			expect(!document.querySelector(".drag-ghost, .drag-marker"), "a drag released outside the window left its marker");
-			window.dispatchEvent(pointer("mouseup", end.left + 40, end.bottom - 4));
+			window.dispatchEvent(pointer("mouseup", end.right - 4, end.top + 10));
 			expect(order() === dragged, `a drag released outside the window moved a workspace: ${dragged} -> ${order()}`);
 
-			// Pressing a button in a row (port, pull request, close) is a click, never a drag.
+			// Pressing the button in a tab (close) is a click, never a drag.
 			const button = rows()[0]!.querySelector<HTMLElement>("button")!;
 			const spot = button.getBoundingClientRect();
 			button.dispatchEvent(pointer("mousedown", spot.left + 2, spot.top + 2));
-			window.dispatchEvent(pointer("mousemove", spot.left + 2, spot.top + 60));
+			window.dispatchEvent(pointer("mousemove", spot.left + 62, spot.top + 2));
 			const fromButton = !!document.querySelector(".drag-ghost");
-			window.dispatchEvent(pointer("mouseup", spot.left + 2, spot.top + 60));
-			expect(!fromButton, "pressing a button in a workspace row started a drag");
+			window.dispatchEvent(pointer("mouseup", spot.left + 62, spot.top + 2));
+			expect(!fromButton, "pressing a button in a workspace tab started a drag");
 
-			// A list taller than the sidebar scrolls while a row is held near its bottom edge.
+			// A strip wider than the bar scrolls while a tab is held near its right end, and says what it hides.
 			const list = document.getElementById("workspaces")!;
-			const rowHeight = rows()[0]!.getBoundingClientRect().height;
-			Object.assign(list.style, { flex: "none", height: `${Math.round(rowHeight + 20)}px` });
+			const overflow = document.getElementById("workspace-overflow")!;
+			expect(overflow.hidden, `with every tab in view the bar still says "${overflow.textContent}"`);
+			const tabWidth = rows()[0]!.getBoundingClientRect().width;
+			Object.assign(list.style, { flex: "none", width: `${Math.round(tabWidth + 20)}px` });
 			try {
-				list.scrollTop = 0;
+				list.scrollLeft = 0;
+				await until("the bar says how many tabs are out of view", () => !overflow.hidden && overflow.textContent?.includes(`ほか ${rows().length - 1}`));
 				const box = list.getBoundingClientRect();
 				rows()[0]!.dispatchEvent(pointer("mousedown", box.left + 40, box.top + 10));
-				// Held there until the list is scrolled to its end: the first row can then
+				// Held there until the strip is scrolled to its end: the first tab can then
 				// only land after the last one, so the line has to be drawn.
 				let last = -1;
-				for (let step = 0; step < 40 && list.scrollTop !== last; step++) {
-					last = list.scrollTop;
-					window.dispatchEvent(pointer("mousemove", box.left + 40, box.bottom - 6));
+				for (let step = 0; step < 80 && list.scrollLeft !== last; step++) {
+					last = list.scrollLeft;
+					window.dispatchEvent(pointer("mousemove", box.right - 6, box.top + 10));
 				}
-				const scrolled = list.scrollTop;
+				const scrolled = list.scrollLeft;
 				const line = document.querySelector<HTMLElement>(".drag-marker:not([hidden])")?.getBoundingClientRect();
 				pressEscape();
-				window.dispatchEvent(pointer("mouseup", box.left + 40, box.bottom - 6));
-				expect(scrolled > 0, "holding a dragged row at the bottom of the list did not scroll it");
-				expect(line, "no drop line after the last row with the list scrolled to its end");
-				expect(line.top >= box.top - 1 && line.bottom <= box.bottom + 1, `the drop line (${Math.round(line.top)}..${Math.round(line.bottom)}) was drawn outside the list (${Math.round(box.top)}..${Math.round(box.bottom)})`);
+				window.dispatchEvent(pointer("mouseup", box.right - 6, box.top + 10));
+				expect(scrolled > 0, "holding a dragged tab at the right end of the strip did not scroll it");
+				expect(line, "no drop line after the last tab with the strip scrolled to its end");
+				expect(line.left >= box.left - 1 && line.right <= box.right + 1, `the drop line (${Math.round(line.left)}..${Math.round(line.right)}) was drawn outside the strip (${Math.round(box.left)}..${Math.round(box.right)})`);
+				// The button after the strip brings a tab that is out of view into it.
+				list.scrollLeft = 0;
+				await sleep(50); // past the moment in which the click that ends a drag is swallowed
+				overflow.click();
+				expect(list.scrollLeft > 0, "the button for the tabs out of view did not scroll the strip");
 			} finally {
 				list.style.flex = "";
-				list.style.height = "";
-				list.scrollTop = 0;
+				list.style.width = "";
+				list.scrollLeft = 0;
 			}
-			expect(order() === dragged, `holding a row at the edge and cancelling changed the order to ${order()}`);
+			await until("the bar stops saying tabs are out of view", () => overflow.hidden);
+			expect(order() === dragged, `holding a tab at the edge and cancelling changed the order to ${order()}`);
 
-			// The keyboard moves the current workspace (⌃⌘↑ / ⌃⌘↓; Ctrl+Shift+↑ / ↓ elsewhere).
+			// Every tab is one size and every terminal row one height, whatever each has to say: one workspace
+			// is given the most there is to show (a long name, a terminal waiting with a long request, a long
+			// branch and folder, many ports) and measured against the plain ones. Drawn and measured in one go,
+			// before the terminal's next real report replaces what was put in.
+			const full = second.workspace;
+			const shell = second.terminal;
+			const before = { status: shell.status, root: full.root };
+			const long = (text: string) => text.repeat(12);
+			let sizes: Set<string>;
+			try {
+				full.root = { ...full.root, name: long("a-very-long-folder-name-"), branch: long("feat/a-very-long-branch-") };
+				shell.status = {
+					cwd: long("/a/long/folder"),
+					cwdPath: full.root.path,
+					root: full.root,
+					process: long("a-long-command-"),
+					agent: "claude",
+					busy: true,
+					agentState: { agent: "claude", state: "waiting", since: Date.now(), detail: long("とても長い依頼の文です。"), asking: true },
+					agentSession: null,
+					ports: [3000, 3001, 3002, 5173, 8000, 8080, 8888, 9000],
+				};
+				workspaces.switchTo(full);
+				sidebar.render();
+				const fullRow = rowOf(shell);
+				expect(fullRow, "the terminal given much to show has no row");
+				expect(fullRow.querySelector(".terminal-row-detail.asking") && fullRow.querySelectorAll(".chip").length === 8, "the row was not drawn with what the terminal was given to show");
+				expect(tabOf(workspaces, full)?.querySelector(".workspace-badge")?.textContent === "待ち 1", "the tab was not drawn with its waiting count");
+				const box = (el: Element) => el.getBoundingClientRect();
+				const rowHeights = new Set([Math.round(box(fullRow).height)]);
+				// Where the state ends and the lines begin does not move with their length either.
+				const stateEnds = new Set([Math.round(box(fullRow).right - box(fullRow.querySelector(".terminal-row-state")!).right)]);
+				workspaces.switchTo(workspaces.list.find((each) => each !== full)!);
+				sidebar.render();
+				for (const row of document.querySelectorAll("#terminals .terminal-row")) {
+					rowHeights.add(Math.round(box(row).height));
+					stateEnds.add(Math.round(box(row).right - box(row.querySelector(".terminal-row-state")!).right));
+				}
+				expect(rowHeights.size === 1, `a terminal row with much to show and one with little differ in height: ${[...rowHeights].join(", ")}px`);
+				expect(stateEnds.size === 1, `the state does not end at the same place in every terminal row: ${[...stateEnds].join(", ")}px from the right`);
+				sizes = new Set(rows().map((row) => `${Math.round(box(row).width)}x${Math.round(box(row).height)}`));
+				expect(sizes.size === 1, `workspace tabs differ in size: ${[...sizes].join(", ")}`);
+				// The waiting count's slot is at the same place in every tab, filled or empty.
+				const slots = new Set(rows().map((row) => `${Math.round(box(row.querySelector(".workspace-badge")!).left - box(row).left)}+${Math.round(box(row.querySelector(".workspace-badge")!).width)}`));
+				expect(slots.size === 1, `the waiting count is not at one place in every tab: ${[...slots].join(", ")}`);
+			} finally {
+				shell.status = before.status;
+				full.root = before.root;
+				workspaces.switchTo(last);
+				sidebar.render();
+			}
+
+
+			// The keyboard moves the current workspace: ↓ towards the end of the strip, ↑ towards its start (⌃⌘↑ / ⌃⌘↓; Ctrl+Shift+↑ / ↓ elsewhere).
 			workspaces.switchTo(last);
 			const arrow = (key: "ArrowUp" | "ArrowDown") =>
 				window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, ctrlKey: true, metaKey: isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
 			arrow("ArrowDown");
-			expect(workspaces.list[1] === last, `the shortcut did not move the workspace down: order ${order()}`);
+			expect(workspaces.list[1] === last, `the shortcut did not move the workspace right: order ${order()}`);
 			arrow("ArrowUp");
-			arrow("ArrowUp"); // already at the top: stays there
-			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back up: order ${order()}`);
-			await rendered("rows follow the shortcut");
-			return `dragged the last of ${original.length} workspaces to the top (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the list scrolls at its edge, the shortcuts moved it down and back`;
+			arrow("ArrowUp"); // already the first: stays there
+			expect(workspaces.list[0] === last, `the shortcut did not move the workspace back left: order ${order()}`);
+			await rendered("tabs follow the shortcut");
+			return `dragged the last of ${original.length} workspaces to the front (${dragged}), Esc and a release outside the window cancelled a drag, a button press is not a drag, the strip scrolls at its end and says how many tabs it hides, every tab is ${[...sizes][0]}, the shortcuts moved it right and back`;
 		} finally {
 			for (const [index, workspace] of original.entries()) workspaces.move(workspace, index);
 			workspaces.switchTo(active);
@@ -3712,13 +3783,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await sleep(500);
 		const state = shell.status?.agentState;
 		expect(state?.agent === "claude" && state.state === "waiting", `malformed reports changed the state to ${JSON.stringify(state)}`);
-		const row = await until("sidebar shows the state", () => {
-			const text = document.querySelector(".workspace.active .workspace-meta.status")?.textContent ?? "";
-			return text.includes("入力待ち") ? text : null;
+		const row = await until("the terminal's row shows the state", () => {
+			const text = rowOf(shell)?.querySelector(".terminal-row-title")?.textContent ?? "";
+			return text.includes("Claude") && text.includes("入力待ち") ? text : null;
 		});
+		expect(tabOf(workspaces, second.workspace)?.querySelector(".workspace-badge")?.textContent === "待ち 1", `the workspace's tab does not count the terminal waiting: "${tabOf(workspaces, second.workspace)?.textContent}"`);
 		await sleep(4500);
 		if (!isWindows) await until("state is dropped back at the prompt", () => shell.status?.agentState === null, 12_000);
-		return `sidebar row "${row}"; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
+		return `row "${row}", tab "待ち 1"; malformed reports ignored${isWindows ? "" : "; cleared when the shell returned to its prompt"}`;
 	});
 
 	await check("agent-detail", async () => {
@@ -3732,14 +3804,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const report = (state: string, file: string) =>
 			`printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/${file}"; sleep 3\r`;
 		const line = (wanted: string) =>
-			until(`the sidebar shows "${wanted}"`, () => {
-				const text = document.querySelector(".workspace.active .workspace-agent")?.textContent ?? "";
+			until(`the terminal's row shows "${wanted}"`, () => {
+				const text = rowOf(shell)?.querySelector(".terminal-row-detail")?.textContent ?? "";
 				return text.includes(wanted) ? text : null;
 			});
 		const prompt = () => until("back at the prompt", () => (shell.status?.agentState === null ? true : null), 12_000);
 		shell.send(report("waiting", "waiting.jsonl"));
 		const asking = await line("Bash(npm test) の実行を許可しますか");
-		expect(document.querySelector(".workspace.active .workspace-agent.asking"), "the permission request is not marked as asking");
+		expect(rowOf(shell)?.querySelector(".terminal-row-detail.asking"), "the permission request is not marked as asking");
+		await shot("terminal-row-asking");
 		await prompt();
 		shell.send(report("done", "done.jsonl"));
 		const said = await line("テストはすべて通りました");
@@ -3747,7 +3820,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// "waiting" with nothing left to allow (Claude Code says so after sitting idle): its words, not a request.
 		shell.send(report("waiting", "done.jsonl"));
 		await line("テストはすべて通りました");
-		expect(!document.querySelector(".workspace.active .workspace-agent.asking"), "an idle session is shown as asking");
+		expect(!rowOf(shell)?.querySelector(".terminal-row-detail.asking"), "an idle session is shown as asking");
 		await prompt();
 		// A .jsonl outside Claude Code's projects folder, directly or through a link inside it, is not read:
 		// the state shows, without a line.
@@ -3755,7 +3828,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			shell.send(`printf '\\033]7777;verterm-agent;claude;waiting;%s\\007' ${path}; sleep 4\r`);
 			await until("the state arrives", () => (shell.status?.agentState?.state === "waiting" ? true : null));
 			await sleep(1500);
-			expect(!document.querySelector(".workspace.active .workspace-agent"), `a transcript outside the projects folder was read (${path})`);
+			// The row keeps its two lines for it, empty (or with the notice that the agent waits): never the transcript's words.
+			const words = rowOf(shell)?.querySelector(".terminal-row-detail");
+			expect(words && !words.matches(".asking") && !words.textContent?.includes("npm test"), `a transcript outside the projects folder was read (${path}): "${words?.textContent}"`);
 			await prompt();
 		}
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
@@ -3836,9 +3911,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(attention.includes(paneA) && !attention.includes(paneB), "the reporting pane is not the only one marked");
 			const notice = workspaces.notifications.latestUnread(workspace);
 			expect(notice?.view === paneA && notice.body === "Codex の応答が終わりました", `notice: ${JSON.stringify(notice && { body: notice.body, fromA: notice.view === paneA })}`);
-			row = await until("the sidebar shows Codex's state", () => {
-				const text = [...document.querySelectorAll(".workspace")].find((each) => !each.classList.contains("active"))?.querySelector(".workspace-meta.status")?.textContent ?? "";
-				return text.includes("Codex · 完了") ? text : null;
+			// The workspace is behind another: its tab says there is something unread, and what, in its tooltip.
+			row = await until("the workspace's tab shows the unread notice", () => {
+				const tab = tabOf(workspaces, workspace);
+				return tab && !tab.classList.contains("active") && tab.dataset.state === "unread" && tab.title.includes("Codex の応答が終わりました") ? `tab ${tab.dataset.state}` : null;
 			});
 			await until("the second turn is a notice too", () => noticesFrom(paneA) === earlier + 2, 10_000).catch((error: Error) => {
 				throw new Error(`${error.message} (${noticesFrom(paneA) - earlier} notices, state ${JSON.stringify(paneA.status?.agentState)}, pane A: ${tail(paneA)})`);
@@ -3866,12 +3942,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(petNameB !== petNameA, "panes A and B share one pet file");
 				petNames.push(petNameB);
 			}
-			// Without the notices (checked above) the row leads with the state: the shot shows it and both panes.
+			// In front, each pane has a row of its own with its own state, and the tab counts the one waiting: the shot shows them.
 			workspaces.notifications.forget((each) => each.owner === workspace);
 			workspaces.switchTo(workspace);
-			await until("the row leads with Codex's state", () =>
-				document.querySelector(".workspace.active .workspace-line")?.querySelector(".workspace-meta.status")?.textContent?.includes("Codex · 入力待ち"),
-			);
+			await until("each pane's row shows its own state", () => {
+				const titleOf = (pane: TerminalTab) => rowOf(pane)?.querySelector(".terminal-row-title")?.textContent ?? "";
+				if (!titleOf(paneA).includes("Codex") || !titleOf(paneA).includes("完了")) return false;
+				return python === "no" || (titleOf(paneB).includes("入力待ち") && tabOf(workspaces, workspace)?.querySelector(".workspace-badge")?.textContent === "待ち 1");
+			});
 			await shot("sidebar-codex");
 			workspaces.switchTo(first);
 			await until("both panes are cleared back at the prompt", () => paneA.status?.agentState === null && paneB.status?.agentState === null, 15_000);
@@ -3908,9 +3986,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			});
 		await state("running");
 		await state("waiting");
-		const row = await until("the sidebar shows OpenCode's state", () => {
-			const texts = [...document.querySelectorAll(".workspace:not(.active) .workspace-meta.status")].map((each) => each.textContent ?? "");
-			return texts.find((text) => text.includes("OpenCode · 入力待ち")) ?? null;
+		// The workspace is behind another: its tab counts the terminal waiting.
+		const row = await until("the workspace's tab shows that OpenCode waits", () => {
+			const tab = tabOf(workspaces, workspace);
+			return tab && !tab.classList.contains("active") && tab.dataset.state === "waiting" ? (tab.querySelector(".workspace-badge")?.textContent ?? null) : null;
 		});
 		const notice = await until("a notice that OpenCode waits", () => workspaces.notifications.latestUnread(workspace));
 		expect(notice.body === "OpenCode が入力を待っています", `notice: ${notice.body}`);
@@ -3969,8 +4048,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(notice.body === "smoke-notice", `notification body is "${notice.body}"`);
 		expect(workspace.layout.attentionViews().includes(shell), "terminal tab is not flagged");
 		await sleep(200);
-		const shown = document.querySelector(".workspace-notice")?.textContent;
-		expect(shown === "smoke-notice", `sidebar shows "${shown}"`);
+		// Behind another workspace: its tab is marked, with the notice's words in its tooltip.
+		const tab = tabOf(workspaces, workspace);
+		expect(tab?.dataset.state === "unread" && tab.title.includes("smoke-notice"), `the workspace's tab is "${tab?.dataset.state}" with the tooltip "${tab?.title}"`);
 		expect(workspaces.notifications.jumpToUnread(), "nothing to jump to");
 		expect(workspaces.current === workspace, "jump did not switch workspace");
 		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);
@@ -4097,7 +4177,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(out.includes(`"id": "${shell!.scrollbackId}"`), "verterm list does not show the pane");
 			await until("the status line", () => (workspace.status.get("smoke") === "CTRL_2" ? true : null));
 			await sleep(200);
-			const shown = [...document.querySelectorAll(".workspace-meta.script-status")].map((el) => el.textContent);
+			const shown = [...document.querySelectorAll("#workspace-info .script-status")].map((el) => el.textContent);
 			expect(shown.includes("CTRL_2"), `the sidebar shows ${JSON.stringify(shown)}`);
 			await shot("control-status");
 			// Windows: run from cmd.exe, verterm.cmd (which goes to its own folder) leaves the caller's folder as it was
@@ -4656,11 +4736,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				}
 			};
 			for (const id of ["sidebar", "stage", "filepanel"]) inside(document.getElementById(id)!, bounds, `#${id}`);
-			// Workspace rows are all the same height, however much each has to show.
-			const rowHeights = new Set([...document.querySelectorAll("#sidebar .workspace")].map((el) => Math.round(el.getBoundingClientRect().height)));
-			if (rowHeights.size > 1) note(`workspace rows differ in height: ${[...rowHeights].join(", ")}px`);
+			for (const id of ["workspace-bar", "columns"]) inside(document.getElementById(id)!, bounds, `#${id}`);
+			// Workspace tabs are all one size and terminal rows all one height, however much each has to show.
+			const tabSizes = new Set([...document.querySelectorAll("#workspaces .workspace")].map((el) => `${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
+			if (tabSizes.size > 1) note(`workspace tabs differ in size: ${[...tabSizes].join(", ")}`);
+			const rowHeights = new Set([...document.querySelectorAll("#terminals .terminal-row")].map((el) => Math.round(el.getBoundingClientRect().height)));
+			if (rowHeights.size > 1) note(`terminal rows differ in height: ${[...rowHeights].join(", ")}px`);
+			const barBox = document.getElementById("workspace-bar")!.getBoundingClientRect();
+			for (const el of document.querySelectorAll("#workspace-bar > *")) inside(el, barBox, `top bar ${el.className || el.id}`);
 			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
-			for (const el of document.querySelectorAll("#sidebar .titlebar, #sidebar .workspace, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .terminal-row, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
 			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#filepanel .files-head, #filepanel .files-head > *")) inside(el, panelBox, `file panel ${el.className || el.id}`);
 			for (const pane of first.layout.el.querySelectorAll<HTMLElement>(".pane")) {
