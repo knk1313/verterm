@@ -446,10 +446,11 @@ body.mac #workspace-bar { height: 38px; padding-left: 78px; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs.more-left { --fade-left: 28px; }
 .tabs.more-right { --fade-right: 28px; }
-.pane-actions { display: flex; align-items: center; gap: 1px; padding: 0 var(--space-2); opacity: 0; transition: opacity 0.12s; }
+/* The strip's right side keeps a transparent top edge as .tab does, so its contents sit at the height of the tab titles. */
+.pane-actions { display: flex; align-items: center; gap: 1px; padding: 0 var(--space-2); border-top: 2px solid transparent; opacity: 0; transition: opacity 0.12s; }
 .pane:hover .pane-actions, .pane.focused .pane-actions { opacity: 1; }
 /* Branch and change size. */
-.pane-git { flex: none; display: flex; align-items: center; gap: 5px; max-width: 45%; padding: 0 6px; color: var(--text-muted); font: var(--font-xs) var(--mono); white-space: nowrap; overflow: hidden; }
+.pane-git { flex: none; display: flex; align-items: center; gap: 5px; max-width: 45%; padding: 0 6px; border-top: 2px solid transparent; color: var(--text-muted); font: var(--font-xs) var(--mono); white-space: nowrap; overflow: hidden; }
 .pane-git[hidden] { display: none; }
 .pane-git-icon { display: grid; flex: none; }
 .pane-git-add { flex: none; color: var(--success); }
