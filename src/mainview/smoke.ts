@@ -4048,9 +4048,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(notice.body === "smoke-notice", `notification body is "${notice.body}"`);
 		expect(workspace.layout.attentionViews().includes(shell), "terminal tab is not flagged");
 		await sleep(200);
-		// Behind another workspace: its tab is marked, with the notice's words in its tooltip.
+		// Behind another workspace: its tab is marked, with the notice's words in its tooltip. (On Windows the
+		// agent-state check's "waiting" is still on this terminal, and outranks the notice as the mark.)
 		const tab = tabOf(workspaces, workspace);
-		expect(tab?.dataset.state === "unread" && tab.title.includes("smoke-notice"), `the workspace's tab is "${tab?.dataset.state}" with the tooltip "${tab?.title}"`);
+		expect(tab && ["unread", "waiting"].includes(tab.dataset.state ?? "") && tab.title.includes("smoke-notice"), `the workspace's tab is "${tab?.dataset.state}" with the tooltip "${tab?.title}"`);
 		expect(workspaces.notifications.jumpToUnread(), "nothing to jump to");
 		expect(workspaces.current === workspace, "jump did not switch workspace");
 		await until("marked read", () => workspaces.notifications.unreadCount === 0, 3000);

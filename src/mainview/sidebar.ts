@@ -58,13 +58,15 @@ function workspaceTab(workspace: Workspace, index: number, manager: WorkspaceMan
 	const unread = manager.notifications.latestUnread(workspace);
 	const state: WorkspaceState = waiting > 0 ? "waiting" : unread ? "unread" : running ? "running" : "idle";
 	const name = workspace.root.name || workspace.root.display;
-	// The tab has no room for a notice's words: they are in its tooltip (and in the terminal's row once the workspace is in front).
-	const said = waiting > 0 ? `入力待ち ${waiting} 件` : unread ? `${WORKSPACE_STATE.unread}: ${unread.body || unread.title}` : WORKSPACE_STATE[state];
+	const said = waiting > 0 ? `入力待ち ${waiting} 件` : WORKSPACE_STATE[state];
+	// The tab has no room for a notice's words: they are in its tooltip (and in the terminal's row once the
+	// workspace is in front), also when a terminal waiting for the user is what the mark shows.
+	const tip = [waiting > 0 ? said : "", unread ? `${WORKSPACE_STATE.unread}: ${unread.body || unread.title}` : waiting > 0 ? "" : said].filter(Boolean).join("、");
 	const hint = index < 9 ? `  (${jumpHint}${index + 1})` : "";
 	const tab = h(
 		`div.workspace${active ? ".active" : ""}`,
 		{
-			title: `${workspace.root.path}${said ? ` — ${said}` : ""}${hint}`,
+			title: `${workspace.root.path}${tip ? ` — ${tip}` : ""}${hint}`,
 			tabindex: "0",
 			"aria-current": active ? "true" : undefined,
 			"data-state": state,
@@ -72,7 +74,7 @@ function workspaceTab(workspace: Workspace, index: number, manager: WorkspaceMan
 		h(`span.workspace-state.${state}`, { "aria-hidden": "true" }),
 		h("span.workspace-name", null, name),
 		// The mark and the count are drawn only: said in words for a screen reader.
-		state === "idle" ? null : h("span.offscreen", null, waiting > 0 ? said : WORKSPACE_STATE[state]),
+		said ? h("span.offscreen", null, said) : null,
 		// Always there, so the name ends at the same place on every tab.
 		h(
 			"span.workspace-slot",
