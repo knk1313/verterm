@@ -3647,7 +3647,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(first.group === one, "the shortcut did not go to the previous group");
 			arrow("ArrowDown");
 			expect(first.group === two, "the shortcut did not go to the next group");
-			done.push("row, number key and ⌃⌘↑↓ switch groups");
+			// Typed in the terminal (Ctrl+Shift+↑ on Windows/Linux, which a text field keeps for itself), it still switches.
+			const typedIn = workspaces.groupTerminals(two)[0]?.inputElement();
+			expect(typedIn, "the new group's terminal has no input element");
+			typedIn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", ctrlKey: true, metaKey: isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
+			expect(first.group === one, "the shortcut typed in the terminal did not go to the previous group");
+			arrow("ArrowDown");
+			done.push("row, number key and ⌃⌘↑↓ switch groups, from the terminal too");
 
 			// A name of the user's own: a double click on the row, typed, Enter. Esc leaves it as it was; an empty one goes back to the tab's name.
 			const named = async (text: string, end: "Enter" | "Escape") => {
