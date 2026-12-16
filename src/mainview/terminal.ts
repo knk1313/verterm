@@ -602,6 +602,8 @@ export function createTerminalTab(
 						flushOutput();
 						exited = true;
 						dropResume();
+						// The server leaves the closing to this side, once everything before "exit" has been taken.
+						socket?.close();
 						hooks.onExit(view, message.code);
 						break;
 					case "dropped": {
