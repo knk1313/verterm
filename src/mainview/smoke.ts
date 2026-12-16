@@ -3612,6 +3612,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const key = (code: string, text: string, extra: KeyboardEventInit = {}) =>
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: text, code, metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true, ...extra }));
 		const done: string[] = [];
+		let restoreFailed: string | null = null;
 		try {
 			// ⌘T: another tab in the focused pane, not another row.
 			const tabsBefore = one.layout.tabCount;
@@ -3735,8 +3736,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			for (const group of [...first.groups]) if (group !== one) workspaces.closeGroup(first, group);
 			workspaces.switchGroup(first, one);
 			for (const view of one.layout.views()) if (!kept.has(view)) one.layout.closeView(view);
-			await until("the first group is as it was", () => workspaces.terminals(first).length === terminalsBefore && first.groups.length === 1, 10_000).catch(() => {});
+			// Not thrown here, so that a failure in the checks above is the one reported.
+			await until("the first group is as it was", () => workspaces.terminals(first).length === terminalsBefore && first.groups.length === 1, 10_000).catch((error: Error) => {
+				restoreFailed = error.message;
+			});
 		}
+		// The checks after this one go on from here: say so when it was not put back.
+		if (restoreFailed) throw new Error(`${restoreFailed} (${workspaces.terminals(first).length} terminals, ${terminalsBefore} before; ${first.groups.length} groups)`);
 		return done.join("; ");
 	});
 
