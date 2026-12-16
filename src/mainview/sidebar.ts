@@ -488,8 +488,8 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		if (next) bringIntoView(next);
 	});
 
-	const groupHint = isMac ? "⌘" : "Ctrl+Shift+";
-	const jumpHint = isMac ? "⌥⌘" : "Ctrl+Shift+Alt+";
+	const groupHint = isMac ? "⌃⌘" : "Ctrl+Shift+Alt+";
+	const jumpHint = isMac ? "⌘" : "Ctrl+Shift+";
 	/** What the workspace's own line last showed: it is rebuilt only when that changed, so its buttons keep the keyboard and their clicks. */
 	let infoShown = "";
 	/** The workspace whose tab was last brought into view (a switch scrolls to its tab; a redraw does not). */

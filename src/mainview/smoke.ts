@@ -3640,8 +3640,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// Its row: pressing it shows the group; the number keys and ⌃⌘↑ / ⌃⌘↓ do too.
 			rows()[0]!.click();
 			expect(first.group === one && !one.layout.el.hidden && two.layout.el.hidden, "pressing a row did not show its group");
-			key("Digit2", "2");
+			key("Digit2", "2", isMac ? { ctrlKey: true } : { altKey: true });
 			expect(first.group === two, "the number key did not select the second group");
+			// ⌘ and a number (Ctrl+Shift elsewhere) pick a workspace, not a group.
+			const place = workspaces.list.indexOf(first);
+			if (place < 8) {
+				key(`Digit${place + 1}`, String(place + 1));
+				expect(workspaces.current === first && first.group === two, "⌘ and the workspace's number changed the group, or another workspace came in front");
+			}
 			const arrow = (name: "ArrowUp" | "ArrowDown", move = false) =>
 				window.dispatchEvent(new KeyboardEvent("keydown", { key: name, code: name, ctrlKey: true, metaKey: isMac, shiftKey: isMac ? move : true, bubbles: true, cancelable: true }));
 			arrow("ArrowUp");
