@@ -145,7 +145,6 @@ export interface TerminalTab extends TabView {
 }
 
 export interface TerminalHooks {
-	onTitle(view: TabView, title: string): void;
 	onBell(view: TabView): void;
 	/** The program in the terminal asked for attention (OSC 9 / 777 / 99). */
 	onNotify(view: TabView, title: string, body: string): void;
@@ -651,9 +650,10 @@ export function createTerminalTab(
 			if (gridTimes.length > 64) gridTimes.shift();
 			sendSize();
 		});
-		term.onTitleChange((title) => {
-			if (title) hooks.onTitle(view, title);
-		});
+		// The title a program sets (OSC 0 / 2) is not used: the tab is named after the shell's folder
+		// (WorkspaceManager.onTerminalStatus). Both used to be shown, whichever came last: each status
+		// report put the folder back over the program's title, the tab's and its group's name flipped
+		// between the two, and the tab strip was rebuilt every time.
 		term.onBell(() => hooks.onBell(view));
 		stopZoom = onTextScale((scale) => {
 			if (!term) return;

@@ -8,6 +8,9 @@ import { findGitRepo, gitBranch } from "./git-repo";
 import { isInside } from "./roots";
 import { runCommand } from "./run";
 
+/** Sorts paths as localeCompare does; one collator, where localeCompare sets one up for every comparison. */
+const byPath = new Intl.Collator();
+
 const NULL_DEVICE = process.platform === "win32" ? "NUL" : "/dev/null";
 
 // The folder may come from an archive with a crafted .git/config, and verTerm
@@ -54,11 +57,23 @@ const GIT_ENV = {
 };
 
 // git gets a longer budget than the default: status in a large repository can be slow.
-const run = (command: string[], cwd: string, pairs: [string, string][], timeoutMs = 20_000) =>
-	runCommand(command, { cwd, env: { ...GIT_ENV, ...configEnv(pairs) }, timeoutMs });
+const run = (command: string[], cwd: string, pairs: [string, string][], timeoutMs = 20_000, maxBytes?: number) =>
+	runCommand(command, { cwd, env: { ...GIT_ENV, ...configEnv(pairs) }, timeoutMs, maxBytes });
+
+/**
+ * Most of a diff that is read. The view draws 20,000 rows at most (MAX_DIFF_ROWS in
+ * src/mainview/viewers/diff.ts), but the whole diff used to be read, sent and parsed first, and
+ * again every few seconds while its tab was in front: the diff of a large untracked file (a log,
+ * a data file) is the file itself.
+ */
+const MAX_DIFF_BYTES = 8 * 1024 * 1024;
+
+/** A diff command's output; cut short, it says so in a line the view shows (a "\\" line, as git's own notes are). */
+const diffText = (result: Awaited<ReturnType<typeof runCommand>>) =>
+	result.truncated ? `${result.stdout}\n\\ 差分が大きいため、ここで打ち切りました（先頭の ${MAX_DIFF_BYTES / (1024 * 1024)} MB まで）\n` : result.stdout;
 
 const FILTER_TTL_MS = 2000;
-const filterCache = new Map<string, { at: number; pairs: [string, string][] }>();
+const filterCache = new Map<string, { at: number; pairs: Promise<[string, string][]> }>();
 
 /**
  * Empty out every filter driver the repository's config defines (a
@@ -68,21 +83,26 @@ const filterCache = new Map<string, { at: number; pairs: [string, string][] }>()
 async function filterOverrides(cwd: string): Promise<[string, string][]> {
 	const cached = filterCache.get(cwd);
 	if (cached && Date.now() - cached.at < FILTER_TTL_MS) return cached.pairs;
-	const listed = await run(["git", "config", "-z", "--name-only", "--get-regexp", "^filter\\."], cwd, SAFE_CONFIG);
-	const pairs: [string, string][] = [];
-	for (const key of new Set(listed.stdout.split("\0"))) {
-		const match = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key);
-		if (match) pairs.push([key, match[2]!.toLowerCase() === "required" ? "false" : ""]);
-	}
+	// The answer on its way is kept, not only the answer: the git commands of one round (four for
+	// a status) start together, and each used to ask for itself before any had an answer to share.
+	const pairs = (async () => {
+		const listed = await run(["git", "config", "-z", "--name-only", "--get-regexp", "^filter\\."], cwd, SAFE_CONFIG);
+		const found: [string, string][] = [];
+		for (const key of new Set(listed.stdout.split("\0"))) {
+			const match = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key);
+			if (match) found.push([key, match[2]!.toLowerCase() === "required" ? "false" : ""]);
+		}
+		return found;
+	})();
 	filterCache.set(cwd, { at: Date.now(), pairs });
 	return pairs;
 }
 
-export async function runGit(cwd: string, args: string[]) {
+export async function runGit(cwd: string, args: string[], maxBytes?: number) {
 	const pairs = [...SAFE_CONFIG, ...(await filterOverrides(cwd))];
 	// -c as well, for a git older than GIT_CONFIG_COUNT.
 	const flags = SAFE_CONFIG.flatMap(([key, value]) => ["-c", `${key}=${value}`]);
-	return run(["git", "--literal-pathspecs", "-c", "core.quotepath=off", ...flags, ...args], cwd, pairs);
+	return run(["git", "--literal-pathspecs", "-c", "core.quotepath=off", ...flags, ...args], cwd, pairs, undefined, maxBytes);
 }
 
 function classify(index: string, worktree: string): GitFileStatus["status"] {
@@ -123,7 +143,7 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 		if (!path.startsWith(prefix)) continue;
 		files.push({ path: path.slice(prefix.length), status: classify(x, y), staged: x !== " " && x !== "?" });
 	}
-	files.sort((a, b) => a.path.localeCompare(b.path));
+	files.sort((a, b) => byPath.compare(a.path, b.path));
 	const head = headOut.ok ? headOut.stdout.trim() || null : null;
 	return { repo: true, branch: gitBranch(root), head, files, insertions: count("insertion"), deletions: count("deletion") };
 }
@@ -138,16 +158,16 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 	const tracked = await runGit(root, ["ls-files", "--error-unmatch", "--", path]);
 	const hasHead = (await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"])).ok;
 	if (tracked.ok && hasHead) {
-		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "HEAD", "--", path])).stdout;
+		return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "HEAD", "--", path], MAX_DIFF_BYTES));
 	}
 	if (tracked.ok) {
 		// Repository without commits: compare against the empty tree via the index.
-		return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--cached", "--", path])).stdout;
+		return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--cached", "--", path], MAX_DIFF_BYTES));
 	}
 	const real = await realpath(full).catch(() => null);
 	if (real === null || !isInside(root, real)) return "";
 	// --no-index exits 1 when the files differ; that is the expected case here.
-	return (await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--no-index", "--", NULL_DEVICE, path])).stdout;
+	return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--no-index", "--", NULL_DEVICE, path], MAX_DIFF_BYTES));
 }
 
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/i;
@@ -233,7 +253,7 @@ export async function gitCommitFiles(root: string, commit: string): Promise<GitC
 			files.push({ path: path.slice(prefix.length), status });
 		}
 	}
-	files.sort((a, b) => a.path.localeCompare(b.path));
+	files.sort((a, b) => byPath.compare(a.path, b.path));
 	return files;
 }
 
@@ -242,7 +262,7 @@ export async function gitCommitDiff(root: string, commit: string, path: string):
 	if (!COMMIT_HASH.test(commit) || !findGitRepo(root)) return "";
 	const full = resolve(root, path);
 	if (full === root || !isInside(root, full)) return "";
-	return (await runGit(root, ["show", NO_SIGNATURES, "--format=", "--no-color", "-m", "--first-parent", ...NO_DIFF_PROGRAMS, commit, "--", path])).stdout;
+	return diffText(await runGit(root, ["show", NO_SIGNATURES, "--format=", "--no-color", "-m", "--first-parent", ...NO_DIFF_PROGRAMS, commit, "--", path], MAX_DIFF_BYTES));
 }
 
 const PR_TTL_MS = 60_000;

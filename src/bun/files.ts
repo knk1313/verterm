@@ -1,6 +1,6 @@
 // File listing, full-text search and write operations inside a root.
 
-import { lstat, mkdir, realpath, rename, stat, writeFile as fsWriteFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rename, stat, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { FsOperation, VertermConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
@@ -13,6 +13,9 @@ const MAX_SEARCH_FILE_BYTES = 1_000_000;
 const MAX_MATCHES = 2000;
 const MAX_MATCHES_PER_FILE = 100;
 const PREVIEW_CHARS = 240;
+
+/** Sorts paths as localeCompare does. */
+const byPath = new Intl.Collator();
 
 /** `partial`: not every file is listed (the walk or the count limit stopped it). */
 const listCache = new Map<string, { at: number; files: string[]; partial: boolean }>();
@@ -29,7 +32,6 @@ const WALK_MAX_DEPTH = 8;
  * rather than crawling a whole disk.
  */
 async function walk(root: string, exclude: Set<string>, showHidden: boolean): Promise<{ files: string[]; partial: boolean }> {
-	const { readdir } = await import("node:fs/promises");
 	const files: string[] = [];
 	const queue: [string, number][] = [["", 0]];
 	let tooDeep = false;
@@ -80,7 +82,8 @@ async function listing(root: string, options: VertermConfig["explorer"]): Promis
 		}
 	}
 	found ??= await walk(root, new Set(options.exclude), options.showHidden);
-	found.files.sort((a, b) => a.localeCompare(b));
+	// One collator for the whole sort (up to MAX_FILES paths, on the process that carries the terminals' output).
+	found.files.sort(byPath.compare);
 	const entry = { at: Date.now(), ...found };
 	listCache.set(root, entry);
 	return entry;

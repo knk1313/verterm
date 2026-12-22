@@ -265,7 +265,10 @@ async function main() {
 
 	// Remember the layout whenever it settles, and once more as the window closes.
 	let lastSaved = "";
-	const saveSession = () => {
+	/** Saves that failed in a row, and when the next may be tried. */
+	let saveFailures = 0;
+	let saveAgainAt = 0;
+	const saveSession = (closing = false) => {
 		const state: SessionState = {
 			version: 1,
 			workspaces: workspaces.snapshot(),
@@ -279,11 +282,25 @@ async function main() {
 		};
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;
+		// After a save that failed, wait before the next (see retry). Not as the window closes: that is the last chance.
+		if (!closing && Date.now() < saveAgainAt) return;
 		lastSaved = serialized;
-		void api.saveSession(state).catch(() => {});
+		// Not saved (the request failed or was refused): forget it, so a later beat tries again rather
+		// than wait for the layout to change. Later each time it fails again (4 s, 8 s, ... a minute at
+		// most): a server that keeps refusing is not sent the whole state every beat.
+		const retry = () => {
+			if (lastSaved === serialized) lastSaved = "";
+			saveFailures++;
+			saveAgainAt = Date.now() + Math.min(60_000, 2000 * 2 ** saveFailures);
+		};
+		void api.saveSession(state).then((response) => {
+			if (!response.ok) return retry();
+			saveFailures = 0;
+			saveAgainAt = 0;
+		}, retry);
 	};
-	setInterval(saveSession, 2000);
-	window.addEventListener("pagehide", saveSession);
+	setInterval(() => saveSession(), 2000);
+	window.addEventListener("pagehide", () => saveSession(true));
 
 	// Milliseconds from navigation start until the UI is built (includes
 	// downloading and evaluating the bundle).

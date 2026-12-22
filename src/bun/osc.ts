@@ -127,11 +127,17 @@ export class OscScanner {
 
 	feed(chunk: Uint8Array): OscEvent[] {
 		const events: OscEvent[] = [];
-		for (const byte of chunk) {
+		for (let index = 0; index < chunk.length; index++) {
+			if (this.state === "text") {
+				// Nearly all output is plain text: jump to the next ESC rather than look at every byte
+				// (this runs on the main process for all that every terminal prints).
+				index = chunk.indexOf(ESC, index);
+				if (index < 0) break;
+				this.state = "esc";
+				continue;
+			}
+			const byte = chunk[index]!;
 			switch (this.state) {
-				case "text":
-					if (byte === ESC) this.state = "esc";
-					break;
 				case "esc":
 					if (byte === 0x5d /* ] */) {
 						this.state = "osc";

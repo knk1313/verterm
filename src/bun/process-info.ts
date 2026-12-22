@@ -29,7 +29,6 @@ export const processInfoSupported = process.platform !== "win32";
 // degrades to "unknown" instead of stalling the terminals' status updates.
 const run = async (command: string[]) => (await runCommand(command, { timeoutMs: 5000 })).stdout;
 
-
 /**
  * Inspect the given shell pids. The working directory is looked up only for
  * `cwdPids` (the others get cwd null), and `withPorts` is separate because
@@ -55,20 +54,27 @@ export async function inspectShells(shellPids: number[], withPorts: boolean, cwd
 		const ppid = Number(match[2]);
 		// Login shells show up as "-zsh".
 		rows.set(pid, { ppid, tpgid: Number(match[3]), name: basename(match[4]!.trim()).replace(/^-/, "") });
-		children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+		// Appended in place: copying the list for each child was quadratic for a parent of many (launchd).
+		const siblings = children.get(ppid);
+		if (siblings) siblings.push(pid);
+		else children.set(ppid, [pid]);
 	}
 	const cwds = parseLsof(cwdOut);
 	const listeners = parseLsof(portOut);
 
 	for (const shell of shellPids) {
 		const row = rows.get(shell);
+		// Not listed: `ps` failed or timed out (a busy machine), or the shell is gone. Nothing is said
+		// about it then, so the caller keeps what it knew: an answer made of nothing read as "back at
+		// the prompt, no agent", and dropped the agent's state and the conversation to resume.
+		if (!row) continue;
 		const descendants: number[] = [];
 		for (const queue = [...(children.get(shell) ?? [])]; queue.length > 0; ) {
 			const pid = queue.pop()!;
 			descendants.push(pid);
 			queue.push(...(children.get(pid) ?? []));
 		}
-		const leader = row && row.tpgid > 0 && row.tpgid !== shell ? rows.get(row.tpgid) : undefined;
+		const leader = row.tpgid > 0 && row.tpgid !== shell ? rows.get(row.tpgid) : undefined;
 		const ports = new Set<number>();
 		for (const pid of descendants) {
 			for (const name of listeners.get(pid) ?? []) {
@@ -79,7 +85,7 @@ export async function inspectShells(shellPids: number[], withPorts: boolean, cwd
 		result.set(shell, {
 			cwd: cwds.get(shell)?.[0] ?? null,
 			foreground: leader?.name ?? null,
-			group: leader ? row!.tpgid : null,
+			group: leader ? row.tpgid : null,
 			agent: descendants.map((pid) => rows.get(pid)?.name ?? "").find((name) => AGENTS.test(name)) ?? null,
 			ports: [...ports].sort((a, b) => a - b),
 		});

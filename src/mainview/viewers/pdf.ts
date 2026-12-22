@@ -79,6 +79,7 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 		rejectFirst = reject;
 	});
 	firstPage.catch(() => {});
+	let firstPainted = false;
 
 	const scale = () => (zoom === "fit" ? Math.max(0.2, (scroller.clientWidth - 32) / base.width) : zoom);
 
@@ -128,7 +129,12 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 			transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
 		}).promise;
 		if (mine !== generation) return;
-		if (pageNumber === 1) resolveFirst({ pages: doc.numPages, ...inspectCanvas(canvas) });
+		// Once: the promise takes only the first answer, and reading the canvas back (inspectCanvas copies
+		// every pixel, up to MAX_CANVAS_PIXELS) on each zoom, resize and reload cost time and memory for nothing.
+		if (pageNumber === 1 && !firstPainted) {
+			firstPainted = true;
+			resolveFirst({ pages: doc.numPages, ...inspectCanvas(canvas) });
+		}
 		// Scrolled away while drawing: drop the canvas (it is drawn again on return).
 		if (!near.has(slot)) return;
 		slot.querySelector("canvas")?.remove();
@@ -230,6 +236,15 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 						// Release the bitmap; the slot keeps its size (scroll position)
 						// and its text layer (find).
 						slot.querySelector("canvas")?.remove();
+						// ...and, for a page that was drawn, what pdf.js keeps of it (its drawing commands and decoded
+						// images, for as long as the document is open otherwise). While the page is still being
+						// drawn cleanup() does nothing; the pages never drawn are not even asked for.
+						if (slot.dataset.rendered !== undefined) {
+							void doc
+								?.getPage(Number(slot.dataset.page))
+								.then((page) => page.cleanup())
+								.catch(() => {});
+						}
 						delete slot.dataset.rendered;
 					}
 				}

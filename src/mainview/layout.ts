@@ -183,6 +183,11 @@ export class PaneLayout {
 		return this.panes().flatMap((pane) => pane.tabs.map((tab) => tab.view));
 	}
 
+	/** The focused pane's tabs, in the order of its tab strip (for tests: what the number keys count). */
+	focusedViews(): TabView[] {
+		return this.focused.tabs.map((tab) => tab.view);
+	}
+
 	/** Unread-attention views, in pane order. */
 	attentionViews(): TabView[] {
 		return this.panes().flatMap((pane) => pane.tabs.filter((tab) => tab.attention).map((tab) => tab.view));
@@ -832,7 +837,9 @@ export class PaneLayout {
 		if (pane.active === tab) {
 			pane.active = null;
 			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
-			if (next) this.activate(pane, next);
+			// A tab that ended by itself ("force": its shell exited) in a pane without the keyboard
+			// does not take it: the user is typing in another pane.
+			if (next) this.activate(pane, next, mode !== "force" || pane === this.focused);
 			else this.closePane(pane);
 			return true;
 		}

@@ -24,6 +24,9 @@ export function isInside(root: string, path: string): boolean {
  */
 const NOT_A_NAME = process.platform === "win32" ? /[\\/\0]/ : /[/\0]/;
 
+/** The tree's order of names (file2 before file10). One collator: the tree is listed again every few seconds. */
+const byName = new Intl.Collator(undefined, { numeric: true });
+
 export class RootRegistry {
 	private roots = new Map<string, string>();
 
@@ -139,7 +142,7 @@ export class RootRegistry {
 			});
 		}
 		return entries.sort((a, b) =>
-			a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1,
+			a.dir === b.dir ? byName.compare(a.name, b.name) : a.dir ? -1 : 1,
 		);
 	}
 }

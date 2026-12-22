@@ -3120,6 +3120,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// A diff is only of a file in the workspace.
 		const outside = await files.gitDiff(isWindows ? "C:\\Windows\\win.ini" : "/etc/hosts");
 		expect(outside === "", `diff of a file outside the workspace returned ${outside.length} chars`);
+		// A diff too large to be worth reading whole (an untracked data file: its diff is the file) is cut
+		// at 8 MB and says so in its last line, which the view shows as a note.
+		await files.writeNew("smoke-huge.txt", new Blob([`${"0123456789".repeat(10)}\n`.repeat(100_000)])); // about 10 MB
+		try {
+			const huge = await files.gitDiff("smoke-huge.txt");
+			expect(huge.length > 7_000_000 && huge.length < 9_000_000, `the diff of a 10 MB file came as ${huge.length} chars`);
+			expect(/\n\\ 差分が大きいため、ここで打ち切りました.*\n$/.test(huge), `a diff cut short does not end with the note: ${JSON.stringify(huge.slice(-80))}`);
+			expect((await files.gitDiff("smoke-huge.txt")) === huge, "a diff cut short is not cut at the same place each time");
+		} finally {
+			await files.fs({ op: "trash", path: "smoke-huge.txt" }).catch(() => {});
+		}
 		sidebar.show("git");
 		const rows = await until("changes panel", () => document.querySelectorAll("#panel-host .git-row").length, 5000);
 		// Commit graph: commits load with compact per-row SVG rails, 50/50 resizable vertical split, expand to show changed files, and open commit diffs.
@@ -3616,17 +3627,22 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		try {
 			// ⌘T: another tab in the focused pane, not another row.
 			const tabsBefore = one.layout.tabCount;
-			const firstTab = one.layout.activeView;
 			key("KeyT", "t");
 			expect(one.layout.tabCount === tabsBefore + 1 && first.groups.length === 1, `a new tab gave ${one.layout.tabCount - tabsBefore} tab(s) and ${first.groups.length} group(s)`);
 			const newTab = one.layout.activeView;
 			// A tab of the focused pane by its number: ⌘ (and ⌃, as before) on macOS, Alt elsewhere; 9 is the last.
 			const tabNumber = (digit: string, extra: KeyboardEventInit) =>
 				window.dispatchEvent(new KeyboardEvent("keydown", { key: digit, code: `Digit${digit}`, bubbles: true, cancelable: true, ...extra }));
+			// Counted along the pane's own strip: the checks before this one left several tabs in it, the tab
+			// that was in front need not be its first, and a new tab opens next to that one, not at the end.
+			const strip = one.layout.focusedViews();
+			expect(strip.length >= 2 && strip.includes(newTab!), `the new tab is not in the focused pane's strip of ${strip.length}`);
 			tabNumber("1", isMac ? { metaKey: true } : { altKey: true });
-			expect(one.layout.activeView === firstTab && first.groups.length === 1, "the number key did not select the first tab of the pane");
+			expect(one.layout.activeView === strip[0] && first.groups.length === 1, "the number key did not select the first tab of the pane");
 			tabNumber("9", isMac ? { ctrlKey: true } : { altKey: true });
-			expect(one.layout.activeView === newTab, "the number 9 did not select the last tab of the pane");
+			expect(one.layout.activeView === strip[strip.length - 1], "the number 9 did not select the last tab of the pane");
+			// Back to the new tab, as the rest of this check goes on from it.
+			if (newTab) one.layout.revealView(newTab);
 			one.layout.split("row");
 			await sleep(100);
 			expect(rows().length === 1, `a new tab and a split made ${rows().length} rows`);
@@ -5271,6 +5287,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await files.fs({ op: "trash", path: "smoke-latin1.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-mixed.txt" }).catch(() => {});
 		await files.fs({ op: "trash", path: "smoke-slow.txt" }).catch(() => {});
+		await files.fs({ op: "trash", path: "smoke-huge.txt" }).catch(() => {});
 		const left = (await files.tree("")).map((entry) => entry.name).filter((name) => name.startsWith("smoke-"));
 		expect(left.length === 0, `scratch files left behind: ${left.join(", ")}`);
 		return "scratch files removed";

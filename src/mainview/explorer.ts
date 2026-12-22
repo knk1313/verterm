@@ -83,12 +83,32 @@ export class Explorer {
 		await this.refresh();
 	}
 
-	/** Re-read the root and every expanded directory. */
+	/** Whether a folder's rows show: it and every folder above it are open. */
+	private shows(path: string): boolean {
+		for (let dir = path; dir; dir = dirName(dir)) if (!this.expanded.has(dir)) return false;
+		return true;
+	}
+
+	/** Whether the tree is on screen (not behind the search or changes panel, nor in a hidden column). */
+	get onScreen(): boolean {
+		return this.el.offsetWidth > 0;
+	}
+
+	/**
+	 * Re-read the root and the open folders whose rows show. A folder left open inside a closed
+	 * one is not read (it stays open, and is read again when the one above it is opened): every
+	 * file brought to the front opens its folders, so over a session the tree asked for more and
+	 * more folders nobody could see, every few seconds.
+	 */
 	async refresh() {
-		const paths = ["", ...this.expanded];
+		const files = this.files;
+		const paths = ["", ...[...this.expanded].filter((path) => this.shows(path))];
 		const results = await Promise.all(
-			paths.map(async (path) => [path, await this.files.tree(path).catch(() => null)] as const),
+			paths.map(async (path) => [path, await files.tree(path).catch(() => null)] as const),
 		);
+		// The tree was pointed at another folder meanwhile (reset): these are the old folder's
+		// listings, and arriving after the new one's they showed the wrong folder until the next poll.
+		if (files !== this.files) return;
 		for (const [path, entries] of results) {
 			if (path === "") this.rootFailed = !entries;
 			if (entries) this.children.set(path, entries);
