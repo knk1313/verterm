@@ -4,7 +4,9 @@
 // Commands started in verTerm's terminal are attributed to verTerm by macOS
 // privacy checks (TCC). Without NSMicrophoneUsageDescription, macOS does not
 // ask for permission: it kills the command with SIGABRT the moment it touches
-// the microphone (e.g. a recorder run from the shell).
+// the microphone (e.g. a recorder run from the shell). Controlling another app
+// (osascript) needs NSAppleEventsUsageDescription in the same way: without it the
+// request can be refused with no question asked.
 //
 // It runs twice (electrobun.config.ts): after the build, before the app is
 // compressed into the update archive, so the app the installer extracts
@@ -17,6 +19,7 @@ import { join } from "node:path";
 
 const USAGE_DESCRIPTIONS = {
 	NSMicrophoneUsageDescription: "ターミナルで実行したコマンドがマイクを使うため",
+	NSAppleEventsUsageDescription: "ターミナルで実行したコマンドがほかのアプリを操作するため",
 };
 
 if (process.env.ELECTROBUN_OS === "macos") {
