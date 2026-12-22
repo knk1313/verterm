@@ -1,0 +1,18 @@
+#!/bin/bash
+# Stands in for /usr/bin/codesign during `npm run build` (scripts/build.mjs puts
+# this folder first in PATH; Electrobun has no setting for the requirement).
+#
+# An ad-hoc signature is identified by its hash, which changes with every build,
+# so macOS would forget the permissions the user granted (microphone, folders,
+# full disk access) on every update. Name the app by its bundle id instead.
+# The price: another ad-hoc signed app that claims the same id also matches, and
+# may be given those permissions. Only a real certificate rules that out.
+# With a real certificate the arguments pass through unchanged.
+set -euo pipefail
+
+target="${!#}"
+if [[ " $* " == *" --sign - "* && "$target" == *.app ]]; then
+	id="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$target/Contents/Info.plist")"
+	exec /usr/bin/codesign --requirements "=designated => identifier \"$id\"" "$@"
+fi
+exec /usr/bin/codesign "$@"
