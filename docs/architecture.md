@@ -108,7 +108,7 @@ canvas/                  部品のキャンバス（npm run canvas。docs/testin
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
 scripts/make-samples.mjs samples/sample.pdf の生成
 scripts/bench-render.ts  ターミナルの描画が1フレームに画面を読み出す時間を、ghostty-web のままと差し替え後で比べる（bun で実行）
-scripts/mac-info-plist.mjs macOS の Info.plist にマイクの使用目的を足す（ビルドの postBuild と postWrap）
+scripts/mac-info-plist.mjs macOS の Info.plist にマイクとほかのアプリの操作の使用目的を足す（ビルドの postBuild と postWrap）
 scripts/build.mjs        配布用のビルド。macOS ではアプリ全体に署名する（`npm run build`）
 scripts/mac-bin/codesign ビルド中の署名に、アプリを ID で見分ける指定を足す（更新しても macOS の許可が残る）
 scripts/make-icon.swift  assets/icon-source.jpeg からアプリのアイコン（assets/icon.png、icon-256.png、icon.iconset）を作る（macOS）

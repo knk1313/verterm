@@ -143,12 +143,18 @@ jobs:
         run: npm run build
       # The smoke test reads the dev app's Info.plist; the release app is wrapped
       # differently (scripts/mac-info-plist.mjs runs again after wrapping), so check it too.
-      - name: Release app says why it uses the microphone
+      - name: Release app says why it uses the microphone and other apps
         if: needs.typecheck.outputs.build == 'true' && runner.os == 'macOS'
-        run: /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" build/stable-macos-arm64/verTerm.app/Contents/Info.plist
-      - name: Release app is signed as a whole
+        run: /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" -c "Print :NSAppleEventsUsageDescription" build/stable-macos-arm64/verTerm.app/Contents/Info.plist
+      # The requirement comes from scripts/mac-bin/codesign. If Electrobun calls codesign
+      # differently one day, the app would be identified by its hash again and lose the
+      # permissions the user granted on every update.
+      - name: Release app is signed as a whole and named by its id
         if: needs.typecheck.outputs.build == 'true' && runner.os == 'macOS'
-        run: codesign --verify --deep --strict build/stable-macos-arm64/verTerm.app
+        run: |
+          app=build/stable-macos-arm64/verTerm.app
+          codesign --verify --deep --strict "$app"
+          codesign -d -r- "$app" 2>&1 | grep -F 'designated => identifier "dev.verterm.app"'
       - uses: actions/upload-artifact@v7
         if: always()
         with:

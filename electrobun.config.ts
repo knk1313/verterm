@@ -96,8 +96,9 @@ export default {
 		win: { bundleCEF: false, icon: "assets/icon-256.png" },
 	},
 	scripts: {
-		// Adds the microphone usage description to Info.plist, so a command run
-		// in the terminal is asked for permission instead of killed (macOS only).
+		// Adds the usage descriptions (microphone, controlling other apps) to
+		// Info.plist, so macOS asks for permission when a command run in the
+		// terminal needs it (macOS only).
 		postBuild: "scripts/mac-info-plist.mjs",
 		// Again after wrapping: it writes the outer app's Info.plist anew.
 		postWrap: "scripts/mac-info-plist.mjs",
