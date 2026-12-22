@@ -183,6 +183,11 @@ export class PaneLayout {
 		return this.panes().flatMap((pane) => pane.tabs.map((tab) => tab.view));
 	}
 
+	/** The focused pane's tabs, in the order of its tab strip (for tests: what the number keys count). */
+	focusedViews(): TabView[] {
+		return this.focused.tabs.map((tab) => tab.view);
+	}
+
 	/** Unread-attention views, in pane order. */
 	attentionViews(): TabView[] {
 		return this.panes().flatMap((pane) => pane.tabs.filter((tab) => tab.attention).map((tab) => tab.view));

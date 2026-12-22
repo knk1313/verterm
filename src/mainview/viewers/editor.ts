@@ -150,7 +150,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 		]);
 	};
 
-	/** The save in progress, or the last one finished (saveNow never rejects). */
+	/** The save in progress, or the last one finished. */
 	let saving: Promise<void> = Promise.resolve();
 	/**
 	 * `check`: only over the version last read or written (refused if it changed or is gone).
@@ -159,7 +159,8 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 	const save = (how: "check" | "overwrite" | "recreate" = "check"): Promise<void> => {
 		// One at a time: a second save sent before the first was answered (auto save, then the shortcut)
 		// carried the same old time of the file, and was refused as a change on disk by someone else.
-		saving = saving.then(() => saveNow(how));
+		// Whatever became of the one before: a save that threw must not stop every save after it.
+		saving = saving.catch(() => {}).then(() => saveNow(how));
 		return saving;
 	};
 	const saveNow = async (how: "check" | "overwrite" | "recreate") => {
