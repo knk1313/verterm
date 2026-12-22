@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "electrobun dev",
     "dev:watch": "electrobun dev --watch",
-    "build": "electrobun build --env=stable",
+    "build": "node scripts/build.mjs",
     "prepare:devkit": "electrobun prepare",
     "smoke": "node scripts/smoke.mjs",
     "typecheck": "tsc --noEmit",

@@ -71,7 +71,26 @@ export default {
 				"native/rust_pty_arm64.dll",
 		},
 		// The app icon: made from assets/icon-source.jpeg by scripts/make-icon.swift.
-		mac: { bundleCEF: false, icons: "assets/icon.iconset" },
+		mac: {
+			bundleCEF: false,
+			icons: "assets/icon.iconset",
+			// scripts/build.mjs sets it for the release build. Other builds are left
+			// unsigned, unless the variable is exported in the shell.
+			codesign: Boolean(process.env.ELECTROBUN_DEVELOPER_ID),
+			// Signing turns on the hardened runtime, which refuses what is not listed.
+			entitlements: {
+				// What Bun's own signature carries.
+				"com.apple.security.cs.allow-jit": true,
+				"com.apple.security.cs.allow-unsigned-executable-memory": true,
+				"com.apple.security.cs.disable-executable-page-protection": true,
+				"com.apple.security.cs.allow-dyld-environment-variables": true,
+				"com.apple.security.cs.disable-library-validation": true,
+				// Commands run in the terminal act under the app's permissions:
+				// the microphone, and controlling other apps (osascript).
+				"com.apple.security.device.audio-input": true,
+				"com.apple.security.automation.apple-events": true,
+			},
+		},
 		linux: { bundleCEF: false, icon: "assets/icon.png" },
 		// Windows takes a PNG of at most 256 px (Hutch converts it to ICO).
 		win: { bundleCEF: false, icon: "assets/icon-256.png" },
