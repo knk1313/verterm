@@ -102,7 +102,8 @@ export function startWatcher(manager: WorkspaceManager, autoReload: () => boolea
 				prCheckedAt.delete(files); // a new branch: look its pull request up now
 				onChange();
 			}
-			await workspace.explorer.refresh();
+			// Not while the tree is out of sight (the search or changes panel, a hidden column): it is read when shown again.
+			if (workspace.explorer.onScreen) await workspace.explorer.refresh();
 			await manager.refreshGit(workspace);
 			if (Date.now() - (prCheckedAt.get(files) ?? 0) >= PR_EVERY_MS) {
 				prCheckedAt.set(files, Date.now());

@@ -207,22 +207,27 @@ function workspaceInfo(workspace: Workspace, hooks: SidebarHooks): HTMLElement[]
 /**
  * Replace a list's rows with new ones, and put the keyboard back where it was:
  * on the row of the same item (after a reorder it is somewhere else), and on
- * the same button in it. The rows are rebuilt on every change.
+ * the same button in it.
+ *
+ * Rows that would come out the same stay as they are. This runs on every status
+ * a terminal reports (an agent at work reports all the time), and a row replaced
+ * between the press and the release of a click never got the click: tabs, rows
+ * and their close buttons sometimes did nothing, and tooltips went away. A row
+ * is the same when it stands for the same item at the same place and its markup
+ * is equal: all a row's handlers are made from is the item and its index.
  */
 function redraw<Item extends object>(list: HTMLElement, selector: string, owners: WeakMap<Element, Item>, items: Item[], build: (item: Item, index: number) => HTMLElement) {
+	const rows = items.map((item, index) => build(item, index));
+	const shown = list.children;
+	if (rows.length === shown.length && rows.every((row, index) => owners.get(shown[index]!) === items[index] && row.outerHTML === shown[index]!.outerHTML)) return;
 	const focused = document.activeElement as HTMLElement | null;
 	const oldRow = focused && list.contains(focused) ? focused.closest<HTMLElement>(selector) : null;
 	const focusables = (row: Element) => [row, ...row.querySelectorAll("button")] as HTMLElement[];
 	const oldIndex = oldRow ? [...list.children].indexOf(oldRow) : -1;
 	const inRow = oldRow ? focusables(oldRow).indexOf(focused!) : -1;
 	const owner = oldRow ? owners.get(oldRow) : undefined;
-	list.replaceChildren(
-		...items.map((item, index) => {
-			const row = build(item, index);
-			owners.set(row, item);
-			return row;
-		}),
-	);
+	rows.forEach((row, index) => owners.set(row, items[index]!));
+	list.replaceChildren(...rows);
 	const rowAt = owner && items.includes(owner) ? items.indexOf(owner) : oldIndex;
 	const newRow = rowAt >= 0 ? list.children[Math.min(rowAt, list.children.length - 1)] : undefined;
 	// Without scrolling the list to it: the list stays where the user left it.
@@ -320,6 +325,8 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		["search", "tab-search", icons.search, "検索"],
 		["git", "tab-git", icons.git, "変更"],
 	];
+	/** The panels' buttons are set up (see show). */
+	let wired = false;
 	const show = (next: SidePanel) => {
 		panel = next;
 		for (const [name, id] of tabs) {
@@ -331,6 +338,9 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		git.el.hidden = next !== "git";
 		$("files-actions").hidden = next !== "files";
 		document.body.classList.remove("filepanel-hidden");
+		// The tree is not read while out of sight (watcher.ts): now, rather than at the next beat.
+		// (Not the first call, below: no workspace is open yet, and its tree is read as it opens.)
+		if (next === "files" && wired) void manager.current.explorer.refresh().catch(() => {});
 		if (next === "search") search.focus();
 		if (next === "git") {
 			git.render(manager.current.git, manager.current.gitFailed, manager.current.files); // what we know now; the refresh redraws it
@@ -344,6 +354,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		$(id).addEventListener("click", () => show(name));
 	}
 	show("files");
+	wired = true;
 
 	dragHandle($("sidebar-resizer"), "x", () => {
 		const start = sidebar.getBoundingClientRect().width;

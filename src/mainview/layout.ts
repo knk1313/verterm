@@ -832,7 +832,9 @@ export class PaneLayout {
 		if (pane.active === tab) {
 			pane.active = null;
 			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
-			if (next) this.activate(pane, next);
+			// A tab that ended by itself ("force": its shell exited) in a pane without the keyboard
+			// does not take it: the user is typing in another pane.
+			if (next) this.activate(pane, next, mode !== "force" || pane === this.focused);
 			else this.closePane(pane);
 			return true;
 		}

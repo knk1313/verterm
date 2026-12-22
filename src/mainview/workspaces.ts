@@ -441,12 +441,15 @@ export class WorkspaceManager {
 	}
 
 	switchTo(workspace: Workspace) {
-		if (this.active && this.active !== workspace) this.active.layout.hide();
+		const changed = this.active !== workspace;
+		if (this.active && changed) this.active.layout.hide();
 		this.active = workspace;
 		for (const each of this.list) for (const group of each.groups) group.layout.el.hidden = each !== workspace || group !== each.group;
 		this.treeHost.replaceChildren(workspace.explorer.el);
 		workspace.layout.show();
 		this.notify();
+		// Only the workspace in front is polled (watcher.ts): what this one shows of git may be minutes old.
+		if (changed) void this.refreshGit(workspace);
 	}
 
 	/** Select by position; indexes past the end select the last workspace. */
@@ -762,7 +765,6 @@ export class WorkspaceManager {
 				},
 				onOpenPath: (_view, path, line, column) =>
 					void this.openFile(workspace, path, line ? { line, column: column ? column - 1 : 0 } : undefined),
-				onTitle: (view, title) => group.layout.setTitle(view, title),
 				onBell: (view) => group.layout.markAttention(view, this.shows(workspace, group)),
 				onNotify: (view, title, body) => this.notice(workspace, view, title, body),
 				onStatus: (view, status) => this.onTerminalStatus(workspace, group, view as TerminalTab, status),

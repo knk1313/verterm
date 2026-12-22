@@ -75,6 +75,9 @@ export class GitPanel {
 	private files: RootApi | null = null;
 	private historyRootId: string | null = null;
 	private lastStatusKey = "";
+	/** What the list of changes was last drawn from (undefined: nothing yet). */
+	private drawnStatus: GitStatus | null | undefined;
+	private drawnFailed = false;
 	private commits: GitCommit[] = [];
 	private hasMore = false;
 	private loadingHistory = false;
@@ -164,11 +167,18 @@ export class GitPanel {
 		} else if (files) {
 			this.files = files;
 		}
-		// Keep keyboard focus on the same change row across periodic refreshes.
-		const focusedPath = this.changesBody.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
-		this.drawChanges(status, failed);
-		if (focusedPath !== undefined) {
-			[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
+		// Only when the status is another one: this is called with every redraw of the sidebar (each
+		// status a terminal reports), and the status object is replaced only when it changed
+		// (WorkspaceManager.refreshGit). Rows rebuilt under the pointer lost their clicks.
+		if (status !== this.drawnStatus || failed !== this.drawnFailed) {
+			this.drawnStatus = status;
+			this.drawnFailed = failed;
+			// Keep keyboard focus on the same change row across periodic refreshes.
+			const focusedPath = this.changesBody.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
+			this.drawChanges(status, failed);
+			if (focusedPath !== undefined) {
+				[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
+			}
 		}
 		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.head ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
 		const statusChanged = statusKey !== this.lastStatusKey;

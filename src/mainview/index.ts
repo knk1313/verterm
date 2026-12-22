@@ -280,7 +280,14 @@ async function main() {
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;
 		lastSaved = serialized;
-		void api.saveSession(state).catch(() => {});
+		// Not saved (the request failed or was refused): forget it, so the next beat tries again
+		// rather than wait for the layout to change.
+		const retry = () => {
+			if (lastSaved === serialized) lastSaved = "";
+		};
+		void api.saveSession(state).then((response) => {
+			if (!response.ok) retry();
+		}, retry);
 	};
 	setInterval(saveSession, 2000);
 	window.addEventListener("pagehide", saveSession);
