@@ -30,7 +30,7 @@ import { resizeWithCursorRepair } from "./terminal-render";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
-import { renderMarkdown } from "./viewers/markdown-render";
+import { findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
 import { terminalKey } from "./keys";
 import { decodeText, fileKey } from "./viewers/shared";
@@ -1517,6 +1517,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(!left, `unsafe HTML survived in the preview: <${left?.tagName.toLowerCase()}>`);
 		const hrefs = [...hostile.querySelectorAll("a")].map((a) => a.getAttribute("href")).filter(Boolean);
 		expect(hrefs.length === 0, `unsafe link targets survived: ${hrefs.join(", ")}`);
+		// In-page links reach headings under GitHub's names for them, and places the document names with raw HTML.
+		const anchored = renderMarkdown(
+			["## snake_case_name", "## A & B", "## 設定（config）", "## A & B", '<a name="Old-Name"></a>', "", '<h3 id="by-id">x</h3>', "", '<img name="not-a-link" src="x.png">'].join("\n"),
+		).article;
+		const reached = ["snake_case_name", "a--b", "設定config", "a--b-1", "old-name", "by-id", "not-a-link"].map((name) => findAnchor(anchored, name)?.localName ?? "none").join(" ");
+		expect(reached === "h2 h2 h2 h2 a h3 none", `in-page links reach: ${reached}`);
+		expect(!anchored.querySelector("[id], [name]"), "an id or a name survived in the preview");
 		// Formulas are laid out by KaTeX's inline styles, which must survive the clean-up.
 		expect(count(".katex [style]") > 0, "math lost its layout (inline styles stripped)");
 		// The token is no longer in the address, where a referrer or a copied URL could leak it.
