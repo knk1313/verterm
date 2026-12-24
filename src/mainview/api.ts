@@ -154,6 +154,7 @@ export const api = {
 			statusBefore: boolean;
 			statusAfter: boolean;
 			statusLine: { statusLine: { command: string } };
+			shellLine: { statusLine: { command: string } };
 		}>("/api/smoke/stale-registrations", {}, post()),
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),

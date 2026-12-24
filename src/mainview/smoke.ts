@@ -4105,6 +4105,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			!stale.statusBefore && stale.statusAfter && stale.statusLine.statusLine.command === "~/.verterm/claude-statusline.sh ~/.claude/my-line.sh",
 			`status line over a stale copy: ${JSON.stringify(stale.statusLine)}`,
 		);
+		const shellLine = stale.shellLine.statusLine.command;
+		expect(shellLine === String.raw`~/.verterm/claude-statusline.sh sh -c 'input=$(cat); echo "$input" | jq -r '\''.model.id'\'' -'`, `a status line in shell syntax is not handed to a shell whole: ${shellLine}`);
 		// Codex just installed: no folder, no config.toml, no hooks.json yet.
 		const fresh = await api.smokeCodexHooks(true);
 		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
