@@ -27,7 +27,7 @@
     "highlight.js": "^11.13.0",
     "katex": "^0.19.1",
     "markdown-it": "^15.1.1",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {
