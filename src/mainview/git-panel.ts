@@ -15,6 +15,8 @@ export interface GitHost {
 }
 
 const LOG_PAGE = 50;
+/** The most commits the server hands over at once (gitLog in src/bun/git.ts). */
+const LOG_MAX = 200;
 const SPLIT_STORAGE_KEY = "verterm.gitSplitRatio";
 const MIN_SPLIT_RATIO = 0.15;
 const MAX_SPLIT_RATIO = 0.85;
@@ -207,11 +209,19 @@ export class GitPanel {
 		this.historyFailed = false;
 		this.graphRefreshBtn.classList.add("busy");
 		const hadLoaded = this.historyLoaded;
-		const limit = Math.max(LOG_PAGE, Math.min(200, this.commits.length));
+		// As many as are listed now: a refresh (after every edit in the folder) must not cut off what "さらに読み込む" added.
+		const wanted = Math.max(LOG_PAGE, this.commits.length);
 		if (this.commits.length === 0) this.drawGraph();
 		let changed = !hadLoaded;
 		try {
-			const history = await target.gitLog(limit, 0);
+			const history = await target.gitLog(Math.min(LOG_MAX, wanted), 0);
+			while (token === this.loadToken && history.hasMore && history.commits.length < wanted) {
+				const next = await target.gitLog(Math.min(LOG_MAX, wanted - history.commits.length), history.commits.length);
+				const seen = new Set(history.commits.map((commit) => commit.hash));
+				const added = next.commits.filter((commit) => !seen.has(commit.hash));
+				history.hasMore = next.hasMore && added.length > 0;
+				history.commits.push(...added);
+			}
 			if (token !== this.loadToken) return;
 			if (!hadLoaded || history.hasMore !== this.hasMore || !sameJson(history.commits, this.commits)) {
 				this.commits = history.commits;
