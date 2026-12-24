@@ -100,7 +100,7 @@ async function jsonObject(request: Request): Promise<Record<string, unknown> | n
 }
 
 /** API routes that may take longer than Bun's 10 s request timeout (besides /api/git/*). */
-const LONG_REQUESTS = new Set(["/api/tex/build", "/api/pick-folder"]);
+const LONG_REQUESTS = new Set(["/api/tex/build", "/api/pick-folder", "/api/files", "/api/search", "/api/usage"]);
 
 const STATIC_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
@@ -608,7 +608,8 @@ export function startServer(options: ServerOptions) {
 
 			// Bun closes a request that has no response after 10 s. These may wait longer
 			// (a TeX build up to 5 minutes, git up to 20 s, the folder dialog while it is
-			// open), so the server's limit is turned off for them.
+			// open, a search through a large folder, the usage of a `gh` that does not answer),
+			// so the server's limit is turned off for them.
 			if (LONG_REQUESTS.has(pathname) || pathname.startsWith("/api/git/")) srv.timeout(request, 0);
 			try {
 				return (await handleApi(pathname, searchParams, request)) ?? fail(404, "not found");
