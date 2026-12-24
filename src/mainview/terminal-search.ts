@@ -63,12 +63,12 @@ interface SelectionInternals {
 const folded = (text: string) => text.toLowerCase().replace(/ς/g, "σ");
 
 /**
- * The text of a row, lower-cased, with the cell each UTF-16 unit came from.
+ * The text of a row, lower-cased (or as `fold` makes it), with the cell each UTF-16 unit came from.
  * A wide character takes two cells; its second one reads as an empty cell
  * (ghostty-web's copy turns it into a space, see fixWideSpacing), so it is
  * skipped here and "日本語" stays searchable as written.
  */
-export function rowText(line: Line): { text: string; cells: number[]; widths: number[] } {
+export function rowText(line: Line, fold: (text: string) => string = folded): { text: string; cells: number[]; widths: number[] } {
 	let text = "";
 	const cells: number[] = [];
 	const widths: number[] = [];
@@ -77,7 +77,7 @@ export function rowText(line: Line): { text: string; cells: number[]; widths: nu
 		if (!cell) continue;
 		const width = cell.getWidth();
 		if (width === 0) continue; // the trailing half of a wide character
-		const piece = folded(cell.getChars() || " ");
+		const piece = fold(cell.getChars() || " ");
 		text += piece;
 		for (let unit = 0; unit < piece.length; unit++) {
 			cells.push(x);
