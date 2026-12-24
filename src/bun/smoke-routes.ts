@@ -94,7 +94,10 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 			const statusLine = { statusLine: { type: "command", command: "~/.old/claude-statusline.sh ~/.claude/my-line.sh" } };
 			const statusBefore = statusLineRegisteredIn(statusLine);
 			addStatusLine(statusLine);
-			return json({ hooksBefore, hooksAfter: hooksRegisteredIn(hooks), hooks, statusBefore, statusAfter: statusLineRegisteredIn(statusLine), statusLine });
+			// A status line written as a line of shell, not as a program and its arguments.
+			const shellLine = { statusLine: { type: "command", command: "input=$(cat); echo \"$input\" | jq -r '.model.id' -" } };
+			addStatusLine(shellLine);
+			return json({ hooksBefore, hooksAfter: hooksRegisteredIn(hooks), hooks, statusBefore, statusAfter: statusLineRegisteredIn(statusLine), statusLine, shellLine });
 		}
 
 		case "/api/smoke/scrollback": {

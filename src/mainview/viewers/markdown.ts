@@ -7,7 +7,7 @@ import type { TabView } from "../layout";
 import { copyText } from "../overlay";
 import { baseName, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
-import { type Heading, renderMarkdown } from "./markdown-render";
+import { findAnchor, type Heading, renderMarkdown } from "./markdown-render";
 import { fileKey, type ViewerContext } from "./shared";
 
 export interface MarkdownTab extends TabView {
@@ -72,7 +72,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		if (/^https?:/i.test(href)) {
 			window.open(href); // the built-in browser (see index.ts)
 		} else if (href.startsWith("#")) {
-			preview.querySelector(`[data-anchor="${CSS.escape(decodePath(href.slice(1)).toLowerCase())}"]`)?.scrollIntoView();
+			findAnchor(preview, decodePath(href.slice(1)))?.scrollIntoView();
 		} else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
 			const target = joinPath(dirName(path), decodePath(href.split(/[?#]/)[0]!));
 			if (target) ctx.openFile(target);

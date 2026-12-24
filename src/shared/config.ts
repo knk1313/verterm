@@ -576,6 +576,8 @@ export interface SearchResult {
 export interface FileStat {
 	size: number;
 	mtimeMs: number;
+	/** A folder, not a file. */
+	dir: boolean;
 }
 
 export type FsOperation =
