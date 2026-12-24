@@ -2658,6 +2658,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect((await text("smoke-drop-dir/smoke-drop.txt")) === "ドロップ", "a dropped file overwrote one there");
 			const refused = await files.writeNew("smoke-drop-dir/smoke-drop.txt", new Blob(["x"])).then(() => null, (error: Error) => error.message);
 			expect(refused?.includes("同じ名前のファイルがあります"), `writing a new file over one was answered ${JSON.stringify(refused)}`);
+			// Larger than what Bun takes in one request unless told otherwise (128 MB): a video, a disk image.
+			const large = 130 * 1024 * 1024;
+			await files.writeNew("smoke-drop-dir/smoke-large.bin", new Blob([new Uint8Array(large)]));
+			same((await files.stat("smoke-drop-dir/smoke-large.bin")).size, large, "the size of a large file copied in");
 			expect(await files.writeNew("../smoke-escape.txt", new Blob(["x"])).then(() => false, () => true), "a dropped file was written outside the workspace");
 
 			// Through the tree, as a drop from Finder arrives: onto a file row (its folder), and on empty space (the root).

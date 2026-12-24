@@ -9,7 +9,7 @@
 // request must carry the per-launch random token, and the Host header must be
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
-import { stat, writeFile as writeFileExclusive } from "node:fs/promises";
+import { open, rm, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
@@ -97,6 +97,22 @@ async function jsonBody(request: Request): Promise<Record<string, unknown>> {
 async function jsonObject(request: Request): Promise<Record<string, unknown> | null> {
 	const body: unknown = await request.json().catch(() => null);
 	return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
+/**
+ * Make a new file from a request's body (a file dropped into the tree), a piece at a time: it may be larger
+ * than fits in memory. Never over one that is there (EEXIST). A file only partly written is removed again.
+ */
+async function writeNewFile(target: string, body: Request["body"]): Promise<void> {
+	const file = await open(target, "wx");
+	try {
+		for await (const chunk of body ?? []) await file.writeFile(chunk);
+		await file.close();
+	} catch (error) {
+		await file.close().catch(() => {});
+		await rm(target, { force: true }).catch(() => {});
+		throw error;
+	}
 }
 
 /** API routes that may take longer than Bun's 10 s request timeout (besides /api/git/*). */
@@ -214,10 +230,10 @@ export function startServer(options: ServerOptions) {
 					const target = roots.resolveNew(rootId, relative);
 					// The folder it goes in is not there (moved or deleted since), or the path leads out of the folder.
 					if (!target) return fail(404, "保存先のフォルダーが見つかりません。移動・削除されていないか確かめてください");
-					// A new file (files dropped into the tree): never over one that is there ("wx" fails if it exists).
+					// A new file (files dropped into the tree): never over one that is there.
 					if (query.get("create") === "1") {
 						try {
-							await writeFileExclusive(target, new Uint8Array(await request.arrayBuffer()), { flag: "wx" });
+							await writeNewFile(target, request.body);
 						} catch (error) {
 							if ((error as NodeJS.ErrnoException).code === "EEXIST") return fail(409, "同じ名前のファイルがあります");
 							return fail(500, fsErrorMessage(error));
@@ -567,6 +583,8 @@ export function startServer(options: ServerOptions) {
 	const server = Bun.serve<TerminalSocketData>({
 		hostname: "127.0.0.1",
 		port: 0,
+		// Bun refuses bodies over 128 MB by default: a video dropped into the tree was "413 Request Entity Too Large".
+		maxRequestBodySize: Number.MAX_SAFE_INTEGER,
 		async fetch(request, srv) {
 			const url = new URL(request.url);
 			const host = request.headers.get("host") ?? "";
