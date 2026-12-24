@@ -38,11 +38,13 @@ function score(text: string, query: string): number | null {
 }
 
 function rank<T>(items: T[], text: (item: T) => string, query: string, limit: number): T[] {
-	const needle = query.trim().toLowerCase().replace(/\s+/g, "");
+	// NFC on both sides: a file made in Finder has "ガ" as two characters ("カ" and the mark) on disk,
+	// where an IME types one. (git lists them as one; the walk outside a repository, as on disk.)
+	const needle = query.trim().normalize("NFC").toLowerCase().replace(/\s+/g, "");
 	if (!needle) return items.slice(0, limit);
 	const scored: [number, T][] = [];
 	for (const item of items) {
-		const value = score(text(item), needle);
+		const value = score(text(item).normalize("NFC"), needle);
 		if (value !== null) scored.push([value, item]);
 	}
 	return scored

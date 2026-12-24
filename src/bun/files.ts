@@ -1,6 +1,6 @@
 // File listing, full-text search and write operations inside a root.
 
-import { lstat, mkdir, readdir, realpath, rename, stat, writeFile as fsWriteFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rename, stat, utimes, writeFile as fsWriteFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import type { FsOperation, VertermConfig, SearchMatch, SearchResult } from "../shared/config";
 import { runGit } from "./git";
@@ -349,8 +349,32 @@ export async function writeFile(
 		const current = (await stat(target)).mtimeMs;
 		if (Math.abs(current - expectedMtimeMs) > 1) return { ok: false, reason: "conflict" };
 	}
-	await Bun.write(target, body);
+	await overwrite(target, body);
 	return { ok: true, mtimeMs: (await stat(target)).mtimeMs };
+}
+
+/**
+ * Write over a file in place (its links, permissions and tags stay). The write
+ * empties the file first, so one that fails part-way (a full disk) left the
+ * beginning of the new text where the user's file was: what was there is then
+ * put back, with its time, so that saving again is not taken for a conflict.
+ */
+async function overwrite(target: string, body: ArrayBuffer) {
+	const info = await stat(target).catch(() => null);
+	const before = info?.isFile() ? await readFile(target).catch(() => null) : null;
+	try {
+		await Bun.write(target, body);
+	} catch (error) {
+		const now = await stat(target).catch(() => null);
+		const touched = now !== null && info !== null && (now.size !== info.size || now.mtimeMs !== info.mtimeMs);
+		if (before && info && touched) {
+			// Its old size was there a moment ago, so there is room for it again.
+			await fsWriteFile(target, before)
+				.then(() => utimes(target, info.atime, info.mtimeMs / 1000))
+				.catch((failed: unknown) => console.error("[verterm] could not put a file back after a failed save:", failed));
+		}
+		throw error;
+	}
 }
 
 /** Create, move, trash or reveal an entry. Throws an Error with a user-facing message. */

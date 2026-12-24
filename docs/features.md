@@ -58,13 +58,13 @@ verTerm の機能を、画面の場所ごとに説明します。キーの一覧
 | GitHub Copilot | プレミアムリクエストの使用数と上限、リセット日 | `gh api /copilot_internal/user` |
 | Antigravity | 5時間と7日の使用率、リセットまでの時間 | `agy usage --json` |
 
-- Claude の使用率を出すには、Claude Code のステータスラインに verTerm のスクリプトを登録します。未登録のときに出る「使用率を表示する」ボタンを押すと、verTerm が登録します（今のステータスラインの表示は残ります）。`~/.claude/settings.json` の退避と戻し方は、下のエージェントの状態の登録と同じです。手で登録する場合は次のとおりです。Claude Code は、ステータスラインのコマンドにプランの使用率を渡します（公式の仕組み）。スクリプトはそれを `~/.verterm/claude-status.json` に書き、verTerm が読みます。ログイン情報には触れません。`~/.claude/settings.json` に次を足してください。
+- Claude の使用率を出すには、Claude Code のステータスラインに verTerm のスクリプトを登録します。未登録のときに出る「使用率を表示する」ボタンを押すと、登録します（今の表示は残ります）。`~/.claude/settings.json` の退避と戻し方は、下のエージェントの状態の登録と同じです。Claude Code は、ステータスラインのコマンドにプランの使用率を渡します。スクリプトはそれを `~/.verterm/claude-status.json` に書き、verTerm が読みます。ログイン情報には触れません。手で登録するときは、`~/.claude/settings.json` に次を足します。
 
   ```json
   "statusLine": { "type": "command", "command": "~/.verterm/claude-statusline.sh" }
   ```
 
-  すでにステータスラインを使っている場合は、`"command": "~/.verterm/claude-statusline.sh <今のコマンド>"` と書くと、表示は今のままで値だけ記録します。値は Claude Code を使っている間だけ更新されます。Windows では未対応です。
+  すでにステータスラインを使っている場合は、`"command": "~/.verterm/claude-statusline.sh <今のコマンド>"` と書くと、表示は今のままで値だけ記録します（`;` や `$()` があれば `sh -c '…'` で包む）。値は Claude Code を使っている間だけ更新されます。Windows では未対応です。
 - 登録していない場合の Claude は、トークン数（入力・出力・キャッシュ書き込みの合計。この PC で使った分）だけを出します。
 - OpenAI Codex は、Codex を最後に使った時点の値です。verTerm で Codex を動かしていなくても、Codex アプリなどで使えば、その記録が出ます。どの Codex の、いつの記録かは行のツールチップに「Codex アプリの 11/30 14:50 の記録」のように出ます。リセットの時刻を過ぎた枠は 0% と表示します。
 - GitHub Copilot と Antigravity はそれぞれの CLI（`gh` / `agy`）のログインで取得し、verTerm 自身はトークンを扱いません。Copilot の API は非公開仕様のため、変更されると表示できなくなる場合があります。

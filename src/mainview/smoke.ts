@@ -30,7 +30,7 @@ import { resizeWithCursorRepair } from "./terminal-render";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { fixWideSpacing, layoutComposition } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
-import { renderMarkdown } from "./viewers/markdown-render";
+import { findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
 import { terminalKey } from "./keys";
 import { decodeText, fileKey } from "./viewers/shared";
@@ -1517,6 +1517,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(!left, `unsafe HTML survived in the preview: <${left?.tagName.toLowerCase()}>`);
 		const hrefs = [...hostile.querySelectorAll("a")].map((a) => a.getAttribute("href")).filter(Boolean);
 		expect(hrefs.length === 0, `unsafe link targets survived: ${hrefs.join(", ")}`);
+		// In-page links reach headings under GitHub's names for them, and places the document names with raw HTML.
+		const anchored = renderMarkdown(
+			["## snake_case_name", "## A & B", "## 設定（config）", "## A & B", '<a name="Old-Name"></a>', "", '<h3 id="by-id">x</h3>', "", '<img name="not-a-link" src="x.png">'].join("\n"),
+		).article;
+		const reached = ["snake_case_name", "a--b", "設定config", "a--b-1", "old-name", "by-id", "not-a-link"].map((name) => findAnchor(anchored, name)?.localName ?? "none").join(" ");
+		expect(reached === "h2 h2 h2 h2 a h3 none", `in-page links reach: ${reached}`);
+		expect(!anchored.querySelector("[id], [name]"), "an id or a name survived in the preview");
 		// Formulas are laid out by KaTeX's inline styles, which must survive the clean-up.
 		expect(count(".katex [style]") > 0, "math lost its layout (inline styles stripped)");
 		// The token is no longer in the address, where a referrer or a copied URL could leak it.
@@ -2222,7 +2229,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const outside = await workspaces.resolveTerminalPath(first, cwd, "../package.json");
 		expect(hit === "docs/notes.md" && dotted === "hello.py", `resolved ${hit} and ${dotted}`);
 		expect(missing === null && outside === null, `a missing or outside path resolved (${missing}, ${outside})`);
-		const { parsePathToken } = await import("./terminal-links");
+		const folder = await workspaces.resolveTerminalPath(first, cwd, "docs/");
+		expect(folder === null, `a folder, which has nothing to open in a tab, is a link (${folder})`);
+		const { parsePathToken, registerPathLinks } = await import("./terminal-links");
 		const parsed = parsePathToken("src/a.ts:12:3");
 		expect(parsed.path === "src/a.ts" && parsed.line === 12 && parsed.column === 3, JSON.stringify(parsed));
 		// Windows spelling: backslashes, and a drive letter that is not a line number.
@@ -2230,7 +2239,41 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(backslashed === "docs/notes.md", `"docs\\notes.md" resolved to ${backslashed}`);
 		const drive = parsePathToken("D:\\a\\b.ts:7");
 		expect(drive.path === "D:\\a\\b.ts" && drive.line === 7, JSON.stringify(drive));
-		return "paths in output resolve against the shell's directory; missing and outside paths are not links";
+		// Where a link is on its row, in cells: after wide characters, tabs and gaps the cursor jumped
+		// over, and for names in Japanese, with or without a space before the next word.
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "800px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 80, rows: 10 });
+		try {
+			testTerm.open(host);
+			const exists = new Set(["src/app.ts", "docs/設計メモ.md"]);
+			let provide: Parameters<Terminal["registerLinkProvider"]>[0] | null = null;
+			const seen = { buffer: testTerm.buffer, registerLinkProvider: (provider: typeof provide) => (provide = provider) } as unknown as Terminal;
+			registerPathLinks(seen, { resolve: async (text) => (exists.has(text) ? text : null), open: () => {} });
+			const rows: [output: string, links: string][] = [
+				["see src/app.ts:12:3 now", "src/app.ts:12:3 at 4-18"],
+				["変更したファイルは src/app.ts:12:3 です", "src/app.ts:12:3 at 19-33"],
+				["変更したsrc/app.tsを見る", "src/app.ts at 8-17"],
+				["error: src/app.ts", "src/app.ts at 7-16"],
+				["\tsrc/app.ts", "src/app.ts at 8-17"],
+				["see\x1b[2Csrc/app.ts", "src/app.ts at 5-14"],
+				["書いた: docs/設計メモ.md:4 を確認", "docs/設計メモ.md:4 at 8-25"],
+				["「docs/設計メモ.md」", "docs/設計メモ.md at 2-17"],
+				["docs/設計メモ.mdを更新", "docs/設計メモ.md at 0-15"],
+				["http://localhost:80/src/app.ts", ""],
+			];
+			testTerm.write(rows.map(([output]) => output).join("\r\n"));
+			for (const [y, [output, wanted]] of rows.entries()) {
+				const links = await new Promise<{ text: string; range: { start: { x: number }; end: { x: number } } }[] | undefined>((done) => provide!.provideLinks(y, done));
+				const got = (links ?? []).map((link) => `${link.text} at ${link.range.start.x}-${link.range.end.x}`).join(", ");
+				expect(got === wanted, `links on the row ${JSON.stringify(output)}: "${got}", expected "${wanted}"`);
+			}
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+		return "paths in output resolve against the shell's directory; missing and outside paths and folders are not links; a link covers its path's own cells after Japanese, tabs and gaps, and names in Japanese are links";
 	});
 
 	await check("explorer", async () => {
@@ -2658,6 +2701,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect((await text("smoke-drop-dir/smoke-drop.txt")) === "ドロップ", "a dropped file overwrote one there");
 			const refused = await files.writeNew("smoke-drop-dir/smoke-drop.txt", new Blob(["x"])).then(() => null, (error: Error) => error.message);
 			expect(refused?.includes("同じ名前のファイルがあります"), `writing a new file over one was answered ${JSON.stringify(refused)}`);
+			// Larger than what Bun takes in one request unless told otherwise (128 MB): a video, a disk image.
+			const large = 130 * 1024 * 1024;
+			await files.writeNew("smoke-drop-dir/smoke-large.bin", new Blob([new Uint8Array(large)]));
+			same((await files.stat("smoke-drop-dir/smoke-large.bin")).size, large, "the size of a large file copied in");
 			expect(await files.writeNew("../smoke-escape.txt", new Blob(["x"])).then(() => false, () => true), "a dropped file was written outside the workspace");
 
 			// Through the tree, as a drop from Finder arrives: onto a file row (its folder), and on empty space (the root).
@@ -3050,6 +3097,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const byName = rankFiles(all, "notes");
 		expect(fuzzy[0] === "hello.py", `"hlo" ranked ${fuzzy[0]} first`);
 		expect(byName[0] === "docs/notes.md", `"notes" ranked ${byName[0]} first`);
+		// As Finder writes the name on disk ("カ" and the mark, two characters), and as an IME types it (one).
+		const decomposed = "docs/ガイド.md".normalize("NFD");
+		expect(rankFiles([decomposed], "ガイド".normalize("NFC"))[0] === decomposed, "a Japanese name as Finder writes it is not found");
 		return `${all.length} files indexed; "hlo" -> ${fuzzy[0]}, "notes" -> ${byName[0]}`;
 	});
 
@@ -4105,6 +4155,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			!stale.statusBefore && stale.statusAfter && stale.statusLine.statusLine.command === "~/.verterm/claude-statusline.sh ~/.claude/my-line.sh",
 			`status line over a stale copy: ${JSON.stringify(stale.statusLine)}`,
 		);
+		const shellLine = stale.shellLine.statusLine.command;
+		expect(shellLine === String.raw`~/.verterm/claude-statusline.sh sh -c 'input=$(cat); echo "$input" | jq -r '\''.model.id'\'' -'`, `a status line in shell syntax is not handed to a shell whole: ${shellLine}`);
 		// Codex just installed: no folder, no config.toml, no hooks.json yet.
 		const fresh = await api.smokeCodexHooks(true);
 		expect(fresh.written[0]?.length === 2 && fresh.written[1]?.length === 0 && fresh.registered, `registration into an empty Codex folder wrote ${JSON.stringify(fresh.written)} (registered: ${fresh.registered})`);
