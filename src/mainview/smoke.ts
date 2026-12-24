@@ -2222,7 +2222,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const outside = await workspaces.resolveTerminalPath(first, cwd, "../package.json");
 		expect(hit === "docs/notes.md" && dotted === "hello.py", `resolved ${hit} and ${dotted}`);
 		expect(missing === null && outside === null, `a missing or outside path resolved (${missing}, ${outside})`);
-		const { parsePathToken } = await import("./terminal-links");
+		const folder = await workspaces.resolveTerminalPath(first, cwd, "docs/");
+		expect(folder === null, `a folder, which has nothing to open in a tab, is a link (${folder})`);
+		const { parsePathToken, registerPathLinks } = await import("./terminal-links");
 		const parsed = parsePathToken("src/a.ts:12:3");
 		expect(parsed.path === "src/a.ts" && parsed.line === 12 && parsed.column === 3, JSON.stringify(parsed));
 		// Windows spelling: backslashes, and a drive letter that is not a line number.
@@ -2230,7 +2232,41 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(backslashed === "docs/notes.md", `"docs\\notes.md" resolved to ${backslashed}`);
 		const drive = parsePathToken("D:\\a\\b.ts:7");
 		expect(drive.path === "D:\\a\\b.ts" && drive.line === 7, JSON.stringify(drive));
-		return "paths in output resolve against the shell's directory; missing and outside paths are not links";
+		// Where a link is on its row, in cells: after wide characters, tabs and gaps the cursor jumped
+		// over, and for names in Japanese, with or without a space before the next word.
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "800px", height: "240px" });
+		document.body.append(host);
+		const testTerm = new Terminal({ cols: 80, rows: 10 });
+		try {
+			testTerm.open(host);
+			const exists = new Set(["src/app.ts", "docs/設計メモ.md"]);
+			let provide: Parameters<Terminal["registerLinkProvider"]>[0] | null = null;
+			const seen = { buffer: testTerm.buffer, registerLinkProvider: (provider: typeof provide) => (provide = provider) } as unknown as Terminal;
+			registerPathLinks(seen, { resolve: async (text) => (exists.has(text) ? text : null), open: () => {} });
+			const rows: [output: string, links: string][] = [
+				["see src/app.ts:12:3 now", "src/app.ts:12:3 at 4-18"],
+				["変更したファイルは src/app.ts:12:3 です", "src/app.ts:12:3 at 19-33"],
+				["変更したsrc/app.tsを見る", "src/app.ts at 8-17"],
+				["error: src/app.ts", "src/app.ts at 7-16"],
+				["\tsrc/app.ts", "src/app.ts at 8-17"],
+				["see\x1b[2Csrc/app.ts", "src/app.ts at 5-14"],
+				["書いた: docs/設計メモ.md:4 を確認", "docs/設計メモ.md:4 at 8-25"],
+				["「docs/設計メモ.md」", "docs/設計メモ.md at 2-17"],
+				["docs/設計メモ.mdを更新", "docs/設計メモ.md at 0-15"],
+				["http://localhost:80/src/app.ts", ""],
+			];
+			testTerm.write(rows.map(([output]) => output).join("\r\n"));
+			for (const [y, [output, wanted]] of rows.entries()) {
+				const links = await new Promise<{ text: string; range: { start: { x: number }; end: { x: number } } }[] | undefined>((done) => provide!.provideLinks(y, done));
+				const got = (links ?? []).map((link) => `${link.text} at ${link.range.start.x}-${link.range.end.x}`).join(", ");
+				expect(got === wanted, `links on the row ${JSON.stringify(output)}: "${got}", expected "${wanted}"`);
+			}
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+		return "paths in output resolve against the shell's directory; missing and outside paths and folders are not links; a link covers its path's own cells after Japanese, tabs and gaps, and names in Japanese are links";
 	});
 
 	await check("explorer", async () => {

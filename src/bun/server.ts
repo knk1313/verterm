@@ -206,7 +206,7 @@ export function startServer(options: ServerOptions) {
 				const target = roots.resolve(rootId, relative);
 				if (!target) return fail(404, "not found");
 				const info = await stat(target);
-				return json({ size: info.size, mtimeMs: info.mtimeMs } satisfies FileStat);
+				return json({ size: info.size, mtimeMs: info.mtimeMs, dir: info.isDirectory() } satisfies FileStat);
 			}
 
 			case "/api/file": {
