@@ -219,8 +219,9 @@ export class GitPanel {
 				const next = await target.gitLog(Math.min(LOG_MAX, wanted - history.commits.length), history.commits.length);
 				const seen = new Set(history.commits.map((commit) => commit.hash));
 				const added = next.commits.filter((commit) => !seen.has(commit.hash));
-				history.hasMore = next.hasMore && added.length > 0;
+				history.hasMore = next.hasMore;
 				history.commits.push(...added);
+				if (added.length === 0) break; // a commit made while reading moved the pages: "さらに読み込む" goes on from here
 			}
 			if (token !== this.loadToken) return;
 			if (!hadLoaded || history.hasMore !== this.hasMore || !sameJson(history.commits, this.commits)) {
