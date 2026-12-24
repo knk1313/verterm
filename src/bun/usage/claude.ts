@@ -84,6 +84,18 @@ export async function registerClaudeStatusLine(): Promise<boolean> {
 	return true;
 }
 
+/**
+ * A command as arguments the script can run ("$@" runs a program and its arguments, not a line of shell).
+ * One with shell syntax in it (`input=$(cat); echo ...`, a leading `NAME=value`) goes to a shell whole:
+ * bare, only its first part became the script's arguments, and its `$(cat)` took the script's own input.
+ * What is in single quotes is only an argument (a `jq` program).
+ */
+function asArguments(command: string): string {
+	const bare = command.replace(/'[^']*'/g, "");
+	if (!/[;&|<>()`\n]|^\s*\w+=/.test(bare) || /^sh -c '/.test(command)) return command;
+	return `sh -c '${command.replaceAll("'", "'\\''")}'`;
+}
+
 /** Register the script in `settings` in place (see registerClaudeStatusLine). False if it was registered already. */
 export function addStatusLine(settings: Record<string, unknown>): boolean {
 	const existing = settings.statusLine as { type?: unknown; command?: unknown } | undefined;
@@ -94,7 +106,7 @@ export function addStatusLine(settings: Record<string, unknown>): boolean {
 	const previous = existing === undefined ? null : String(existing.command);
 	// A stale copy is replaced, and the command it wrapped (its arguments) kept.
 	const wrapped = previous === null ? "" : previous.replace(STALE_SCRIPT, "");
-	const command = wrapped === "" ? HOOK_COMMAND : `${HOOK_COMMAND} ${wrapped}`;
+	const command = wrapped === "" ? HOOK_COMMAND : `${HOOK_COMMAND} ${asArguments(wrapped)}`;
 	settings.statusLine = { ...existing, type: "command", command };
 	return true;
 }

@@ -804,7 +804,7 @@ export class WorkspaceManager {
 		if (!isInside(absolute, root) || absolute === root) return null;
 		const relative = absolute.slice(root.length).replace(/^\/+/, "");
 		const info = await workspace.files.stat(relative).catch(() => null);
-		return info ? relative : null;
+		return info && !info.dir ? relative : null; // a folder has nothing to open in a tab
 	}
 
 	/** Shell integration: tab titles and the workspace's folder follow `cd`. */

@@ -190,7 +190,7 @@ function safeUrl(value: string, image: boolean): boolean {
  * Rendered Markdown reduced to the allow-list above. Parsed in a <template>,
  * whose content is inert, so nothing loads or runs before it is cleaned.
  * No ids or names survive (they could shadow the app's own elements and the
- * document's properties); headings get a data attribute instead.
+ * document's properties); what in-page links may point to gets a data attribute instead.
  */
 function sanitize(html: string): DocumentFragment {
 	const template = document.createElement("template");
@@ -207,6 +207,8 @@ function sanitize(html: string): DocumentFragment {
 			el.replaceWith(...el.childNodes); // children were collected above and are checked in turn
 			continue;
 		}
+		// <a name="usage">, <h2 id="usage">: where "#usage" goes (see findAnchor).
+		const target = el.getAttribute("id") || (tag === "a" && el.getAttribute("name"));
 		for (const { name, value } of [...el.attributes]) {
 			const lower = name.toLowerCase();
 			let keep = ALLOWED_ATTRIBUTES.has(lower);
@@ -215,6 +217,7 @@ function sanitize(html: string): DocumentFragment {
 			if (keep && (lower === "type" || lower === "checked" || lower === "disabled")) keep = tag === "input";
 			if (!keep) el.removeAttribute(name);
 		}
+		if (target) (el as HTMLElement).dataset.target = target.toLowerCase();
 		if (el.hasAttribute("class")) {
 			const classes = [...el.classList].filter((name) => ALLOWED_CLASS.test(name));
 			if (classes.length > 0) el.className = classes.join(" ");
@@ -229,6 +232,19 @@ function sanitize(html: string): DocumentFragment {
 		if (el instanceof HTMLImageElement) el.referrerPolicy = "no-referrer";
 	}
 	return content;
+}
+
+/**
+ * A heading's name in "#..." links, as GitHub makes it: letters, digits, "_" and "-" stay, each
+ * space becomes a "-" ("A & B" is "a--b"). Tables of contents are written for GitHub's names.
+ */
+export const headingSlug = (text: string) =>
+	text.trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\s-]/gu, "").replace(/\s/g, "-") || "section";
+
+/** Where the in-page link "#name" goes in a rendered document: a heading, or an element the document named itself. */
+export function findAnchor(root: ParentNode, name: string): Element | null {
+	const quoted = CSS.escape(name.toLowerCase());
+	return root.querySelector(`[data-anchor="${quoted}"]`) ?? root.querySelector(`[data-target="${quoted}"]`);
 }
 
 export function renderMarkdown(source: string): RenderedMarkdown {
@@ -248,7 +264,7 @@ export function renderMarkdown(source: string): RenderedMarkdown {
 	const headings: Heading[] = [];
 	for (const element of article.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
 		const text = element.textContent ?? "";
-		const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-") || "section";
+		const slug = headingSlug(text);
 		const seen = used.get(slug) ?? 0;
 		used.set(slug, seen + 1);
 		// A data attribute, not an id: ids from a document could shadow the app's own.
