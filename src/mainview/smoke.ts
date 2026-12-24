@@ -3090,6 +3090,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const byName = rankFiles(all, "notes");
 		expect(fuzzy[0] === "hello.py", `"hlo" ranked ${fuzzy[0]} first`);
 		expect(byName[0] === "docs/notes.md", `"notes" ranked ${byName[0]} first`);
+		// As Finder writes the name on disk ("カ" and the mark, two characters), and as an IME types it (one).
+		const decomposed = "docs/ガイド.md".normalize("NFD");
+		expect(rankFiles([decomposed], "ガイド".normalize("NFC"))[0] === decomposed, "a Japanese name as Finder writes it is not found");
 		return `${all.length} files indexed; "hlo" -> ${fuzzy[0]}, "notes" -> ${byName[0]}`;
 	});
 
