@@ -18,6 +18,7 @@ import type {
 	AgentState,
 } from "../shared/config";
 import { agentTitle, sameJson } from "../shared/config";
+import { shortenHome } from "../shared/tilde";
 import { api, type RootApi } from "./api";
 import { Explorer } from "./explorer";
 import { approvalBar, specFromLayout } from "./folder-layout";
@@ -741,7 +742,8 @@ export class WorkspaceManager {
 		// Per-terminal memo of "is this text a file?" answers, so hovering a
 		// screenful of paths does not ask the server over and over.
 		const known = new Map<string, Promise<string | null>>();
-		const title = workspace.root.display;
+		// A tab behind another is not started until it is shown, and so reports no folder: named after the one it will start in.
+		const title = startDirectory === null ? workspace.root.display : shortenHome(startDirectory, this.boot.home);
 		const terminal = createTerminalTab(
 			this.boot,
 			workspace.files,

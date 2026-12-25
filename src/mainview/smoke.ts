@@ -1662,6 +1662,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		workspaces.close(reopened.workspace);
 		workspaces.switchTo(first);
 		expect(again === expected, `reopening the folder gave "${again}", not its saved "${expected}"`);
+
+		// A terminal behind another tab starts only when it is shown: until then it is named after the folder it will start in, not the workspace's.
+		const separator = isWindows ? "\\" : "/";
+		const inDocs = `${boot.root.path}${separator}docs`;
+		const behind = workspaces.create(boot.root, { type: "pane", tabs: [{ kind: "terminal", cwd: null }, { kind: "terminal", cwd: inDocs }], active: 0, focused: true });
+		try {
+			const [front, back] = workspaces.terminals(behind.workspace);
+			expect(front && back && back.status === null, "the terminal behind another has started");
+			expect(front.title === boot.root.display && back.title === `${boot.root.display}${separator}docs`, `restored terminals are named ${JSON.stringify([front.title, back.title])}`);
+			const named = back.title;
+			behind.workspace.layout.revealView(back);
+			await until("the terminal reports its folder once shown", () => back.status?.cwd);
+			expect(back.title === named, `the restored terminal's name changed from ${named} to ${back.title} when shown`);
+		} finally {
+			workspaces.close(behind.workspace);
+			workspaces.switchTo(first);
+		}
 		return `layout restored from a snapshot, and again when the folder is reopened: ${restored}`;
 	});
 

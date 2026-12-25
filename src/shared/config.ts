@@ -341,6 +341,8 @@ export interface ClientBootstrap {
 	/** Why ~/.verterm/config.json was not (fully) used at launch (shown once as a toast), or null. */
 	configError: string | null;
 	root: RootInfo;
+	/** The home folder, to show a path as "~/..." before the server has named it (a restored tab's folder). */
+	home: string;
 	platform: string;
 	ptyBackend: string;
 	smoke: boolean;

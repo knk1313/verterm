@@ -8,6 +8,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import type { VertermConfig, RootInfo, TreeEntry } from "../shared/config";
+import { shortenHome } from "../shared/tilde";
 import { findGitRepo, gitBranch } from "./git-repo";
 
 /**
@@ -148,7 +149,4 @@ export class RootRegistry {
 }
 
 /** `path` with the home directory shortened to "~". */
-export function tildePath(path: string): string {
-	const home = homedir();
-	return path === home ? "~" : path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path;
-}
+export const tildePath = (path: string): string => shortenHome(path, homedir());
