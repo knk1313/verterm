@@ -4151,6 +4151,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const stale = await api.smokeStaleRegistrations();
 		const staleHooks = JSON.stringify(stale.hooks);
 		expect(!stale.hooksBefore && stale.hooksAfter && !staleHooks.includes("/.old/") && staleHooks.includes("echo user-hook"), `Claude Code hooks over stale copies: ${staleHooks}`);
+		// Every way a turn of Claude Code goes on or ends is reported: left out, the row kept the state before it (running, waiting).
+		for (const [event, state] of [["UserPromptSubmit", "running"], ["PostToolUse", "running"], ["PostToolBatch", "running"], ["Notification", "waiting"], ["Stop", "done"], ["Interrupt", "done"], ["StopFailure", "done"], ["SessionEnd", "exit"]] as const) {
+			expect(stale.hooks.hooks[event]?.some((entry) => entry.hooks?.some((hook) => hook.command === `~/.verterm/agent-hook.sh claude ${state}`)), `Claude Code's ${event} is not registered as ${state}: ${staleHooks}`);
+		}
 		expect(
 			!stale.statusBefore && stale.statusAfter && stale.statusLine.statusLine.command === "~/.verterm/claude-statusline.sh ~/.claude/my-line.sh",
 			`status line over a stale copy: ${JSON.stringify(stale.statusLine)}`,
