@@ -59,10 +59,14 @@ export function isDirectory(path: string | null | undefined): path is string {
 let userConfigProblem: string | null = null;
 /** Set while config.json holds something the app could not use: the next save keeps a copy first. */
 let backupBeforeSave = false;
+/** The overrides the running app has: as read at launch, then as last edited in the settings (config.json may hold more, written by hand since). */
+let appOverrides: unknown = {};
 
 /** `pristine` (smoke runs) ignores the user's files so results are reproducible. */
 export function loadConfig(pristine: boolean): VertermConfig {
-	return mergeConfig(defaultConfig(), pristine ? undefined : readUserConfig(USER_CONFIG));
+	const overrides = pristine ? undefined : readUserConfig(USER_CONFIG);
+	appOverrides = overrides ?? {};
+	return mergeConfig(defaultConfig(), overrides);
 }
 
 export const configProblem = () => userConfigProblem;
@@ -93,7 +97,7 @@ export function withoutRetiredKeys(raw: unknown): unknown {
 	return out;
 }
 
-/** The usable part of the user's config.json: only keys the defaults know, with values of their type. */
+/** The usable part of the user's config.json: only keys the defaults know, with values of their type. undefined: no file, or not one that holds settings. */
 export function readUserConfig(path: string): unknown {
 	if (!existsSync(path)) return undefined;
 	const read = readJson(path);
@@ -109,7 +113,7 @@ export function readUserConfig(path: string): unknown {
 		userConfigProblem = `${path} に使えない値があるため、その項目は既定値にしました（設定を保存するときは、元のファイルを別の名前で残します）`;
 		backupBeforeSave = true;
 	}
-	return usable;
+	return usable ?? (raw !== null && typeof raw === "object" && !Array.isArray(raw) ? {} : undefined);
 }
 
 /** The compiled-in configuration (a fresh copy: the live one is edited in place). */
@@ -124,11 +128,35 @@ export function updateConfig(config: VertermConfig, edited: unknown, pristine: b
 	assignConfig(config as unknown as Record<string, unknown>, mergeConfig(defaultConfig(), overrides) as unknown as Record<string, unknown>);
 	if (pristine) return;
 	mkdirSync(VERTERM_HOME, { recursive: true });
-	saveUserConfig(USER_CONFIG, overrides);
+	saveUserConfig(USER_CONFIG, overrides, appOverrides);
+	appOverrides = overrides;
 }
 
-/** Write the overrides, first keeping a copy of a file the app could not fully use (the save drops what it did not understand). */
-export function saveUserConfig(path: string, overrides: unknown) {
+/**
+ * `edited` where the app changed a setting since `before`, `onDisk` everywhere
+ * else (all three hold only what differs from `base`, the defaults).
+ */
+function withHandEdits(base: unknown, edited: unknown, before: unknown, onDisk: unknown): unknown {
+	if (base === null || typeof base !== "object" || Array.isArray(base)) return sameJson(edited, before) ? onDisk : edited;
+	const part = (from: unknown, key: string) => (from as Record<string, unknown> | undefined)?.[key];
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(base)) {
+		const kept = withHandEdits(value, part(edited, key), part(before, key), part(onDisk, key));
+		if (kept !== undefined) out[key] = kept;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Write the overrides, first keeping a copy of a file the app could not fully use (the save drops what it did not understand).
+ * The file is read again just before: the user may have edited it by hand since the app did, and the app
+ * saves all the settings it holds at every change (folding the usage panel is one). What they wrote
+ * stays unless the app changed that same setting since `before`; the next launch uses it.
+ */
+export function saveUserConfig(path: string, overrides: unknown, before: unknown) {
+	const onDisk = readUserConfig(path);
+	// Gone, or unreadable (a copy is kept just below): nothing to keep, the app's own settings are written whole.
+	if (onDisk !== undefined) overrides = withHandEdits(defaults, overrides, before, onDisk) ?? {};
 	if (backupBeforeSave && existsSync(path)) {
 		copyFileSync(path, `${path}.broken-${Date.now()}`);
 	}
