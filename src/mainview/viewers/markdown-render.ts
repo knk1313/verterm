@@ -92,58 +92,87 @@ export interface Heading {
 
 let mermaidReady: Promise<typeof import("mermaid").default> | null = null;
 let mermaidCounter = 0;
+/** The colours mermaid was last set up with (see diagramColors). */
+let mermaidColors = "";
 /**
- * Rendered diagrams by source text. A preview is re-rendered on every save
- * (an agent may rewrite the file many times a minute); unchanged diagrams
- * must not be laid out again or flash.
+ * Rendered diagrams by colours and source text. A preview is re-rendered on
+ * every save (an agent may rewrite the file many times a minute); unchanged
+ * diagrams must not be laid out again or flash.
  */
 const mermaidCache = new Map<string, string>();
 const MERMAID_CACHE_SIZE = 60;
+/** What each figure shows, to draw it again in other colours. */
+const drawnDiagrams = new WeakMap<Element, { source: string; colors: string }>();
 
-/** Replace ```mermaid blocks with rendered SVG. The library is loaded on first use. */
-async function renderMermaid(article: HTMLElement) {
-	const blocks = [...article.querySelectorAll<HTMLElement>("pre.mermaid-source")];
-	if (blocks.length === 0) return;
-	mermaidReady ??= import("mermaid").then(({ default: mermaid }) => {
-		const css = getComputedStyle(document.documentElement);
-		const color = (name: string) => css.getPropertyValue(name).trim();
-		mermaid.initialize({
-			startOnLoad: false,
-			// "strict": diagram text cannot inject HTML or click handlers.
-			securityLevel: "strict",
-			theme: "base",
-			// Neutral boxes on the app's surfaces; the accent only outlines them.
-			themeVariables: {
-				darkMode: true,
-				background: color("--bg"),
-				primaryColor: color("--surface-raised"),
-				primaryTextColor: color("--text"),
-				primaryBorderColor: color("--accent"),
-				secondaryColor: color("--surface"),
-				tertiaryColor: color("--surface"),
-				lineColor: color("--text-muted"),
-				textColor: color("--text"),
-				fontFamily: css.getPropertyValue("--sans"),
-			},
-		});
-		return mermaid;
+/** Diagrams' colours in the app's theme as it is now, as JSON: mermaid's themeVariables, and what the cache is keyed by. */
+function diagramColors(): string {
+	const css = getComputedStyle(document.documentElement);
+	const color = (name: string) => css.getPropertyValue(name).trim();
+	// Neutral boxes on the app's surfaces; the accent only outlines them.
+	return JSON.stringify({
+		darkMode: true,
+		background: color("--bg"),
+		primaryColor: color("--surface-raised"),
+		primaryTextColor: color("--text"),
+		primaryBorderColor: color("--accent"),
+		secondaryColor: color("--surface"),
+		tertiaryColor: color("--surface"),
+		lineColor: color("--text-muted"),
+		textColor: color("--text"),
+		fontFamily: css.getPropertyValue("--sans"),
 	});
+}
+
+const cacheKey = (colors: string, source: string) => `${colors}\n${source}`;
+
+/** Show a rendered diagram in `figure`. */
+function showDiagram(figure: HTMLElement, svg: string, source: string, colors: string) {
+	figure.innerHTML = svg;
+	drawnDiagrams.set(figure, { source, colors });
+}
+
+/** Lay a diagram out in today's colours and show it in `figure`. Throws when its text is not a diagram. The library is loaded on first use. */
+async function drawDiagram(figure: HTMLElement, source: string) {
+	mermaidReady ??= import("mermaid").then(({ default: mermaid }) => mermaid);
 	const mermaid = await mermaidReady;
-	for (const block of blocks) {
-		const figure = h("div.mermaid-diagram");
-		const source = block.textContent ?? "";
-		try {
-			let svg = mermaidCache.get(source);
-			if (svg === undefined) {
-				svg = (await mermaid.render(`verterm-mermaid-${++mermaidCounter}`, source)).svg;
-				if (mermaidCache.size >= MERMAID_CACHE_SIZE) mermaidCache.delete(mermaidCache.keys().next().value!);
-				mermaidCache.set(source, svg);
+	for (;;) {
+		const colors = diagramColors();
+		let svg = mermaidCache.get(cacheKey(colors, source));
+		if (svg === undefined) {
+			if (mermaidColors !== colors) {
+				// "strict": diagram text cannot inject HTML or click handlers.
+				mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", themeVariables: JSON.parse(colors) as Record<string, string | boolean> });
+				mermaidColors = colors;
 			}
-			figure.innerHTML = svg;
+			svg = (await mermaid.render(`verterm-mermaid-${++mermaidCounter}`, source)).svg;
+			// The theme was switched meanwhile (a colour being dragged in the settings): once more, in the new one.
+			if (diagramColors() !== colors) continue;
+			if (mermaidCache.size >= MERMAID_CACHE_SIZE) mermaidCache.delete(mermaidCache.keys().next().value!);
+			mermaidCache.set(cacheKey(colors, source), svg);
+		}
+		showDiagram(figure, svg, source, colors);
+		return;
+	}
+}
+
+/** Replace ```mermaid blocks with rendered SVG. */
+async function renderMermaid(article: HTMLElement) {
+	for (const block of article.querySelectorAll<HTMLElement>("pre.mermaid-source")) {
+		const figure = h("div.mermaid-diagram");
+		try {
+			await drawDiagram(figure, block.textContent ?? "");
 		} catch (error) {
 			figure.append(h("div.viewer-error", null, `Mermaid: ${error instanceof Error ? error.message : String(error)}`));
 		}
 		block.replaceWith(figure);
+	}
+}
+
+/** Draw the diagrams under `root` again, each in its place, if the theme's colours changed since. */
+export async function recolorDiagrams(root: ParentNode) {
+	for (const figure of root.querySelectorAll<HTMLElement>(".mermaid-diagram")) {
+		const drawn = drawnDiagrams.get(figure);
+		if (drawn && drawn.colors !== diagramColors()) await drawDiagram(figure, drawn.source).catch(console.error);
 	}
 }
 
@@ -285,9 +314,14 @@ export function renderMarkdown(source: string): RenderedMarkdown {
 	}
 
 	// A cached diagram goes in synchronously, so a re-render never shows its source.
+	const colors = diagramColors();
 	for (const block of article.querySelectorAll<HTMLElement>("pre.mermaid-source")) {
-		const cached = mermaidCache.get(block.textContent ?? "");
-		if (cached !== undefined) block.replaceWith(h("div.mermaid-diagram", { html: cached }));
+		const source = block.textContent ?? "";
+		const cached = mermaidCache.get(cacheKey(colors, source));
+		if (cached === undefined) continue;
+		const figure = h("div.mermaid-diagram");
+		showDiagram(figure, cached, source, colors);
+		block.replaceWith(figure);
 	}
 
 	return { article, headings, settled: renderMermaid(article).catch(console.error) };

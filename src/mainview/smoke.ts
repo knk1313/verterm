@@ -1544,6 +1544,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		view.setMode("source");
 		view.setText(new TextDecoder().decode(await files.fileBytes("sample.md")));
 		view.setMode("preview");
+		// A diagram holds the theme's colours: switched in the settings, an open preview's diagrams are drawn again, in place.
+		const diagram = () => view.el.querySelector(".mermaid-diagram")?.innerHTML.toLowerCase() ?? "";
+		const page = document.documentElement.style;
+		const accent = page.getPropertyValue("--accent");
+		page.setProperty("--accent", "#123456");
+		view.configChanged?.();
+		await withTimeout(view.settled(), 30_000, "diagram in the new colours");
+		const recolored = diagram().includes("#123456");
+		page.setProperty("--accent", accent);
+		view.configChanged?.();
+		await withTimeout(view.settled(), 30_000, "diagram back in the theme's colours");
+		expect(recolored && !diagram().includes("#123456") && diagram().includes("<svg"), `the diagram did not follow the accent (${recolored ? "kept the new one" : "kept the old one"})`);
 		return `h1="${heading}", highlight + table + mermaid + ${count(".katex")} formulas + tasks, outline=${outline}`;
 	});
 

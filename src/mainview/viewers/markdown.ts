@@ -7,7 +7,7 @@ import type { TabView } from "../layout";
 import { copyText } from "../overlay";
 import { baseName, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
-import { findAnchor, type Heading, renderMarkdown } from "./markdown-render";
+import { findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
 import { fileKey, type ViewerContext } from "./shared";
 
 export interface MarkdownTab extends TabView {
@@ -164,6 +164,8 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 			setMode("source");
 			editor.goToLine(line, column, length);
 		},
+		// Everything else in the preview takes the theme from the stylesheet; diagrams hold their colours.
+		configChanged: () => void (settled = settled.then(() => recolorDiagrams(preview))),
 		dispose: () => editor.dispose(),
 	};
 	return view;
