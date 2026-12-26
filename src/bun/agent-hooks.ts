@@ -97,12 +97,20 @@ fi
 exit 0
 `;
 
-/** Claude Code hook events and the state each one means. */
+/**
+ * Claude Code hook events and the state each one means. A turn ends in one of
+ * three: Stop comes only when Claude finished its reply, not when the user
+ * stopped it or refused a permission (Interrupt, Claude Code 2.1.335 or later)
+ * nor on an API error (StopFailure). Claude Code ignores an event it does not know.
+ */
 const CLAUDE_EVENTS: [event: string, state: string][] = [
 	["UserPromptSubmit", "running"],
 	["PostToolUse", "running"], // back to work after a permission prompt
+	["PostToolBatch", "running"], // the same when the allowed tool failed (no PostToolUse then): it runs before each next request to the model
 	["Notification", "waiting"],
 	["Stop", "done"],
+	["Interrupt", "done"],
+	["StopFailure", "done"],
 	["SessionEnd", "exit"],
 ];
 
