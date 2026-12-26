@@ -22,6 +22,7 @@ hutch.config.ts          ツールチェーン（Hutch・Electrobun）の版の�
 src/shared/config.ts     設定と、メインプロセス・画面の間でやり取りする型
 src/shared/color.ts      #rrggbb の色の読み取り
 src/shared/themes.ts     テーマの定義
+src/shared/tilde.ts      ホームフォルダーを ~ に短くしたパス
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
 src/shared/control.ts    verterm コマンドの要求と答えの型、要求の確かめ方

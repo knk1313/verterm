@@ -10,6 +10,7 @@
 // the loopback address (blocks DNS-rebinding from a browser on this machine).
 
 import { open, rm, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { extname, resolve, sep } from "node:path";
 import type {
 	ClientBootstrap,
@@ -185,6 +186,7 @@ export function startServer(options: ServerOptions) {
 		defaults: options.defaults,
 		configError: options.configError,
 		root: roots.info(firstRoot)!,
+		home: homedir(),
 		platform: process.platform,
 		ptyBackend: expectedBackend(),
 		smoke: options.smoke,

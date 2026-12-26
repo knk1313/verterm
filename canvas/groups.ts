@@ -141,7 +141,7 @@ function editor(log: ExampleContext["log"], draw: (editor: SettingsEditor) => HT
 	edit?.(config);
 	const state: SettingsEditor = {
 		host: {
-			boot: { config, defaults: verterm, configError: null, root: { id: "sample", path: "/sample", name: "sample", display: "~/sample", branch: "main" }, platform: isMac ? "darwin" : "win32", ptyBackend: "sample", smoke: false },
+			boot: { config, defaults: verterm, configError: null, root: { id: "sample", path: "/sample", name: "sample", display: "~/sample", branch: "main" }, home: "/", platform: isMac ? "darwin" : "win32", ptyBackend: "sample", smoke: false },
 			isMac,
 			actionTitles: ACTION_TITLES,
 			apply: () => {},
