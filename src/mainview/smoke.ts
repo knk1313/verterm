@@ -8,7 +8,7 @@
 import { readBeat } from "../shared/watchdog";
 import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type FsOperation, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
+import { configOverrides, sameJson, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type FsOperation, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { Ghostty, init, Terminal } from "ghostty-web";
@@ -2796,6 +2796,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// A value of another type than the setting takes is dropped too (a number as text, a word that is not a choice).
 		const typed = configOverrides(boot.defaults, { terminal: { fontSize: "huge", shell: 5, shellArgs: "-l", scrollback: 5000 }, editor: { autoSaveDelay: "soon" }, tex: { command: 7 }, session: { resumeAgents: "always" } });
 		expect(JSON.stringify(typed) === '{"terminal":{"scrollback":5000}}', `config file filter kept values of the wrong type: ${JSON.stringify(typed)}`);
+		// config.json edited by hand while the app runs: a change in the app (which saves every setting it holds)
+		// writes over the settings it changed, and leaves the rest as written.
+		const byHand = JSON.stringify({ terminal: { fontSize: 14, shell: "/bin/zsh" }, keys: { newTab: ["cmd+e"] } });
+		const over = await api.smokeConfigFile(byHand, { terminal: { fontSize: 13.5 }, theme: { accent: "#112233" } }, { terminal: { fontSize: 13.5 }, theme: { accent: "#445566" } });
+		expect(sameJson(over, { saved: { theme: { accent: "#445566" }, terminal: { shell: "/bin/zsh", fontSize: 14 }, keys: { newTab: ["cmd+e"] } }, files: 1 }), `a change in the app over a hand-edited config.json saved ${JSON.stringify(over)}`);
+		// Changed in both: the app's, which is the later one. Half written: the app's settings, with a copy of what was there.
+		const both = await api.smokeConfigFile(byHand, {}, { terminal: { fontSize: 20 } });
+		expect((both.saved as { terminal?: { fontSize?: number } }).terminal?.fontSize === 20, `a setting changed in both saved ${JSON.stringify(both)}`);
+		const broken = await api.smokeConfigFile('{ "terminal": ', { terminal: { fontSize: 14 } }, { terminal: { fontSize: 14 } });
+		expect(sameJson(broken, { saved: { terminal: { fontSize: 14 } }, files: 2 }), `over a half-written config.json saved ${JSON.stringify(broken)}`);
 		// Every choice the settings window offers passes the filter (its list of words is written apart from the pages').
 		const { PAGES } = await import("./settings/pages");
 		for (const field of PAGES.flatMap((page) => page.fields)) {

@@ -11,6 +11,7 @@ import { addClaudeHooks, codexHooksRegistered, enableCodexHooks, enableOpencodeP
 import { parseToml } from "./codex-config";
 import { bundleIcon, dockIconRequested } from "./dock-icon";
 import { tidyScrollback } from "./scrollback";
+import { saveUserConfig } from "./settings";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
 import { parseAntigravityUsage } from "./usage/antigravity";
 import { codex } from "./usage/codex";
@@ -126,6 +127,22 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 			await Bun.write(log, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
 			try {
 				return json({ provider: await codex(Date.now()), at: Date.parse(at) });
+			} finally {
+				await rm(folder, { recursive: true, force: true });
+			}
+		}
+
+		case "/api/smoke/config-file": {
+			// How a change in the app is saved over a config.json edited by hand since (src/bun/settings.ts).
+			// In a scratch folder, removed afterwards: never the user's own file.
+			if (!isPost || !options.smoke) return fail(404, "not found");
+			const { onDisk, before, edited } = (await request.json()) as Record<"onDisk" | "before" | "edited", unknown>;
+			const folder = await mkdtemp(join(tmpdir(), "verterm-smoke-config-"));
+			const path = join(folder, "config.json");
+			try {
+				await Bun.write(path, String(onDisk));
+				saveUserConfig(path, edited, before);
+				return json({ saved: JSON.parse(await Bun.file(path).text()), files: (await readdir(folder)).length });
 			} finally {
 				await rm(folder, { recursive: true, force: true });
 			}
