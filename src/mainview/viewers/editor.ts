@@ -13,6 +13,7 @@ import { ConflictError, MissingError } from "../api";
 import { bannerParts, h } from "../dom";
 import { toast } from "../overlay";
 import { baseName } from "../paths";
+import { lineChanges } from "./line-changes";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
 
 export interface FileEditor {
@@ -296,11 +297,9 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				return;
 			} else if (disk.text !== view.state.doc.toString()) {
 				adopt();
-				const head = Math.min(view.state.selection.main.head, disk.text.length);
-				view.dispatch({
-					changes: { from: 0, to: view.state.doc.length, insert: disk.text },
-					selection: EditorSelection.cursor(head),
-				});
+				// Only the lines that differ: with the whole text replaced, the view jumped to the top of the
+				// file each time an agent wrote it, and the cursor and the selection lost their lines.
+				view.dispatch({ changes: lineChanges(view.state.doc.toString(), disk.text) });
 			} else {
 				adopt();
 			}
