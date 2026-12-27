@@ -874,7 +874,7 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .diff-note textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
 .diff-note textarea:focus { border-color: var(--field-focus); }
 .diff-note-actions { display: flex; gap: var(--space-3); }
-.diff-note-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-note-body { flex: 1; line-height: 18px; padding: 3px 0; /* one line is as high as the buttons beside it */ min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-note-where { color: var(--text-muted); font-family: var(--mono); }
 .diff-send { display: flex; align-items: center; gap: 6px; }
 .diff-send[hidden] { display: none; }

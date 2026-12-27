@@ -347,12 +347,13 @@ export function createTerminalTab(
 		if (!shellReady && message.type === "input") early.push(message);
 		else if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
-	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
 	/** Something was typed that no Enter has sent yet, or a conversion is open (see ConversationHost.quiet). */
 	let halfTyped = false;
 	let converting = false;
+	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
 	const typeIn = (data: string) => {
-		halfTyped = !/[\r\x03]$/.test(data) && (halfTyped || /[^\x00-\x1f\x7f]/.test(data.replace(/\x1b\[[\d;?]*[A-Za-z~]/g, "")));
+		// ESC CR is Shift+Enter: a new line in what is being written.
+		halfTyped = !/(^|[^\x1b])\r$|\x03$/.test(data) && (halfTyped || /[^\x00-\x1f\x7f]/.test(data.replace(/\x1b\[[\d;?]*[A-Za-z~]/g, "")));
 		flushOutput();
 		term?.scrollToBottom();
 		send({ type: "input", data });
@@ -679,7 +680,7 @@ export function createTerminalTab(
 		() => term,
 		() => written,
 		() => renderer?.redraw(),
-		{ onClose: () => input?.focus() },
+		{ onClose: (quietly) => quietly || input?.focus() },
 	);
 
 	el.addEventListener("compositionstart", () => (converting = true));
@@ -696,7 +697,8 @@ export function createTerminalTab(
 		quiet: () => !halfTyped && !converting,
 		cover(covered) {
 			// Out of reach of Tab and of the find bar's closing: what is typed must not go in unseen.
-			if (covered) finder.close();
+			// Quietly: the view may come by itself, while the keyboard is in another place.
+			if (covered) finder.close(true);
 			host.inert = covered;
 		},
 		focused: () => paneFocused,

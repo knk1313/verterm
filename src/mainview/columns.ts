@@ -90,14 +90,16 @@ export function fitColumns(panesAcross: () => number): Columns {
 	// not always dispatch when the native window is resized.
 	new ResizeObserver(fit).observe($("columns"));
 	fit();
-	const stepAside = () => {
+	const stepAside = (clicked = false) => {
+		// Not from under the person's typing (a search, a name): what opened then was not picked there.
+		if (!clicked && document.activeElement?.matches("#columns > :not(#stage) :is(input, textarea)")) return;
 		for (const column of COLUMNS) {
 			if (!shown(column) || !body.classList.contains(overlayClass(column))) continue;
 			autoHidden.add(column);
 			set(hiddenClass(column), true);
 		}
 	};
-	$("stage").addEventListener("pointerdown", stepAside, { capture: true });
+	$("stage").addEventListener("pointerdown", () => stepAside(true), { capture: true });
 	return {
 		stageMin,
 		fit,

@@ -1,6 +1,5 @@
 // View entry point: load the bootstrap, build the UI, wire the pieces together.
 
-import type { TabView } from "./layout";
 import { startWatchdog } from "./watchdog";
 import type { FolderLayoutInfo, KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
@@ -105,15 +104,10 @@ async function main() {
 		});
 	};
 	let columns: Columns | null = null;
-	/** The tab in front as of the last change. */
-	let inFront: TabView | null = null;
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
 		statusbar?.update();
 		columns?.fit();
-		const view = workspaces.current?.layout.activeView ?? null;
-		if (view !== inFront) columns?.stepAside();
-		inFront = view;
 		reportUnsaved();
 		reportWindowTitle();
 	});
@@ -315,6 +309,11 @@ async function main() {
 	void workspaces.refreshGit(workspaces.current);
 	// After the restore: the columns it hid were hidden by the person, not for want of room.
 	columns = fitColumns(() => workspaces.current.layout.panesAcross());
+	workspaces.onOpen = () => columns?.stepAside();
+	// A group picked in the list, unless the click turns out to be the first of two (which rename it).
+	$("groups").addEventListener("click", (event) => {
+		if ((event.target as HTMLElement).closest(".group-row")) setTimeout(() => columns?.stepAside(), 400);
+	});
 
 	// Remember the layout whenever it settles, and once more as the window closes.
 	let lastSaved = "";

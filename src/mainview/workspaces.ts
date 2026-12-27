@@ -115,6 +115,9 @@ export class WorkspaceManager {
 		window.addEventListener("focus", () => this.notify());
 	}
 
+	/** Something is being opened, or brought to the front (set by the page: what lies over the panes steps aside). */
+	onOpen = () => {};
+
 	get current(): Workspace {
 		if (!this.active) throw new Error("no workspace yet");
 		return this.active;
@@ -213,6 +216,7 @@ export class WorkspaceManager {
 	/** Bring a tab to the front, wherever it is: its workspace, its group, its pane. */
 	reveal(workspace: Workspace, view: TabView) {
 		if (!this.list.includes(workspace)) return;
+		this.onOpen();
 		this.switchTo(workspace);
 		const group = this.groupOf(workspace, view);
 		if (!group) return;
@@ -508,6 +512,7 @@ export class WorkspaceManager {
 	 * (a tab opened before the workspace followed a `cd`).
 	 */
 	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }, files = workspace.files): OpenedFile {
+		this.onOpen();
 		const jump = (view: TabView) => {
 			if (at) view.goToLine?.(at.line, at.column, at.length);
 		};
@@ -637,6 +642,7 @@ export class WorkspaceManager {
 
 	/** Show a file's changes against HEAD. */
 	openDiff(workspace: Workspace, path: string): OpenedFile {
+		this.onOpen();
 		const existing = workspace.layout.findByKey(diffKey(workspace.files.id, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
@@ -651,6 +657,7 @@ export class WorkspaceManager {
 
 	/** Show a file's changes within a specific commit. */
 	openCommitDiff(workspace: Workspace, commit: string, shortHash: string, path: string): OpenedFile {
+		this.onOpen();
 		const existing = workspace.layout.findByKey(commitDiffKey(workspace.files.id, commit, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
@@ -665,6 +672,7 @@ export class WorkspaceManager {
 
 	/** Open the built-in browser in a pane to the right (cmux's Cmd+Shift+L). */
 	openBrowser(workspace: Workspace, url = "about:blank") {
+		this.onOpen();
 		const view = createBrowserTab(url, this.viewerContext(workspace, workspace.group));
 		workspace.layout.openBeside(view);
 		return view;

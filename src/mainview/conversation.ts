@@ -26,6 +26,8 @@ const RUNNING_POLL_MS = 1000;
 const IDLE_POLL_MS = 5000;
 /** A slash command that has not set the agent to work by then is one of Claude Code's own (a menu, a setting). */
 const COMMAND_MS = 1500;
+/** After a session ended, the processes were surely looked at again by then (POLL_MS in src/bun/terminals.ts, and the look itself). */
+const PROCESS_LOOK_MS = 3000;
 /** The Enter that submits goes this long after the pasted text, so it is not taken for part of the paste. */
 const SUBMIT_MS = 80;
 
@@ -83,6 +85,10 @@ function toolState(block: Block): string {
 }
 
 const STATE_NAMES: Record<string, string> = { running: "実行中", done: "完了", failed: "失敗" };
+
+/** How many rows diffRows makes of them all. */
+const rowCount = (hunks: DiffHunk[]) =>
+	hunks.reduce((sum, hunk) => sum + (hunk.newStart > 1 ? 1 : 0) + hunk.lines.filter((line) => line[0] !== "\\").length, 0);
 
 /** The diff's lines as rows marked up like a diff tab's, coloured by the file's extension: `count` of them from row `from`. */
 function diffRows(hunks: DiffHunk[], file: string, from = 0, count = Number.POSITIVE_INFINITY): HTMLElement[] {
@@ -217,7 +223,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			el.querySelector(".conversation-added")!.textContent = `+${counted("+")}`;
 			el.querySelector(".conversation-removed")!.textContent = `−${counted("-")}`;
 			const table = h("div.diff", null, ...diffRows(hunks, file, 0, MAX_EDIT_ROWS));
-			const rest = lines.length - MAX_EDIT_ROWS;
+			const rest = rowCount(hunks) - MAX_EDIT_ROWS;
 			const all = rest > 0
 				? textButton(`すべて表示（残り ${rest} 行）`, () => (table.append(...diffRows(hunks, file, MAX_EDIT_ROWS)), all?.remove()), { className: "conversation-all" })
 				: null;
@@ -414,7 +420,9 @@ export function createConversationView(host: ConversationHost): ConversationView
 	/** Waiting, and not known to be merely idle: a permission prompt may be up, where Enter would answer it. */
 	const asking = (state: AgentState | null | undefined) => state?.state === "waiting" && state.asking !== false;
 	/** The shell's own prompt is in front (the agent ended or was suspended): what is sent now would run as a command. */
-	const atShell = () => status !== null && !status.agent && !status.process;
+	const atShell = () => !status?.process;
+	/** When the session shown was over (0: it goes on). Until the processes are looked at again, the agent may be gone too. */
+	let overAt = 0;
 	/** Read what was added to the transcript, now. */
 	const catchUp = async () => {
 		while (reading) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -428,23 +436,31 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (!text.trim() || sending) return;
 		if (!host.connected()) return toast("ターミナルにつながっていないため送れません", "error");
 		if (atShell()) return toast("Claude Code が動いていないため送れません。ターミナルで確かめてください", "error");
+		if (overAt && Date.now() - overAt < PROCESS_LOOK_MS) return toast("会話が切り替わるところです。少し待ってから送ってください");
 		if (asking(status?.agentState)) return toast("Claude Code が確認を待っています。ターミナルで答えてから送ってください");
 		// What is on screen may be a second old: look again, so that a tool that started meanwhile is seen.
+		// The box is emptied first: what is typed while waiting is the next message.
 		sending = true;
+		composer.value = "";
+		resize();
+		const giveBack = () => {
+			sending = false;
+			composer.value = composer.value ? `${text}\n${composer.value}` : text;
+			resize();
+		};
 		await catchUp();
-		sending = false;
-		if (disposed || asking(status?.agentState)) return;
+		if (disposed) return;
+		if (asking(status?.agentState) || atShell()) return giveBack();
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
-		if (status?.agentState?.state === "running" && blocks.slice(first).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
+		if (blocks.slice(first).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
 			warned = Date.now();
+			giveBack();
 			return toast("ツールの実行中です。ターミナルに確認が出ていなければ、もう一度送ってください");
 		}
 		warned = 0;
-		sending = true;
+		const before = status?.agentState;
 		host.paste(text);
-		composer.value = "";
-		resize();
 		toEnd();
 		await new Promise((resolve) => setTimeout(resolve, SUBMIT_MS));
 		sending = false;
@@ -456,9 +472,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 		}
 		host.send("\r");
 		// A command of Claude Code's own may open a menu, which only the terminal shows. One that starts the agent stays here.
-		if (text.startsWith("/")) {
+		// /clear has nothing more to show: the view waits for the new session (see draw).
+		if (text.startsWith("/") && !/^\/clear\s*$/.test(text)) {
 			setTimeout(() => {
-				if (disposed || !shown || status?.agentState?.state === "running") return;
+				const now = status?.agentState;
+				if (disposed || !shown || (now?.state === "running" && now.since !== before?.since)) return;
 				toast("コマンドの続きはターミナルに出ます");
 				choose(false);
 			}, COMMAND_MS);
@@ -479,7 +497,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const draw = () => {
 		// After /clear the session is over but Claude Code goes on: the view waits for the next one, rather
 		// than leave the person in the terminal with their next message hidden.
-		const known = status?.conversation === true || (shown && status?.agent === "claude");
+		const known = status?.conversation === true || (shown && status?.agent === "claude" && status.process !== null);
+		overAt = status?.conversation || !known ? 0 : overAt || Date.now();
 		if (!known) {
 			chosen = false;
 			offered = false;
@@ -536,7 +555,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 	return {
 		visible: () => shown,
 		toggle() {
-			if (status?.conversation) choose(!chosen);
+			if (shown || status?.conversation) choose(!chosen);
 			else toast("このタブには Claude Code の会話がありません");
 		},
 		update(next) {

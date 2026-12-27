@@ -359,7 +359,7 @@ export function terminalSocketHandler(
 			waited = at;
 			// A newer report replaced this one: only the newest is read (output full of reports costs one read).
 			if (terminal.status.agentState !== state) return;
-			const detail = await transcriptDetail(transcript, state.state);
+			const detail = await transcriptDetail(transcript, state.state, at === TRANSCRIPT_READS_MS.at(-1));
 			if (terminal.status.agentState !== state) return;
 			if (detail) {
 				if (detail.text) state.detail = detail.text;

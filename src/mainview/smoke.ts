@@ -4602,10 +4602,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// A permission request: a card, and nothing is typed for the person.
 			shell.send("\x04");
 			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
+			// With the setting on it comes by itself, and leaves the keyboard where the person has it.
+			const elsewhere = document.getElementById("btn-settings")!;
+			elsewhere.focus();
+			boot.config.conversation.auto = true;
 			shell.send(`${report("waiting", "$VERTERM_SMOKE_TRANSCRIPTS/waiting.jsonl")}; sleep 8\r`);
-			await until("the switch comes back", () => q(".conversation-switch")?.hidden === false);
+			await until("the conversation comes by itself", () => q(".conversation-switch")?.hidden === false && !q(".conversation")?.hidden);
+			expect(document.activeElement === elsewhere, "the conversation took the keyboard as it came");
+			boot.config.conversation.auto = false;
 			await until("the request is read", () => shell.status?.agentState?.asking);
-			shell.toggleConversation?.();
 			const ask = await until("the card shows", () => (q(".conversation-ask")?.hidden === false ? q(".conversation-ask") : null));
 			expect(ask.textContent?.includes("Bash(npm test)"), `the card says "${ask.textContent}"`);
 			composer.value = "yes";
@@ -4617,6 +4622,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			shell.send("\x03");
 			return "transcript lines parsed; outside the projects folder nothing is offered; prose, folded calls and a highlighted diff shown; the composer's text reached the shell and the file was read on; a permission request shows a card and takes no message";
 		} finally {
+			boot.config.conversation.auto = false;
 			shell.send("\x03");
 			workspace.layout.closeView(shell);
 			if (before) workspace.layout.revealView(before);

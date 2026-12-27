@@ -179,14 +179,27 @@ export function summarize(lines: string[], state: "waiting" | "done"): AgentDeta
 	return pending ?? said;
 }
 
-/** One line for the sidebar from the transcript at `path`, or null (not a transcript we read, or nothing to say). */
-export async function transcriptDetail(path: string, state: "waiting" | "done"): Promise<AgentDetail | null> {
+/** A line that starts a turn: the person's own message. (None in the lines read: the turn began before them.) */
+function isPrompt(line: string): boolean {
+	try {
+		const entry = JSON.parse(line) as Entry;
+		return entry.type === "user" && entry.isSidechain !== true && entry.isMeta !== true && !blocksOf(entry).some((block) => block.type === "tool_result");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * One line for the sidebar from the transcript at `path`, or null (not a transcript we read, or nothing to say).
+ * `last`: no later look follows. A turn that then holds no call to allow and no words is one the agent merely
+ * sits idle after (interrupted, a command of its own); sooner, the call may only not have been written yet.
+ */
+export async function transcriptDetail(path: string, state: "waiting" | "done", last = false): Promise<AgentDetail | null> {
 	try {
 		const trusted = await trustedTranscript(path);
 		const lines = trusted ? await tailLines(trusted) : null;
 		const detail = lines ? summarize(lines, state) : null;
-		// Waiting with no call left to allow and no words since (interrupted, a command of its own): merely idle.
-		return detail ?? (lines && state === "waiting" ? { text: "", asking: false } : null);
+		return detail ?? (last && lines && state === "waiting" && lines.some(isPrompt) ? { text: "", asking: false } : null);
 	} catch {
 		return null; // gone, unreadable: the state alone still shows
 	}
