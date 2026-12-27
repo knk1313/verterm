@@ -3649,6 +3649,34 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `${measured} lines: words, icons, dots and badges within 1.1px of one middle`;
 	});
 
+	await check("narrow-pane", async () => {
+		// In a narrow pane the header keeps "+" and folds the rest into a menu; nothing sticks out of the pane.
+		workspaces.switchTo(first);
+		const pane = first.layout.el.querySelector<HTMLElement>(".pane")!;
+		const shown = (selector: string) => [...pane.querySelectorAll<HTMLElement>(selector)].filter((el) => el.getClientRects().length > 0).length;
+		const before = pane.getAttribute("style");
+		try {
+			Object.assign(pane.style, { flex: "none", width: "560px" });
+			await sleep(100);
+			expect(shown(".pane-wide") === 3 && shown(".pane-more") === 0, `a wide pane shows ${shown(".pane-wide")} buttons and ${shown(".pane-more")} menus`);
+			Object.assign(pane.style, { width: "240px" });
+			await sleep(100);
+			expect(shown(".pane-wide") === 0 && shown(".pane-more") === 1, `a narrow pane shows ${shown(".pane-wide")} buttons and ${shown(".pane-more")} menus`);
+			const more = pane.querySelector<HTMLButtonElement>(".pane-more")!;
+			expect(more.getBoundingClientRect().right <= pane.getBoundingClientRect().right + 1, "the menu's button is cut off");
+			more.click();
+			const items = [...document.querySelectorAll(".menu .menu-item")].map((item) => item.textContent);
+			expect(items.length === 3, `the menu lists ${JSON.stringify(items)}`);
+			document.querySelector<HTMLElement>(".menu-backdrop")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			await until("the menu closes", () => !document.querySelector(".menu"));
+			return "buttons in a wide pane, a menu of three in a narrow one";
+		} finally {
+			document.querySelector(".menu-backdrop")?.remove();
+			if (before === null) pane.removeAttribute("style");
+			else pane.setAttribute("style", before);
+		}
+	});
+
 	await check("accessibility", async () => {
 		const active = () => document.activeElement as HTMLElement | null;
 		const key = (target: EventTarget, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));

@@ -30,7 +30,10 @@ export function jumpAnywhere(manager: WorkspaceManager) {
 			const { rank, hint } = urgency(manager, views);
 			// The group's name as the sidebar shows it, unless the label says it already.
 			const groupName = group.name ?? group.layout.activeView?.title;
-			const detail = groupName && groupName !== label ? `${name} › ${groupName}` : name;
+			const place = groupName && groupName !== label ? `${name} › ${groupName}` : name;
+			// Tabs in one folder have the same name: what their agent asks or last said tells them apart.
+			const said = view?.kind === "terminal" ? (view as TerminalTab).status?.agentState?.detail : undefined;
+			const detail = said ? `${place} · ${said}` : place;
 			entries.push({
 				rank: view && view === front ? 4 : rank,
 				item: {
