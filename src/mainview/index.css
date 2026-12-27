@@ -893,7 +893,7 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--bg); }
 .conversation > .find-bar { top: 40px; }
 .conversation .find-input { min-width: 0; flex: 0 1 190px; }
-.conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; user-select: text; -webkit-user-select: text; cursor: auto; }
+.conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; /* conversation.ts keeps the place itself */ user-select: text; -webkit-user-select: text; cursor: auto; }
 .conversation-column { max-width: calc(760px * var(--zoom, 1)); margin: 0 auto; padding: 40px var(--space-5) var(--space-5); font-size: calc(var(--font-lg) * var(--zoom, 1)); line-height: 1.7; }
 .conversation-list > *, .conversation-older { margin: 0 0 var(--space-5); }
 .conversation-older { display: block; margin-inline: auto; }

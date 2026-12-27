@@ -16,11 +16,18 @@ import { sanitizePaste } from "./terminal-input";
 import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { diffRow, languageOf } from "./viewers/diff";
 
-/** At most this many messages and tool calls are in the page; older ones come back on request. */
-const MAX_SHOWN = 400;
-const OLDER_STEP = 200;
+/**
+ * This many messages and tool calls are in the page: with more, a long session held up the app for
+ * over a second as it opened. Older ones come back as the reader nears the top (or on request).
+ */
+const MAX_SHOWN = 80;
+const OLDER_STEP = 40;
+/** How near the top that is, in pixels. */
+const OLDER_AHEAD = 600;
+/** Searching brings back this many, to look through them too. */
+const MAX_SEARCHED = 400;
 /** A longer diff is cut until asked for. */
-const MAX_EDIT_ROWS = 200;
+const MAX_EDIT_ROWS = 80;
 /** How often to look for more while the agent works, and otherwise. */
 const RUNNING_POLL_MS = 1000;
 const IDLE_POLL_MS = 5000;
@@ -159,7 +166,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 	);
 	const switcher = h("div.segmented.conversation-switch", { hidden: true, role: "group", "aria-label": "表示の切り替え" });
 	host.host.append(root, switcher);
-	const finder = createFindBar(root, () => list);
+	const finder = createFindBar(root, () => list, {
+		prepare: async () => {
+			while (first > 0 && blocks.length - first < MAX_SEARCHED) showOlder();
+		},
+	});
 
 	// ── following the end ──────────────────────────────
 
@@ -167,13 +178,18 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
 	const setFollowing = (value: boolean) => {
 		following = value;
+		// Back at the end: what was brought back from before may go again.
+		if (value) limit = MAX_SHOWN;
 		latest.hidden = value;
 	};
 	const toEnd = () => {
 		setFollowing(true);
 		scroll.scrollTop = scroll.scrollHeight;
 	};
-	scroll.addEventListener("scroll", () => setFollowing(atEnd()), { passive: true });
+	scroll.addEventListener("scroll", () => {
+		setFollowing(atEnd());
+		if (!following && first > 0 && scroll.scrollTop < OLDER_AHEAD) showOlder();
+	}, { passive: true });
 	// Something opened or closed by hand changes the height without scrolling.
 	list.addEventListener("toggle", () => shown && setFollowing(atEnd()), true);
 

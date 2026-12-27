@@ -104,10 +104,14 @@ async function main() {
 		});
 	};
 	let columns: Columns | null = null;
+	let across = 1;
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
 		statusbar?.update();
-		columns?.fit();
+		// Fitting measures the page: only when panes were split or joined, not on every status.
+		const now = workspaces.current?.layout.panesAcross() ?? 1;
+		if (now !== across) columns?.fit();
+		across = now;
 		reportUnsaved();
 		reportWindowTitle();
 	});
