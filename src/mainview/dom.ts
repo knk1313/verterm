@@ -85,3 +85,19 @@ export function badge(text: string, tone: BadgeTone = "neutral", className = "",
 export function segments<Value extends string>(options: readonly { value: Value; label: string }[], chosen: Value | null, pick: (value: Value) => void, attrs: (value: Value, index: number) => Record<string, unknown>): HTMLButtonElement[] {
 	return options.map(({ value, label }, index) => h(`button.segment${value === chosen ? ".active" : ""}`, { type: "button", "data-value": value, onClick: () => pick(value), ...attrs(value, index) }, label));
 }
+
+/** A small button that stays pressed ("Aa" and ".*" beside a search box). `set` shows a state that came from elsewhere. */
+export function toggleButton(label: string, title: string, on: boolean, onChange: (on: boolean) => void): { el: HTMLButtonElement; set(on: boolean): void } {
+	const el = h("button.toggle", { type: "button", title }, label);
+	const set = (value: boolean) => {
+		on = value;
+		el.classList.toggle("on", on);
+		el.setAttribute("aria-pressed", String(on));
+	};
+	el.addEventListener("click", () => {
+		set(!on);
+		onChange(on);
+	});
+	set(on);
+	return { el, set };
+}

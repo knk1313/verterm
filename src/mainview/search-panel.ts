@@ -2,7 +2,7 @@
 
 import type { SearchResult } from "../shared/config";
 import type { RootApi } from "./api";
-import { badge, h } from "./dom";
+import { badge, h, toggleButton } from "./dom";
 import { iconFor } from "./icons";
 import { composing } from "./ime";
 import { baseName, dirName } from "./paths";
@@ -24,23 +24,18 @@ export class SearchPanel {
 	private timer = 0;
 
 	constructor(private host: SearchHost) {
-		const toggle = (label: string, title: string, get: () => boolean, set: (value: boolean) => void) => {
-			const button = h("button.toggle", { title, "aria-pressed": "false" }, label);
-			button.addEventListener("click", () => {
-				set(!get());
-				button.classList.toggle("on", get());
-				button.setAttribute("aria-pressed", String(get()));
+		const toggle = (label: string, title: string, set: (value: boolean) => void) =>
+			toggleButton(label, title, false, (on) => {
+				set(on);
 				void this.run();
-			});
-			return button;
-		};
+			}).el;
 		this.el.append(
 			h(
 				"div.search-box",
 				null,
 				this.input,
-				toggle("Aa", "大文字と小文字を区別", () => this.caseSensitive, (value) => (this.caseSensitive = value)),
-				toggle(".*", "正規表現", () => this.regex, (value) => (this.regex = value)),
+				toggle("Aa", "大文字と小文字を区別", (value) => (this.caseSensitive = value)),
+				toggle(".*", "正規表現", (value) => (this.regex = value)),
 			),
 			this.summary,
 			this.results,

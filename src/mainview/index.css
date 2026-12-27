@@ -423,7 +423,7 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 .tree-row.selected[class*="git-"] .tree-name { color: var(--text-strong); }
 
 .search-box { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3) 6px; position: sticky; top: 0; background: var(--surface); z-index: 1; }
-.toggle { flex: none; width: 26px; height: 24px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: var(--font-xs) var(--mono); cursor: pointer; }
+.toggle { flex: none; width: 26px; height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: var(--font-xs) var(--mono); cursor: pointer; }
 .toggle:hover { background: var(--hover); }
 .toggle.on { border-color: transparent; background: var(--selected); color: var(--text-strong); }
 .search-summary { padding: var(--space-1) var(--space-4) 6px; font-size: var(--font-sm); color: var(--text-muted); }
@@ -594,9 +594,13 @@ button.tex-issue { color: var(--accent-text); }
 
 /* ── Find bar (previews) ──────────────────────────── */
 /* .viewer is a .tab-view (position: absolute; inset: 0), which already anchors the bar. */
-.find-bar { position: absolute; top: 38px; right: 18px; z-index: 6; display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--float); }
+.find-bar { position: absolute; top: 38px; right: 14px; z-index: 6; box-sizing: border-box; max-width: calc(100% - 22px); display: flex; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--surface-raised); box-shadow: var(--float); }
 .find-bar[hidden] { display: none; }
-.find-input { width: 190px; }
+.find-input { flex: 0 1 190px; min-width: 40px; width: 190px; }
+/* The editor's: a strip above the text, with a second row to replace. */
+.editor-find { display: flex; flex-direction: column; gap: var(--space-2); padding: 6px var(--space-3); border-bottom: 1px solid var(--hairline); background: var(--surface); font: var(--font-sm)/1 var(--sans); }
+.editor-find-row { display: flex; align-items: center; gap: var(--space-2); }
+.editor-find-input { flex: 1 1 0; min-width: 60px; max-width: 320px; }
 .find-count { min-width: 54px; padding: 0 6px; text-align: center; font-size: var(--font-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 ::highlight(verterm-find) { background-color: var(--find-match); color: inherit; }
 ::highlight(verterm-find-current) { background-color: var(--find-current); color: var(--find-current-text); }
@@ -887,7 +891,7 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-switch { position: absolute; top: 6px; right: 14px; z-index: 4; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--hairline); }
 .conversation-switch[hidden], .conversation[hidden] { display: none; }
 .conversation { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--bg); }
-.conversation > .find-bar { top: 40px; max-width: calc(100% - 36px); }
+.conversation > .find-bar { top: 40px; }
 .conversation .find-input { min-width: 0; flex: 0 1 190px; }
 .conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; user-select: text; -webkit-user-select: text; cursor: auto; }
 .conversation-column { max-width: calc(760px * var(--zoom, 1)); margin: 0 auto; padding: 40px var(--space-5) var(--space-5); font-size: calc(var(--font-lg) * var(--zoom, 1)); line-height: 1.7; }
@@ -966,6 +970,9 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 	.settings-control .settings-reset, .settings-reset-slot { display: none; }
 	.settings-control .settings-reset:not(:disabled) { display: grid; }
 }
+@container (max-width: 340px) {
+	.editor-find .find-count { display: none; }
+}
 @container (max-width: 220px) {
 	.viewer-bar { padding-inline: 6px; gap: 0; }
 	.viewer-bar > .bar-extra { display: none; }
@@ -983,13 +990,14 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 /* After every rule for a control that sits in a viewer bar: equal specificity, this one must win. */
 .viewer-bar > * { flex: none; }
 .viewer-bar > .viewer-path, .viewer-bar > .address { flex: 1 1 0; min-width: 0; }
-/* A narrow pane keeps the controls and drops the descriptions. */
+/* A narrow pane keeps the controls; the path gives way to them. */
 @container (max-width: 420px) {
 	.viewer-bar { padding-left: var(--space-3); gap: var(--space-1); }
-	.viewer-bar > .viewer-path { visibility: hidden; }
 	.viewer-bar > .pdf-info { display: none; }
 }
 @container (max-width: 380px) { .pane-git { display: none; } }
+/* Too narrow for the path beside the controls; a bar with nothing else keeps it. */
+@container (max-width: 260px) { .viewer-bar:has(> :not(.viewer-path, [hidden])) > .viewer-path { visibility: hidden; } }
 
 /* The OS asks for less motion: the endless pulses stop (their colour and frame
    still say the same thing) and transitions jump to their end. */

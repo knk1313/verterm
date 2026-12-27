@@ -2374,6 +2374,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(!isDirty(), "saving did not clear the unsaved state");
 		const onDisk = new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
 		expect(onDisk === text, `file on disk differs: ${JSON.stringify(onDisk.slice(0, 80))}`);
+		// The editor's own find bar: counts, matches the case on request, replaces, and goes with Esc.
+		view.find?.();
+		const bar = await until("the editor's find bar", () => view.el.querySelector<HTMLElement>(".editor-find"));
+		const [findBox, replaceBox] = bar.querySelectorAll<HTMLInputElement>(".editor-find-input");
+		expect(document.activeElement === findBox, "the keyboard is not in the find box");
+		const typeInto = (input: HTMLInputElement, value: string) => {
+			input.value = value;
+			input.dispatchEvent(new Event("input"));
+		};
+		const counted = (value: string) => until(`the find bar says ${value}`, () => bar.querySelector(".find-count")?.textContent === value, 3000);
+		typeInto(findBox!, "SMOKE");
+		await counted("2 件");
+		const caseButton = [...bar.querySelectorAll<HTMLButtonElement>(".toggle")][0]!;
+		caseButton.click();
+		await counted("0 件");
+		caseButton.click();
+		await counted("2 件");
+		typeInto(findBox!, "written");
+		typeInto(replaceBox!, "saved");
+		bar.querySelectorAll<HTMLButtonElement>(".btn")[1]!.click();
+		await counted("0 件");
+		expect(view.el.querySelector(".cm-content")?.textContent?.includes("was saved by the editor"), "replacing did not change the text");
+		findBox!.focus();
+		findBox!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+		await until("Esc closes the find bar", () => !view.el.querySelector(".editor-find"));
+		view.setText(text);
+		await view.save?.();
 		view.setMode("preview");
 		expect(view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", "preview did not follow the edit");
 		expect(view.el.querySelector(".front-matter")?.textContent?.includes("title: smoke"), "front matter is not shown as metadata");
