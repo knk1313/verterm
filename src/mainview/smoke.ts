@@ -3303,6 +3303,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files and ${commitRows.length} commits`;
 	});
 
+	await check("git-removed", async () => {
+		// A file taken away with `git rm` is listed as deleted, and its diff shows the lines it had
+		// (it said there was no difference: the file is in neither the index nor the folder).
+		const { files: listed, diff, never } = await api.smokeGitRemoved();
+		expect(listed.length === 1 && listed[0]!.path === "gone.txt" && listed[0]!.status === "D" && listed[0]!.staged, `after git rm the changes are ${JSON.stringify(listed)}`);
+		const { renderDiff } = await import("./viewers/diff");
+		const removed = renderDiff(diff).querySelectorAll(".diff-row.del").length;
+		expect(removed === 2, `the diff of a removed file of 2 lines shows ${removed} removed lines: ${JSON.stringify(diff.slice(0, 200))}`);
+		expect(never === "", `a file the repository never had has a diff: ${JSON.stringify(never.slice(0, 200))}`);
+		return "the diff of a file removed with git rm shows its lines";
+	});
+
 	await check("accessibility", async () => {
 		const active = () => document.activeElement as HTMLElement | null;
 		const key = (target: EventTarget, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));

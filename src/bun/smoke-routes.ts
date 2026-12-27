@@ -10,6 +10,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { addClaudeHooks, codexHooksRegistered, enableCodexHooks, enableOpencodePlugin, hooksRegisteredIn, installAgentHook, opencodePluginRegistered } from "./agent-hooks";
 import { parseToml } from "./codex-config";
 import { bundleIcon, dockIconRequested } from "./dock-icon";
+import { gitDiff, gitStatus, runGit } from "./git";
 import { tidyScrollback } from "./scrollback";
 import { saveUserConfig } from "./settings";
 import { addStatusLine, statusLineRegisteredIn } from "./usage/claude";
@@ -143,6 +144,25 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 				await Bun.write(path, String(onDisk));
 				saveUserConfig(path, edited, before);
 				return json({ saved: JSON.parse(await Bun.file(path).text()), files: (await readdir(folder)).length });
+			} finally {
+				await rm(folder, { recursive: true, force: true });
+			}
+		}
+
+		case "/api/smoke/git-removed": {
+			// The diff of a file taken away with `git rm`, in a scratch repository (removed afterwards):
+			// the workspace's own repository and its index are not touched.
+			if (!isPost || !options.smoke) return fail(404, "not found");
+			const folder = await mkdtemp(join(await realpath(tmpdir()), "verterm-smoke-git-"));
+			// Whatever name, signing or line breaks the user's own configuration asks for.
+			const git = (...args: string[]) => runGit(folder, ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args]);
+			try {
+				await Bun.write(join(folder, "gone.txt"), "one\ntwo\n");
+				for (const step of [["init", "-q"], ["add", "gone.txt"], ["commit", "-q", "-m", "smoke"], ["rm", "-q", "gone.txt"]]) {
+					const done = await git(...step);
+					if (!done.ok) return fail(500, `git ${step.join(" ")} failed (${done.code})`);
+				}
+				return json({ files: (await gitStatus(folder)).files, diff: await gitDiff(folder, "gone.txt"), never: await gitDiff(folder, "never.txt") });
 			} finally {
 				await rm(folder, { recursive: true, force: true });
 			}
