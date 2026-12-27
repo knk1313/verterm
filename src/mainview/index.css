@@ -133,6 +133,7 @@ button { font: inherit; color: inherit; }
 
 /* ── Shared controls ──────────────────────────────── */
 /* padding: 0 — WebKit gives buttons side padding that leaves less room than the 14px icon, pushing it off centre. */
+input, input::placeholder { text-overflow: ellipsis; }
 .icon-btn { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.12s, color 0.12s; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 /* A button with words (dom.ts, textButton); .primary: the one a panel is there for. */
@@ -249,9 +250,9 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 .workspace:hover .workspace-badge, .workspace:focus-within .workspace-badge { visibility: hidden; }
 .workspace-close:hover { background: var(--hover); color: inherit; }
 /* How many tabs the strip cannot show, and how many of those wait for the user. */
-.workspace-overflow { flex: none; align-self: center; height: 22px; margin: 0 var(--space-2); padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-pill); background: transparent; color: var(--text-muted); font-size: var(--font-xs); white-space: nowrap; cursor: pointer; }
-.workspace-overflow:hover { color: var(--text); background: var(--hover); }
-.workspace-overflow.waiting { color: var(--warning-text); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.workspace-overflow { flex: none; align-self: center; height: 18px; margin: 0 var(--space-2); padding: 0 7px; border: 0; border-radius: var(--radius-pill); background: var(--hover); color: var(--text-muted); font-size: var(--font-xs); white-space: nowrap; cursor: pointer; }
+.workspace-overflow:hover { color: var(--text); background: var(--selected); }
+.workspace-overflow.waiting { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 18%, transparent); }
 .workspace-overflow[hidden] { display: none; }
 
 /* ── Sidebar: the groups of the workspace in front ── */
@@ -687,7 +688,7 @@ button.tex-issue { color: var(--accent-text); }
 .browser-surface > [hidden] { display: none; }
 /* New tab: clock, search box and shortcut cards, in the app's theme. */
 /* In the middle, a little high; one taller than the pane starts at its top (centring would put that out of reach). */
-.browser-start { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 32px clamp(12px, 6cqi, 24px); overflow: hidden auto; container-type: inline-size; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--text) 8%, var(--bg)) 0%, var(--bg) 60%); color: var(--text); user-select: none; -webkit-user-select: none; }
+.browser-start { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 32px clamp(12px, 6cqi, 24px); overflow: hidden auto; container-type: size; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--text) 8%, var(--bg)) 0%, var(--bg) 60%); color: var(--text); user-select: none; -webkit-user-select: none; }
 .browser-start::before { content: ""; flex: 2 0 0; }
 .browser-start::after { content: ""; flex: 3 0 0; }
 .browser-start-head { text-align: center; }
@@ -700,6 +701,8 @@ button.tex-issue { color: var(--accent-text); }
 .browser-start-search:focus { border-color: var(--field-focus); }
 /* Up to three cards in one row, each a third of the search box (fewer stay centred); too narrow for that, one per row. */
 .browser-start-cards { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - 28px) / 3); justify-content: center; gap: 14px; width: min(560px, 100%); }
+/* Too low for the clock as well: the box to type in comes first. */
+@container (max-height: 300px) { .browser-start-head { display: none; } }
 @container (max-width: 527px) { .browser-start-cards { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: 1fr; } }
 .browser-start-card { min-width: 0; display: grid; grid-template-columns: 18px 1fr; column-gap: var(--space-3); row-gap: var(--space-2); align-items: center; padding: 14px var(--space-5); border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); text-align: left; font: var(--font-md) var(--sans); cursor: pointer; transition: border-color 0.12s, background 0.12s; }
 .browser-start-card:hover { border-color: var(--border-strong); background: var(--surface-raised); }
