@@ -174,12 +174,14 @@ export function createConversationView(host: ConversationHost): ConversationView
 
 	// ── following the end ──────────────────────────────
 
+	/** The find bar is open: the messages it looks through stay. */
+	const searching = () => root.querySelector(".find-bar:not([hidden])") !== null;
 	let following = true;
 	const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
 	const setFollowing = (value: boolean) => {
 		following = value;
 		// Back at the end: what was brought back from before may go again.
-		if (value) limit = MAX_SHOWN;
+		if (value && !searching()) limit = MAX_SHOWN;
 		latest.hidden = value;
 	};
 	const toEnd = () => {
@@ -211,14 +213,37 @@ export function createConversationView(host: ConversationHost): ConversationView
 		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(decodePath(href.split(/[?#]/)[0]!));
 	};
 
+	/**
+	 * Messages that change their height later (a diagram is drawn, the pane gets narrower) must not move
+	 * what is being read: the end stays in sight, or one further up keeps its place.
+	 */
+	const lastHeight = new WeakMap<Element, number>();
+	const heights = new ResizeObserver((entries) => {
+		let moved = 0;
+		let changed = false;
+		for (const { target } of entries) {
+			if (!target.isConnected) {
+				heights.unobserve(target);
+				continue;
+			}
+			const { height, top } = target.getBoundingClientRect();
+			if (height === 0) continue; // the view is hidden
+			const before = lastHeight.get(target);
+			lastHeight.set(target, height);
+			if (before === undefined || before === height) continue;
+			changed = true;
+			if (top < scroll.getBoundingClientRect().top) moved += height - before;
+		}
+		if (!changed) return;
+		if (following) toEnd();
+		else scroll.scrollTop += moved;
+	});
+
 	const prose = (text: string): HTMLElement => {
-		const { article, settled } = renderMarkdown(text, { remoteImages: false });
+		const { article } = renderMarkdown(text, { remoteImages: false });
 		addCopyButtons(article);
 		article.addEventListener("click", (event) => onLink(event, article));
-		// Diagrams are drawn later and make the message taller.
-		void settled.then(() => {
-			if (following && shown && article.querySelector(".mermaid-diagram")) toEnd();
-		});
+		heights.observe(article);
 		return h("div.conversation-assistant", null, article);
 	};
 
@@ -341,6 +366,13 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const earlier = h("div");
 		for (const block of blocks.slice(from, first)) append(block, earlier);
 		const height = scroll.scrollHeight;
+		// One run of tool calls, cut in two by the step: put its rows back together.
+		const [above, below] = [earlier.lastElementChild, list.firstElementChild] as (HTMLDetailsElement | null)[];
+		if (above?.matches(".conversation-tools") && below?.matches(".conversation-tools")) {
+			below.lastElementChild!.prepend(...above.lastElementChild!.childNodes);
+			above.remove();
+			paintGroup(below);
+		}
 		list.prepend(...earlier.childNodes);
 		limit += first - from;
 		first = from;
@@ -381,7 +413,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		}
 		// Not while the person reads further up: what they read would move. Before
 		// appending, so that of a long first read only what stays is drawn.
-		if (following) trim();
+		if (following && !searching()) trim();
 		for (const block of blocks.slice(Math.max(first, before))) append(block, list);
 		for (const call of answered) {
 			// One that came with its answer was drawn with it just now.
@@ -466,10 +498,15 @@ export function createConversationView(host: ConversationHost): ConversationView
 		};
 		await catchUp();
 		if (disposed) return;
-		if (asking(status?.agentState) || atShell()) return giveBack();
+		if (!host.connected() || overAt || atShell() || asking(status?.agentState)) {
+			giveBack();
+			return toast("送る直前に状態が変わったので、止めました。もう一度送ってください");
+		}
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
-		if (blocks.slice(first).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
+		// Idle, only this turn's count: a call cut short by a crash never gets its answer.
+		const since = status?.agentState?.state === "running" ? first : blocks.findLastIndex(({ item }) => item.kind === "user" || item.kind === "note") + 1;
+		if (blocks.slice(since).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
 			warned = Date.now();
 			giveBack();
 			return toast("ツールの実行中です。ターミナルに確認が出ていなければ、もう一度送ってください");
@@ -484,6 +521,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (asking(status?.agentState)) {
 			// A prompt came up in between: this Enter would answer it.
 			toast("送る直前に確認が出たので、止めました。ターミナルで続けてください");
+			return choose(false);
+		}
+		if (overAt || atShell()) {
+			toast("Claude Code が終わったので、Enter を押していません。文字はターミナルに残っています");
 			return choose(false);
 		}
 		host.send("\r");
@@ -598,6 +639,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		find: () => finder.open(),
 		dispose() {
 			disposed = true;
+			heights.disconnect();
 			if (timer !== null) clearTimeout(timer);
 			finder.close();
 		},

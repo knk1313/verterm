@@ -31,12 +31,13 @@ const stop = (run: () => void) => (event: MouseEvent) => {
 };
 
 /** A row that is not a button (it may hold buttons of its own): Enter and Space on the row itself press it. */
-function pressable(row: HTMLElement, press: () => void) {
+function pressable(row: HTMLElement, press: () => void, afterKey?: () => void) {
 	row.addEventListener("click", press);
 	row.addEventListener("keydown", (event) => {
 		if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
 		event.preventDefault();
 		press();
+		afterKey?.();
 	});
 }
 
@@ -182,7 +183,8 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 		),
 		iconButton(icons.close, "グループを閉じる", stop(() => manager.requestCloseGroup(workspace, group)), { className: "group-row-close" }),
 	);
-	pressable(row, () => manager.switchGroup(workspace, group));
+	// By keyboard there is no second press to wait for (a double click renames; see index.ts).
+	pressable(row, () => manager.switchGroup(workspace, group), () => manager.onOpen());
 	return row;
 }
 

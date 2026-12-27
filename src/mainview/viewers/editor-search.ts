@@ -3,7 +3,7 @@
 
 import { closeSearchPanel, findNext, findPrevious, getSearchQuery, replaceAll, replaceNext, SearchQuery, search, setSearchQuery } from "@codemirror/search";
 import { type EditorView, type Panel, runScopeHandlers } from "@codemirror/view";
-import { h, iconButton, textButton, toggleButton } from "../dom";
+import { h, iconButton, keepKeyboard, textButton, toggleButton } from "../dom";
 import { icons } from "../icons";
 import { composing } from "../ime";
 
@@ -66,6 +66,7 @@ function createPanel(view: EditorView): Panel {
 	dom.addEventListener("keydown", (event) => {
 		if (!composing(event) && runScopeHandlers(view, event, "search-panel")) event.preventDefault();
 	});
+	keepKeyboard(dom);
 	recount();
 	return {
 		dom,

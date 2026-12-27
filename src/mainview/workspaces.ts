@@ -231,6 +231,7 @@ export class WorkspaceManager {
 
 	/** Open another group in the workspace, after the one on screen, with one terminal, and show it. */
 	newGroup(workspace: Workspace = this.current): Group {
+		this.onOpen();
 		const group = this.addGroup(workspace, null, workspace.groups.indexOf(workspace.group) + 1);
 		this.switchGroup(workspace, group);
 		group.layout.newTerminal();

@@ -5,7 +5,7 @@
 // never modified. Terminals plug their own matcher into createFindUi (see
 // terminal-search.ts). (The code editor uses CodeMirror's own search instead.)
 
-import { h, iconButton } from "./dom";
+import { h, iconButton, keepKeyboard } from "./dom";
 import { icons } from "./icons";
 import { composing } from "./ime";
 
@@ -146,6 +146,7 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		iconButton(icons.forward, "次へ (Enter)", () => go(1)),
 		iconButton(icons.close, "閉じる (Esc)", () => close()),
 	);
+	keepKeyboard(bar);
 	host.append(bar);
 
 	return {

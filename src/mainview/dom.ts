@@ -86,6 +86,13 @@ export function segments<Value extends string>(options: readonly { value: Value;
 	return options.map(({ value, label }, index) => h(`button.segment${value === chosen ? ".active" : ""}`, { type: "button", "data-value": value, onClick: () => pick(value), ...attrs(value, index) }, label));
 }
 
+/** Clicking the buttons of a search bar leaves the keyboard in its box (WebKit would take it from there and give it to nothing). */
+export function keepKeyboard(bar: HTMLElement) {
+	bar.addEventListener("mousedown", (event) => {
+		if ((event.target as HTMLElement).closest("button")) event.preventDefault();
+	});
+}
+
 /** A small button that stays pressed ("Aa" and ".*" beside a search box). `set` shows a state that came from elsewhere. */
 export function toggleButton(label: string, title: string, on: boolean, onChange: (on: boolean) => void): { el: HTMLButtonElement; set(on: boolean): void } {
 	const el = h("button.toggle", { type: "button", title }, label);
