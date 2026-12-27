@@ -20,7 +20,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const isWindows = process.platform === "win32";
 const resultFile = join(root, "smoke-result.json");
-const TIMEOUT_MS = 300_000;
+// Longer than the app's own limit (SMOKE_TIMEOUT_MS in src/bun/index.ts), after which it reports by itself.
+const TIMEOUT_MS = 480_000;
 
 function findLauncher(dir, depth = 0) {
 	if (depth > 8 || !existsSync(dir)) return null;

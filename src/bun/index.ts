@@ -25,7 +25,10 @@ import { dlopen, FFIType } from "bun:ffi";
 
 // VERTERM_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.VERTERM_SMOKE === "1";
-const SMOKE_TIMEOUT_MS = 240_000;
+// A full run takes up to about 220 s on the macOS CI, and a check that fails waits out its own time (20 s
+// and more): past this limit the report holds none of the results.
+// scripts/smoke.mjs waits longer than this, to have the report either way.
+const SMOKE_TIMEOUT_MS = 420_000;
 
 function finishSmoke(report: SmokeReport) {
 	// Before the result is out: the smoke script may end the app as soon as it has it.
