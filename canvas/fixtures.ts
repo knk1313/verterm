@@ -101,7 +101,7 @@ export const SAMPLE_FILES = [
 export const GIT_CHANGES: GitStatus = {
 	repo: true,
 	branch: "feat/search",
-	head: "a1b2c3d",
+	refs: "a1b2c3d",
 	files: [
 		{ path: "src/server/routes.ts", status: "M", staged: false },
 		{ path: "src/server/search.ts", status: "A", staged: true },
@@ -114,9 +114,9 @@ export const GIT_CHANGES: GitStatus = {
 	deletions: 37,
 };
 
-export const GIT_CLEAN: GitStatus = { repo: true, branch: "main", head: "f00ba47", files: [], insertions: 0, deletions: 0 };
+export const GIT_CLEAN: GitStatus = { repo: true, branch: "main", refs: "f00ba47", files: [], insertions: 0, deletions: 0 };
 
-export const GIT_NOT_REPO: GitStatus = { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
+export const GIT_NOT_REPO: GitStatus = { repo: false, branch: null, refs: null, files: [], insertions: 0, deletions: 0 };
 
 const DAY = 24 * HOUR;
 const BASE = Date.UTC(2026, 10, 20, 9, 0);

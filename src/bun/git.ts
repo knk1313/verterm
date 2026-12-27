@@ -116,16 +116,17 @@ function classify(index: string, worktree: string): GitFileStatus["status"] {
 
 /** Changed files under `root` (paths relative to it), from `git status --porcelain`. */
 export async function gitStatus(root: string): Promise<GitStatus> {
-	if (!findGitRepo(root)) return { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
-	const [status, prefixOut, stat, headOut] = await Promise.all([
+	if (!findGitRepo(root)) return { repo: false, branch: null, refs: null, files: [], insertions: 0, deletions: 0 };
+	const [status, prefixOut, stat, refsOut] = await Promise.all([
 		runGit(root, ["status", "--porcelain=v1", "-z", "--untracked-files=all", NO_SUBMODULE_FILES]),
 		runGit(root, ["rev-parse", "--show-prefix"]),
 		// " 3 files changed, 12 insertions(+), 4 deletions(-)"; fails (and counts 0) before the first commit.
 		runGit(root, ["diff", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--shortstat", "HEAD", "--", "."]),
-		runGit(root, ["rev-parse", "--short", "HEAD"]),
+		// Fails before the first commit (nothing to point at).
+		runGit(root, ["show-ref", "--head"]),
 	]);
 	const count = (word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(stat.stdout)?.[1] ?? 0);
-	if (!status.ok) return { repo: false, branch: null, head: null, files: [], insertions: 0, deletions: 0 };
+	if (!status.ok) return { repo: false, branch: null, refs: null, files: [], insertions: 0, deletions: 0 };
 
 	// Paths are relative to the repository top; `root` may be a subfolder of it.
 	const prefix = prefixOut.stdout.trim();
@@ -144,8 +145,10 @@ export async function gitStatus(root: string): Promise<GitStatus> {
 		files.push({ path: path.slice(prefix.length), status: classify(x, y), staged: x !== " " && x !== "?" });
 	}
 	files.sort((a, b) => byPath.compare(a.path, b.path));
-	const head = headOut.ok ? headOut.stdout.trim() || null : null;
-	return { repo: true, branch: gitBranch(root), head, files, insertions: count("insertion"), deletions: count("deletion") };
+	// Only the refs the Graph names (gitLog): the stash and the like move without changing it.
+	const named = refsOut.stdout.split("\n").filter((line) => / (HEAD|refs\/(heads|remotes|tags)\/.+)$/.test(line));
+	const refs = refsOut.ok ? Bun.hash(named.join("\n")).toString(36) : null;
+	return { repo: true, branch: gitBranch(root), refs, files, insertions: count("insertion"), deletions: count("deletion") };
 }
 
 /** Unified diff of one file against HEAD (whole file as additions when untracked). */

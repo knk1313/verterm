@@ -182,7 +182,7 @@ export class GitPanel {
 				[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
 			}
 		}
-		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.head ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
+		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.refs ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
 		const statusChanged = statusKey !== this.lastStatusKey;
 		this.lastStatusKey = statusKey;
 		if (status?.repo && this.graphOpen && this.files && (!this.historyLoaded || statusChanged)) {

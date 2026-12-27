@@ -3504,6 +3504,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 	let second: { workspace: Workspace; terminal: TerminalTab } | null = null;
 
+	await check("graph-refs", async () => {
+		// The Graph is read again when only a ref moves (`git push` moves origin/main and changes no
+		// file): the remote branch's mark used to stay on the old commit. Not when nothing changed.
+		const status = await files.gitStatus();
+		expect(typeof status.refs === "string" && status.refs !== "", `the status does not say where the refs point: ${JSON.stringify(status.refs)}`);
+		expect((await files.gitStatus()).refs === status.refs, "the refs' digest differs between two reads with nothing changed");
+		const { GitPanel } = await import("./git-panel");
+		let reads = 0;
+		const counted: typeof files = {
+			...files,
+			id: "smoke-graph",
+			gitLog: async () => {
+				reads++;
+				return { repo: true, commits: [], hasMore: false };
+			},
+		};
+		const panel = new GitPanel({ openDiff() {}, openCommitDiff() {}, openFile() {} });
+		const beat = async (next: typeof status) => {
+			panel.render(next, false, counted);
+			await sleep(50);
+			return reads;
+		};
+		const counts = [await beat(status), await beat({ ...status }), await beat({ ...status, refs: "moved" })];
+		expect(counts.join() === "1,1,2", `the history was read ${counts.join(", ")} times after opening, no change, and a moved ref`);
+		return "a moved ref alone reads the Graph again";
+	});
+
 	await check("palette-ime", async () => {
 		// The picker's box keeps its height with a long list, and the Enter that
 		// confirms an IME conversion (isComposing, or WebKit's keyCode 229 after
