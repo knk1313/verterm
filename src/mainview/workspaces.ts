@@ -25,7 +25,7 @@ import { approvalBar, specFromLayout } from "./folder-layout";
 import { PaneLayout, type PaneGitInfo, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
-import { toast } from "./overlay";
+import { contextMenu, copyText, toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -683,6 +683,34 @@ export class WorkspaceManager {
 		this.notify();
 	}
 
+	/** See ViewerContext.sendToAgent. With no agent running, the text goes to the clipboard. */
+	sendToAgent(workspace: Workspace, text: string, at: HTMLElement, sent: () => void) {
+		const copy = async (why: string) => {
+			if (await copyText(text)) toast(`${why}、クリップボードにコピーしました（メモは残しています）`);
+			else toast(`${why}、クリップボードへのコピーもできませんでした（メモは残しています）`, "error");
+		};
+		const paste = (terminal: TerminalTab) => {
+			if (!terminal.connected()) return void copy("ターミナルが終了しているので");
+			// Its line breaks would submit it line by line.
+			if (!terminal.bracketedPaste()) return void copy("エージェントが貼り付けを受け付けない状態なので");
+			terminal.paste(text);
+			sent();
+			this.reveal(workspace, terminal);
+			terminal.focus?.();
+		};
+		const agents = this.terminals(workspace).filter((terminal) => terminal.connected() && (terminal.status?.agent || terminal.status?.agentState));
+		if (agents.length === 0) return void copy("エージェントが動いているターミナルがないので");
+		if (agents.length === 1) return paste(agents[0]!);
+		const rect = at.getBoundingClientRect();
+		contextMenu(
+			new MouseEvent("contextmenu", { clientX: rect.left, clientY: rect.bottom }),
+			agents.map((terminal) => ({
+				label: `${agentTitle(terminal.status!.agent ?? terminal.status!.agentState!.agent)} · ${terminal.title} · ${this.groupOf(workspace, terminal)?.name ?? ""}`,
+				run: () => paste(terminal),
+			})),
+		);
+	}
+
 	/** The terminals of the workspace, in all its groups. */
 	terminals(workspace: Workspace): TerminalTab[] {
 		return this.views(workspace).filter((view): view is TerminalTab => view.kind === "terminal");
@@ -732,6 +760,7 @@ export class WorkspaceManager {
 			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined, files),
 			changed: (view) => group.layout.refresh(view),
 			findFile: (target) => group.layout.findByKey(fileKey(files.id, target)),
+			sendToAgent: (text, at, sent) => this.sendToAgent(workspace, text, at, sent),
 			openBesideOf: async (target, anchor) => {
 				const { view, loaded } = this.createFileView(workspace, group, target, files);
 				if (this.boot.config.preview.openBeside) group.layout.openBesideOf(view, anchor);

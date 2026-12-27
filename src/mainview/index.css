@@ -168,7 +168,7 @@ button { font: inherit; color: inherit; }
    height again where Japanese falls back to another font), so centring the box leaves the words a pixel or
    two high. Cut to the capitals' height, the box is the letters, and centring it centres them. The padding,
    taken back by the margin, keeps what hangs out of it (g, y, the lower part of kana) from being clipped. */
-.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title, .jump-label, .jump-shortcut, .statusbar-text { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
+.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title, .jump-label, .jump-shortcut, .statusbar-text, .diff-note-count { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
 /* The same for words in a box of a set height: a button centres its content by itself, a badge is told to. */
 .btn, .segment, .link, .chip, .badge, .toggle { text-box: trim-both cap alphabetic; }
 .badge { align-content: center; }
@@ -858,6 +858,21 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .task-actions { flex: none; display: flex; justify-content: flex-end; align-items: center; gap: var(--space-3); padding: var(--space-4) 20px; border-top: 1px solid var(--hairline); }
 .task-actions > .btn { height: 32px; font-size: var(--font-md); }
 .task-create:disabled { opacity: 0.4; cursor: default; }
+/* ── Diff notes ───────────────────────────────────── */
+.diff-num:has(> .diff-add) { position: relative; }
+.diff-add { position: absolute; top: 0; bottom: 0; left: 2px; margin: auto; width: 18px; height: 18px; border: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--text); opacity: 0; }
+.diff-row:hover .diff-add, .diff-add:focus-visible { opacity: 1; }
+/* Kept in view however far a long line makes the diff scroll sideways. */
+.diff-note { position: sticky; left: 0; box-sizing: border-box; width: min(640px, 100cqw); display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3) var(--space-4); margin: var(--space-2) 0; border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); font: var(--font-sm)/1.6 var(--sans); }
+.diff-note.editing { flex-direction: column; align-items: stretch; }
+.diff-note textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
+.diff-note textarea:focus { border-color: var(--field-focus); }
+.diff-note-actions { display: flex; gap: var(--space-3); }
+.diff-note-actions .primary, .diff-send { flex: none; height: var(--tab-height); padding: 0 var(--space-4); font-size: var(--font-sm); }
+.diff-note-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-note-where { color: var(--text-muted); font-family: var(--mono); }
+.diff-orphans { position: sticky; left: 0; width: min(640px, 100cqw); display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); }
+.diff-note-count { flex: none; white-space: nowrap; }
 
 /* ── Small windows and narrow panes ───────────────── */
 /* After every rule for a control that sits in a viewer bar: equal specificity, this one must win. */

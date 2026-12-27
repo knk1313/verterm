@@ -3488,6 +3488,75 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files and ${commitRows.length} commits`;
 	});
 
+	await check("diff-notes", async () => {
+		const name = "smoke-notes.txt";
+		const rewrite = async (lines: string[]) => {
+			await files.fs({ op: "trash", path: name }).catch(() => {});
+			await files.writeNew(name, new Blob([`${lines.join("\n")}\n`]));
+		};
+		await rewrite(["alpha", "bravo", "charlie"]);
+		const { view, loaded } = workspaces.openDiff(first, name);
+		let agent = false;
+		try {
+			await withTimeout(loaded, 20_000, "diff");
+			const one = <T extends HTMLElement>(selector: string) => view.el.querySelector<T>(selector);
+			const rowOfText = (text: string) => [...view.el.querySelectorAll<HTMLElement>(".diff-row.add")].find((row) => row.children[2]!.textContent === `+${text}`)!;
+			const add = (text: string) => {
+				rowOfText(text).dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				const button = rowOfText(text).querySelector<HTMLButtonElement>(".diff-add");
+				expect(button && view.el.querySelectorAll(".diff-add").length === 1, "the + button does not follow the pointer");
+				button.click();
+				return one<HTMLTextAreaElement>(".diff-note textarea")!;
+			};
+			const enter = (target: HTMLElement, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+			const input = add("bravo");
+			input.value = "ここを直してください";
+			enter(input, {});
+			expect(input.isConnected, "Enter alone closed the box");
+			// The file changes under a half-written note: nothing is redrawn until the box is closed.
+			await rewrite(["zero", "alpha", "bravo", "charlie"]);
+			await view.reload!();
+			expect(input.isConnected && input.value === "ここを直してください" && !rowOfText("zero"), "the diff was redrawn under an open note");
+			enter(input, { ctrlKey: true });
+			const under = () => rowOfText("bravo").nextElementSibling?.querySelector(".diff-note-text")?.textContent;
+			expect(rowOfText("zero") && under() === "ここを直してください", `after adding, the note under "bravo" is ${under()}`);
+			const count = () => one(".diff-note-count")!.textContent;
+			expect(count() === "メモ 1 件", `the bar says "${count()}"`);
+			const second = add("charlie");
+			second.value = "消える行";
+			enter(second, { metaKey: true });
+			await rewrite(["zero", "alpha", "bravo", "delta"]);
+			await view.reload!();
+			expect(under() === "ここを直してください", "the note did not survive a redraw");
+			expect(one(".diff-orphans")?.textContent?.includes("行が変わりました") && one(".diff-orphans")!.textContent!.includes("消える行"), "the note of a changed line is not listed above the diff");
+			add("delta").value = "書きかけ";
+			await shot("diff-notes");
+			one(".diff-note.editing textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			expect(!one(".diff-note.editing") && count() === "メモ 2 件", "Esc did not cancel the box");
+			closeFront();
+			expect(layout.views().includes(view), "a tab with unsent notes closed without asking");
+			if (isWindows) return "notes survive redraws and an open box; sending is not checked on Windows";
+			// A stand-in for an agent: it asks for bracketed paste, reports itself and reads.
+			agent = true;
+			terminal.send("printf '\\033[?2004h\\033]7777;verterm-agent;claude;waiting;\\007'; cat >/dev/null\r");
+			await until("the agent reports", () => terminal.status?.agentState && terminal.status.process, 20_000);
+			layout.revealView(view);
+			one<HTMLButtonElement>(".diff-send")!.click();
+			await until("the notes reach the terminal", () => terminal.output().includes(`${name}:3`) && terminal.output().includes("消える行"), 10_000);
+			expect(layout.activeView === terminal, "the terminal is not in front after sending");
+			expect(count() === "" && !one(".diff-note"), "the notes stayed after sending");
+			return "a note on a line survives redraws and a box being written, is listed when its line changes, warns on close, and is pasted into the agent's terminal";
+		} finally {
+			if (agent) terminal.send("\x03");
+			// Closing twice gets past the warning, if a failure left notes behind.
+			for (let tries = 0; tries < 2 && layout.views().includes(view); tries++) {
+				layout.revealView(view);
+				closeFront();
+			}
+			await files.fs({ op: "trash", path: name }).catch(() => {});
+		}
+	});
+
 	await check("git-removed", async () => {
 		// A file taken away with `git rm` is listed as deleted, and its diff shows the lines it had
 		// (it said there was no difference: the file is in neither the index nor the folder).

@@ -94,6 +94,8 @@ export interface TerminalTab extends TabView {
 	connected(): boolean;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
 	paste(text: string): void;
+	/** Whether the program asked for bracketed paste: without it, pasted line breaks submit. */
+	bracketedPaste(): boolean;
 	/** The text currently on screen, one line per row (for tests). */
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
@@ -717,6 +719,7 @@ export function createTerminalTab(
 		send: typeIn,
 		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		paste: (text) => term?.paste(text),
+		bracketedPaste: () => !!term?.getMode(2004),
 		inputElement: () => term?.textarea ?? null,
 		compositionEndings: () => [...compositionEndings],
 		viewportY: () => term?.getViewportY() ?? 0,

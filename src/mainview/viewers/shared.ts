@@ -16,6 +16,11 @@ export interface ViewerContext {
 	/** The open tab of a file of the same root, if any. */
 	findFile(path: string): TabView | null;
 	/**
+	 * Paste `text` into the terminal of this workspace that runs an agent, without
+	 * submitting it (`at`: where to ask which, if several do). `sent` is called once pasted.
+	 */
+	sendToAgent(text: string, at: HTMLElement, sent: () => void): void;
+	/**
 	 * Open a file of the same root next to `anchor` without covering it (or,
 	 * with preview.openBeside off, as an ordinary tab); resolves once it is loaded.
 	 */

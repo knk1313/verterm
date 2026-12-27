@@ -5,6 +5,7 @@ import { icons } from "../icons";
 import type { TabView } from "../layout";
 import { createFindBar } from "../findbar";
 import { baseName } from "../paths";
+import { createDiffNotes } from "./diff-notes";
 import { errorBox, type ViewerContext } from "./shared";
 
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
@@ -66,16 +67,28 @@ interface DiffTabSpec {
 	empty: string;
 	key: string;
 	immutable: boolean;
+	/** Short hash, for the diff of a commit (notes sent to an agent name it). */
+	commit?: string;
 	load(): Promise<string>;
 }
 
 function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 	const body = h("div.viewer-scroll");
 	const open = textButton("ファイルを開く", () => ctx.openFile(spec.path));
-	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), open), body);
-	const find = createFindBar(el, () => body);
 	// The watcher re-reads working-tree diffs every few seconds; redraw only when it changed.
 	let shown: string | null = null;
+	/** What was read last; it waits while a note is being written. */
+	let latest: string | null = null;
+	const draw = () => {
+		if (latest !== shown && latest !== null) {
+			shown = latest;
+			body.replaceChildren(latest.trim() ? renderDiff(latest) : h("div.viewer-empty", null, spec.empty));
+		}
+		notes.place();
+	};
+	const notes = createDiffNotes({ path: spec.path, commit: spec.commit, body, closed: draw, deliver: ctx.sendToAgent });
+	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), ...notes.bar, open), body);
+	const find = createFindBar(el, () => body);
 	return {
 		kind: "diff",
 		title: spec.title,
@@ -87,16 +100,17 @@ function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 		// watcher re-reads visible diffs periodically instead.
 		el,
 		find: () => find.open(),
+		closeWarning: () => notes.closeWarning(`${baseName(spec.path)} の差分`),
 		async reload() {
 			if (spec.immutable && shown !== null) return;
 			try {
-				const diff = await spec.load();
-				if (diff === shown) return;
-				shown = diff;
-				body.replaceChildren(diff.trim() ? renderDiff(diff) : h("div.viewer-empty", null, spec.empty));
+				latest = await spec.load();
+				if (!notes.editing() && latest !== shown) draw();
 			} catch (error) {
-				shown = null;
+				if (notes.editing()) return;
+				shown = latest = null;
 				body.replaceChildren(errorBox(error));
+				notes.place();
 			}
 		},
 	};
@@ -121,6 +135,7 @@ export function createCommitDiffTab(commit: string, shortHash: string, path: str
 	return buildDiffTab(
 		{
 			path,
+			commit: shortHash,
 			title: `${baseName(path)} (${shortHash})`,
 			heading: `${path}（${shortHash} の差分）`,
 			empty: "このコミットにテキスト差分はありません",
