@@ -168,7 +168,7 @@ button { font: inherit; color: inherit; }
    height again where Japanese falls back to another font), so centring the box leaves the words a pixel or
    two high. Cut to the capitals' height, the box is the letters, and centring it centres them. The padding,
    taken back by the margin, keeps what hangs out of it (g, y, the lower part of kana) from being clipped. */
-.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
+.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title, .jump-label, .jump-shortcut, .statusbar-text { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
 /* The same for words in a box of a set height: a button centres its content by itself, a badge is told to. */
 .btn, .segment, .link, .chip, .badge, .toggle { text-box: trim-both cap alphabetic; }
 .badge { align-content: center; }
@@ -807,6 +807,31 @@ select.settings-input { appearance: none; -webkit-appearance: none; padding-righ
 .theme-lines > span:not(.theme-ansi) { height: 4px; border-radius: var(--radius-sm); }
 .theme-ansi { display: flex; gap: 3px; margin-top: auto; }
 .theme-ansi i { width: 7px; height: 7px; border-radius: 50%; }
+
+/* ── Jump button and status bar ───────────────────── */
+.jump-button { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 30px; margin: var(--space-1) var(--gutter) 0; padding: 0 10px; border: 0; border-radius: var(--radius-md); background: var(--hover); color: var(--text-muted); font-size: var(--font-sm); cursor: pointer; transition: background 0.12s, color 0.12s; }
+.jump-button:hover { background: var(--selected); color: var(--text); }
+.jump-icon { display: grid; place-items: center; }
+.jump-shortcut { margin-left: auto; font-size: var(--font-xs); white-space: nowrap; }
+#statusbar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); height: 26px; padding: 0 var(--gutter); background: var(--surface); color: var(--text-muted); font-size: var(--font-xs); white-space: nowrap; overflow: clip; }
+#statusbar[hidden] { display: none; }
+.statusbar-item { display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.statusbar-item[hidden] { display: none; }
+.statusbar-item:hover { background: var(--hover); color: var(--text); }
+.statusbar-item[aria-pressed="true"] { background: var(--selected); color: var(--text-strong); }
+.statusbar-icon { display: grid; place-items: center; }
+.statusbar-icon svg { width: 12px; height: 12px; }
+.menu.above { max-height: calc(100vh - 60px); max-width: min(480px, 90vw); overflow-y: auto; }
+.menu.above .menu-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-item:disabled { background: transparent; color: var(--text-muted); cursor: default; }
+/* The status bar and the jump button take height: in a short window the usage panel gives way and
+   scrolls, rather than leaving the group list without room for one row. */
+#sidebar > .group-list { min-height: calc(var(--group-row) + 12px); }
+#sidebar > .usage { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+/* The bar takes the place of the stage's lower margin. */
+body:has(> #statusbar:not([hidden])) :is(#stage, .usage) { margin-bottom: 0; }
+/* Clear of the status bar's buttons. */
+body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 
 /* ── Small windows and narrow panes ───────────────── */
 /* After every rule for a control that sits in a viewer bar: equal specificity, this one must win. */

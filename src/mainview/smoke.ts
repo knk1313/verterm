@@ -3173,6 +3173,120 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar, bars in line whatever the digits) or ${cells.length} equal pies, state saved`;
 	});
 
+	await check("statusbar", async () => {
+		const bar = document.getElementById("statusbar")!;
+		const button = (name: string) => bar.querySelector<HTMLButtonElement>(`.statusbar-item.${name}`)!;
+		expect(!bar.hidden && bar.offsetHeight === 26 && Math.round(bar.getBoundingClientRect().bottom) === window.innerHeight, `the status bar is ${bar.hidden ? "hidden" : `${bar.offsetHeight}px tall`}`);
+
+		// Keep awake: smoke runs flip the state only, and start no program.
+		if (!isWindows) {
+			await until("the keep-awake button", () => !button("awake").hidden);
+			const pressed = () => button("awake").getAttribute("aria-pressed") === "true";
+			expect(!pressed(), "keep awake is on at launch");
+			button("awake").click();
+			await until("keep awake on", async () => pressed() && (await api.keepAwake()).on);
+			await shot("statusbar-awake");
+			button("awake").click();
+			await until("keep awake off", async () => !pressed() && !(await api.keepAwake()).on);
+		}
+
+		// Ports: a status of its own for the terminal (a real listener would need another program).
+		const menu = () => document.querySelector<HTMLElement>(".menu");
+		const statusBefore = terminal.status!;
+		const activeBefore = layout.activeView;
+		terminal.status = { ...statusBefore, ports: [5173] };
+		workspaces.renameGroup(first.group, first.group.name ?? "");
+		await until("the port count", () => button("ports").textContent === "1");
+		button("ports").click();
+		const rows = () => [...(menu()?.querySelectorAll<HTMLButtonElement>(".menu-item") ?? [])];
+		expect(rows().some((row) => row.textContent === `:5173 — ${first.root.name}`), `the ports menu reads ${rows().map((row) => row.textContent).join(" / ")}`);
+		expect(menu()!.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top, "the ports menu does not open above the bar");
+		await shot("statusbar-ports");
+		rows()[0]!.click();
+		await until("the port opened in the built-in browser", () => first.layout.activeView?.kind === "browser");
+		first.layout.closeActive();
+		if (activeBefore) workspaces.reveal(first, activeBefore);
+		terminal.status = { ...statusBefore, ports: [] };
+		workspaces.renameGroup(first.group, first.group.name ?? "");
+		await until("no ports", () => button("ports").textContent === "0");
+		button("ports").click();
+		expect(rows().length === 1 && rows()[0]!.disabled && rows()[0]!.textContent!.includes("ありません"), "the ports menu does not say there are none");
+		pressEscape();
+		await until("the menu closes", () => !menu());
+		terminal.status = statusBefore;
+
+		// CPU and memory, read every 10 s: wait for a reading that has this terminal in it.
+		if (!isWindows) {
+			await until("the resources are measured", () => {
+				if (button("resources").hidden || !/^CPU \d+% · [\d.]+ (MB|GB)$/.test(button("resources").textContent ?? "")) return false;
+				button("resources").click();
+				const found = rows().some((row) => !row.disabled);
+				if (!found) pressEscape();
+				return found;
+			});
+			await shot("statusbar-resources");
+			const listed = rows().length;
+			rows()[0]!.click();
+			await until("a terminal in front", () => !menu() && workspaces.current.layout.activeView?.kind === "terminal");
+			workspaces.switchTo(first);
+			if (activeBefore) workspaces.reveal(first, activeBefore);
+			expect(listed >= 1, "no terminal is listed");
+		}
+
+		// The setting hides it.
+		document.getElementById("btn-settings")!.click();
+		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
+		panel.querySelector<HTMLElement>('.settings-tab[data-page="general"]')!.click();
+		const toggle = () => panel.querySelector<HTMLInputElement>('input[aria-label="ステータスバー"]')!;
+		const height = () => bar.getBoundingClientRect().height;
+		toggle().click();
+		expect(bar.hidden && height() === 0 && !boot.config.statusBar.show, "turning the setting off left the status bar");
+		toggle().click();
+		expect(!bar.hidden && boot.config.statusBar.show, "turning the setting on did not bring the status bar back");
+		document.getElementById("btn-settings")!.click();
+		await until("settings close", () => !document.querySelector(".settings"));
+		return `26px bar; keep awake toggles (stubbed); ports listed, opened and counted; ${isWindows ? "no resources on Windows" : "CPU and memory read and listed"}; the setting hides it`;
+	});
+
+	await check("jump-anywhere", async () => {
+		const palette = () => document.querySelector<HTMLElement>(".palette");
+		const names = () => [...(palette()?.querySelectorAll(".palette-row .palette-name") ?? [])].map((el) => el.textContent ?? "");
+		const input = () => palette()!.querySelector<HTMLInputElement>(".palette-input")!;
+		const press = (key: string) => input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		const home = workspaces.current;
+		const group = home.group;
+		const front = home.layout.activeView!;
+		const nameBefore = group.name;
+		workspaces.renameGroup(group, "smoke-jump");
+		const other = workspaces.create(home.root);
+		await withTimeout(other.terminal.whenReady, TERMINAL_WAIT_MS, "pty ready");
+
+		// The button at the top of the left column.
+		const jump = document.getElementById("btn-jump")!;
+		expect(jump.textContent!.includes("検索") && jump.getBoundingClientRect().bottom <= document.querySelector(".sidebar-head")!.getBoundingClientRect().top, "no search button above the sidebar's head");
+		jump.click();
+		await until("the picker", () => names().length > 0);
+		const total = workspaces.list.reduce((sum, workspace) => sum + workspaces.views(workspace).length + workspace.groups.filter((each) => each.name).length, 0);
+		expect(names().length === Math.min(total, 60), `${names().length} entries for ${total} tabs and named groups`);
+		await shot("jump-anywhere");
+		press("Escape");
+		expect(!palette(), "Esc did not close the picker");
+
+		// The shortcut, a search by the group's name, and Enter: back to the other workspace's tab.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
+		await until("the picker by its shortcut", () => names().length > 0);
+		input().value = "smoke-jump";
+		input().dispatchEvent(new Event("input", { bubbles: true }));
+		expect(names()[0] === "smoke-jump", `searching the group's name gave ${names().join(" / ")}`);
+		press("Enter");
+		expect(!palette() && workspaces.current === home && home.group === group, "Enter did not go to the group");
+
+		workspaces.close(other.workspace);
+		workspaces.renameGroup(group, nameBefore ?? "");
+		workspaces.reveal(home, front);
+		return `${total} entries; opened by the button and the shortcut; a group found by name is brought to the front`;
+	});
+
 	await check("launch-tidy", async () => {
 		// The hook script and ~/.verterm are POSIX only (see src/bun/agent-hooks.ts).
 		if (isWindows) return "skipped on Windows (no agent hooks there)";
@@ -5250,7 +5364,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const barBox = document.getElementById("workspace-bar")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#workspace-bar > *")) inside(el, barBox, `top bar ${el.className || el.id}`);
 			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
-			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .group-row, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .group-row, #sidebar .usage")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			// In a short window the usage panel scrolls: its rows are then judged sideways only.
+			const usagePanel = document.getElementById("usage")!;
+			const usageBox = usagePanel.scrollHeight > usagePanel.clientHeight + 1 ? new DOMRect(sidebarBox.x, -10_000, sidebarBox.width, 20_000) : sidebarBox;
+			for (const el of usagePanel.querySelectorAll(".usage-meter > *")) inside(el, usageBox, `sidebar ${el.className}`);
 			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#filepanel .files-head, #filepanel .files-head > *")) inside(el, panelBox, `file panel ${el.className || el.id}`);
 			for (const pane of first.layout.el.querySelectorAll<HTMLElement>(".pane")) {

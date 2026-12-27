@@ -187,6 +187,8 @@ export function terminalSocketHandler(
 	extraEnv: (pane: string | null, env: Record<string, string | undefined>) => Record<string, string> = () => ({}),
 	/** Mirrors each terminal's agent state onto the desktop pet (claude-pets), if it is installed. */
 	pets: PetMirror | null = null,
+	/** Kept holding the terminals that have a running shell (for resources.ts). */
+	shells: Set<TerminalSocketData> = new Set(),
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -440,6 +442,7 @@ export function terminalSocketHandler(
 					return;
 				}
 				socket.data.session = session;
+				shells.add(socket.data);
 				const terminal: Terminal = {
 					socket,
 					session,
@@ -510,6 +513,7 @@ export function terminalSocketHandler(
 					if (!socket.data.closed) {
 						pets?.end(terminal.petKey);
 						untrack(socket);
+						shells.delete(socket.data);
 					}
 					// Not closed here, nor once the output still waiting for a slow view (a long `cat` just before
 					// `exit`) has gone out: the view closes the socket when it takes "exit". Closed from this side
@@ -584,6 +588,7 @@ export function terminalSocketHandler(
 			socket.data.droppedBytes = 0;
 			socket.data.early = [];
 			socket.data.session?.kill();
+			shells.delete(socket.data);
 			const terminal = terminals.get(socket); // gone already when the shell exited first
 			if (terminal) pets?.end(terminal.petKey);
 			untrack(socket);

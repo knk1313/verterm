@@ -72,6 +72,7 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	searchFiles: "全文検索",
 	find: "このタブの中を検索",
 	jumpToUnread: "最新の未読通知へ移動",
+	jumpAnywhere: "どこへでもジャンプ",
 	toggleNotifications: "通知の一覧",
 	openBrowser: "ブラウザーを右に開く",
 	focusTerminal: "ターミナルにフォーカス",

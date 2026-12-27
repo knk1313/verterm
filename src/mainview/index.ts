@@ -6,10 +6,12 @@ import { api } from "./api";
 import { columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
+import { jumpAnywhere } from "./jump";
 import { toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
 import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
+import { setupStatusbar, type StatusBar } from "./statusbar";
 import { toggleSettings } from "./settings";
 import { runSmoke } from "./smoke";
 import { serveControl } from "./control";
@@ -50,6 +52,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	searchFiles: "全文検索",
 	find: "このタブの中を検索",
 	jumpToUnread: "最新の未読通知へ移動",
+	jumpAnywhere: "どこへでもジャンプ",
 	toggleNotifications: "通知の一覧",
 	openBrowser: "ブラウザーを右に開く",
 	focusTerminal: "ターミナルにフォーカス",
@@ -69,6 +72,7 @@ async function main() {
 	if (boot.configError) toast(boot.configError, "error");
 
 	let sidebar: Sidebar | null = null;
+	let statusbar: StatusBar | null = null;
 	// The main process asks before quitting while anything is unsaved; keep it told.
 	let reportedUnsaved = "";
 	const reportUnsaved = () => {
@@ -98,12 +102,14 @@ async function main() {
 	};
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
+		statusbar?.update();
 		reportUnsaved();
 		reportWindowTitle();
 	});
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
 	});
+	statusbar = setupStatusbar($("statusbar"), workspaces, () => boot.config.statusBar.show, boot.platform === "win32");
 	// The `verterm` command's requests (src/bun/control.ts).
 	serveControl(workspaces);
 	// Tell the main process this page still runs, so a frozen window is noticed (src/bun/watchdog.ts).
@@ -152,6 +158,7 @@ async function main() {
 			if (!workspaces.notifications.jumpToUnread()) toast("未読の通知はありません");
 		},
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
+		jumpAnywhere: () => jumpAnywhere(workspaces),
 		openBrowser: () => void workspaces.openBrowser(current()),
 		focusTerminal: () => layout().focusTerminal(),
 		// With the folder's own commands, read now: the file may have changed since the folder was opened.
@@ -190,6 +197,8 @@ async function main() {
 					refreshShortcuts();
 					for (const workspace of workspaces.list) for (const view of workspaces.views(workspace)) view.configChanged?.();
 					usage.redraw();
+					statusbar?.redraw();
+					drawJumpButton();
 				},
 				saved() {
 					void usage.refresh();
@@ -213,6 +222,15 @@ async function main() {
 	const markGroups = () => groupsButton.setAttribute("aria-pressed", String(!document.body.classList.contains("sidebar-hidden")));
 	new MutationObserver(markGroups).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 	markGroups();
+	// The way into "jump anywhere" for the pointer, looking like the search box it opens.
+	const drawJumpButton = () => {
+		const chord = boot.config.keys.jumpAnywhere?.[0];
+		const shortcut = chord ? formatChord(chord, isMac) : "";
+		$("btn-jump").title = `${ACTION_TITLES.jumpAnywhere}${shortcut ? `  (${shortcut})` : ""}`;
+		$("btn-jump").replaceChildren(h("span.jump-icon", { html: icons.search }), h("span.jump-label", null, "検索"), h("span.jump-shortcut", null, shortcut));
+	};
+	drawJumpButton();
+	$("btn-jump").addEventListener("click", () => actions.jumpAnywhere());
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])

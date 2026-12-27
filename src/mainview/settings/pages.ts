@@ -130,6 +130,7 @@ export const PAGES: Page[] = [
 				],
 			},
 			{ label: "起動時に開くフォルダー", at: ["workspace"], kind: "text", placeholder: "~", long: true },
+			{ label: "ステータスバー", hint: "ウィンドウの下端に、スリープの抑止、待ち受けポート、CPU とメモリーを出します。", at: ["statusBar", "show"], kind: "toggle" },
 		],
 	},
 	{

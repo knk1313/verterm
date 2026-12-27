@@ -107,13 +107,7 @@ export class WorkspaceManager {
 	) {
 		this.notifications = new NotificationCenter<Workspace>({
 			isVisible: (owner, view) => owner === this.active && owner.layout.visibleViews().includes(view),
-			reveal: (owner, view) => {
-				this.switchTo(owner);
-				const group = this.groupOf(owner, view);
-				if (!group) return;
-				this.switchGroup(owner, group);
-				group.layout.revealView(view);
-			},
+			reveal: (owner, view) => this.reveal(owner, view),
 			ownerName: (owner) => owner.root.name,
 			onChange: () => this.notify(),
 		});
@@ -214,6 +208,16 @@ export class WorkspaceManager {
 	/** The group of `workspace` that holds `view`, if any. */
 	groupOf(workspace: Workspace, view: TabView): Group | null {
 		return workspace.groups.find((group) => group.layout.views().includes(view)) ?? null;
+	}
+
+	/** Bring a tab to the front, wherever it is: its workspace, its group, its pane. */
+	reveal(workspace: Workspace, view: TabView) {
+		if (!this.list.includes(workspace)) return;
+		this.switchTo(workspace);
+		const group = this.groupOf(workspace, view);
+		if (!group) return;
+		this.switchGroup(workspace, group);
+		group.layout.revealView(view);
 	}
 
 	/** Every tab of the workspace, in all its groups. */

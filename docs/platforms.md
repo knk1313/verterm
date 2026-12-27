@@ -2,7 +2,7 @@
 
 ## 環境ごとの違い
 
-上のスモークテストは、手元の macOS（Apple Silicon）と、GitHub Actions の `macos-latest`・`windows-latest` ですべて通っています（プルリクエストの CI は、ビルドの設定などを変えたときを除いて `windows-latest` だけで動きます。詳しくは [testing.md](testing.md#ci) を参照）。Windows は CI での確認だけで、実機で人が操作しての確認はしていません。
+上のスモークテストは、手元の macOS（Apple Silicon）と、GitHub Actions の `macos-latest`・`windows-latest` ですべて通っています（CI の動く条件は [testing.md](testing.md#ci)）。Windows は CI での確認だけで、実機で人が操作しての確認はしていません。
 
 | 項目 | macOS | Windows |
 | --- | --- | --- |
@@ -21,6 +21,7 @@
 | 配布用ビルドの署名 | アプリ全体に署名する（`scripts/build.mjs`）。`ELECTROBUN_DEVELOPER_ID` に証明書を指定しなければ ad-hoc 署名で、ダウンロードしたアプリを開くときに macOS の警告が出る | 署名しない |
 | 実行中アプリへの Ctrl+V | 制御文字としてアプリに渡す | OS標準の文字貼り付け |
 | TeX の自動ビルド | 使える（`/Library/TeX/texbin` を PATH に足す） | 確かめていない（MiKTeX や TeX Live のコマンドが PATH にあれば動く見込み） |
+| [見て回る機能](features-tasks.md)（ステータスバーなど） | 使える | 一部だけ使える |
 | スモークテストのスクリーンショット | `screencapture` で `smoke-shots/` に保存 | 撮らない |
 | グループとワークスペースの既定のキー | グループは ⌃⌘N・⌃⌘W・⌃⌘1〜9・⌃⌘↑↓、ワークスペースは ⌘⇧N・⌘⇧W・⌘⇧1〜9・⌃⌘←→ | Ctrl+Shift+N・Ctrl+Shift+1〜9・Ctrl+Shift+↑↓、ワークスペースは Ctrl+Shift+Alt+N・Ctrl+Shift+Alt+W・Ctrl+Shift+Alt+1〜9・Ctrl+Shift+←→。ターミナルの中のアプリには、矢印のキーが届かなくなる |
 | 「グループを閉じる」とグループ・ワークスペースの並べ替えの既定のキー | ⌃⌘W、⌃⌘⇧+矢印 | なし（読み替えると、先にある「タブを閉じる」とペイン間の移動と同じキーになり、先の操作が使う）。ドラッグ、× のボタン、コマンドパレットを使うか、設定で割り当てる |

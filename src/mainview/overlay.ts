@@ -76,13 +76,16 @@ export interface MenuItem {
 	icon?: string;
 	run(): void;
 	danger?: boolean;
+	/** Shown but cannot be chosen (a menu that has nothing to offer says so). */
+	disabled?: boolean;
 }
 
 /**
  * Show a context menu at the pointer. "-" inserts a separator. The keyboard
  * moves into the menu (arrows, Home, End, Enter) and goes back on close.
+ * With `above`, it opens over that element instead (a button in the status bar).
  */
-export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
+export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?: HTMLElement) {
 	event.preventDefault();
 	const opener = focusOwner();
 	const backdrop = h("div.menu-backdrop");
@@ -101,7 +104,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 			close();
 			return;
 		}
-		const buttons = [...menu.querySelectorAll<HTMLElement>(".menu-item")];
+		const buttons = [...menu.querySelectorAll<HTMLElement>(".menu-item:not(:disabled)")];
 		const at = buttons.indexOf(document.activeElement as HTMLElement);
 		const next =
 			key.key === "ArrowDown" ? (at + 1) % buttons.length
@@ -125,6 +128,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 				`button.menu-item${item.danger ? ".danger" : ""}`,
 				{
 					role: "menuitem",
+					disabled: item.disabled,
 					onClick: () => {
 						close();
 						item.run();
@@ -147,9 +151,14 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 	overlayOpened();
 	window.addEventListener("keydown", onKey, true);
 	// Keep the menu inside the window.
+	const anchor = above?.getBoundingClientRect();
+	// Before measuring: the class bounds the height of a long list.
+	if (anchor) menu.classList.add("above");
 	const rect = menu.getBoundingClientRect();
-	menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - rect.width - 4))}px`;
-	menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - rect.height - 4))}px`;
+	const x = anchor ? anchor.right - rect.width : event.clientX;
+	const y = anchor ? anchor.top - rect.height - 4 : event.clientY;
+	menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
+	menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))}px`;
 	menu.querySelector<HTMLElement>(".menu-item")?.focus();
 }
 

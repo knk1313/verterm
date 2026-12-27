@@ -55,6 +55,7 @@ VERTERM_WORKSPACE=~/dev/myproject npm run dev
 | 文書 | 内容 |
 | --- | --- |
 | [できること](docs/features.md) | 機能ごとの詳しい説明 |
+| [エージェントに任せて、見て回る機能](docs/features-tasks.md) | ステータスバー、ジャンプ、作業ツリーのタスク、差分のメモ、会話の表示 |
 | [ショートカット](docs/shortcuts.md) | macOS と Windows のキーの一覧 |
 | [設定](docs/settings.md) | 設定画面の項目と `~/.verterm/config.json` |
 | [動作確認](docs/testing.md) | 自動テストの項目、CI、手動の確認 |

@@ -60,6 +60,9 @@ export default defineConfig({
 		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
 		compact: "bar",
 	},
+	statusBar: {
+		show: true,
+	},
 	// タブ・ペイン・グループ・ワークスペースの順（内側から外側）。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	// 切り替えは ⌃⌘＋矢印、並べ替えは ⌃⌘⇧＋矢印で、向きは画面での並び（グループは縦、ワークスペースは横）に合わせる。
 	// 同じキーに読み替わる割り当ては先に書いたほうが効くので、この順番を変えない（docs/platforms.md）。
@@ -97,6 +100,7 @@ export default defineConfig({
 		searchFiles: ["cmd+shift+f"],
 		find: ["cmd+f"],
 		jumpToUnread: ["cmd+shift+u"],
+		jumpAnywhere: ["cmd+j"],
 		toggleNotifications: ["cmd+i"],
 		openBrowser: ["cmd+shift+l"],
 		focusTerminal: ["ctrl+`"],

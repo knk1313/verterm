@@ -85,6 +85,10 @@ export interface VertermConfig {
 		/** The folded form: one line of short bars per service, or one pie per service in a row. */
 		compact: UsageCompactStyle;
 	};
+	statusBar: {
+		/** The bar under the window: keep awake, listening ports, CPU and memory of the terminals. */
+		show: boolean;
+	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -126,6 +130,7 @@ export type KeyAction =
 	| "searchFiles"
 	| "find"
 	| "jumpToUnread"
+	| "jumpAnywhere"
 	| "toggleNotifications"
 	| "openBrowser"
 	| "focusTerminal"
@@ -591,6 +596,24 @@ export interface TreeEntry {
 	/** Path relative to the workspace root, always with forward slashes. */
 	path: string;
 	dir: boolean;
+}
+
+/** Whether the machine is being held awake (src/bun/keep-awake.ts). */
+export interface KeepAwake {
+	supported: boolean;
+	on: boolean;
+}
+
+/** CPU (percent of one core) and resident memory (bytes). */
+export interface Resources {
+	cpu: number;
+	memory: number;
+}
+
+/** What the open terminals cost, in all and by pane id (src/bun/resources.ts). */
+export interface ResourceUsage {
+	total: Resources;
+	panes: Record<string, Resources>;
 }
 
 /** How the folded usage panel shows each service. */

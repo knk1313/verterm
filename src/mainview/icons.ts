@@ -47,6 +47,9 @@ export const icons = {
 	pencil: svg('<path d="M10.8 2.7a1.5 1.5 0 0 1 2.1 0l.4.4a1.5 1.5 0 0 1 0 2.1L5.5 13l-3.3.8.8-3.3z"/><path d="m9.5 4 2.5 2.5"/>'),
 	trash: svg('<path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.6 9h6.8l.6-9M6.7 7v4M9.3 7v4"/>'),
 	copy: svg('<rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/>'),
+	coffee: svg('<path d="M3 6h8v4.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z"/><path d="M11 7h.8a2 2 0 0 1 0 4H11M5.5 2v1.8M8.5 2v1.8"/>'),
+	plug: svg('<path d="M5.5 1.5V5M10.5 1.5V5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>'),
+	activity: svg('<path d="M1.5 8h3l2-5 3 10 2-5h3"/>'),
 	cloud: svg('<path d="M4.5 12h7.2a2.8 2.8 0 0 0 .4-5.6A4 4 0 0 0 4.4 5.5a2.6 2.6 0 0 0 .1 6.5z"/>'),
 };
 

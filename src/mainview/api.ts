@@ -20,6 +20,8 @@ import type {
 	TreeEntry,
 	UsageReport,
 	UsageProvider,
+	KeepAwake,
+	ResourceUsage,
 } from "../shared/config";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
 import type { ControlReply, ControlRequest } from "../shared/control";
@@ -163,6 +165,9 @@ export const api = {
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
+	keepAwake: () => request<KeepAwake>("/api/keep-awake"),
+	setKeepAwake: (on: boolean) => request<KeepAwake>("/api/keep-awake", {}, post({ on })),
+	resources: async () => (await request<{ usage: ResourceUsage | null }>("/api/resources")).usage,
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: VertermConfig) =>
 		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),

@@ -25,6 +25,8 @@ import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitStatus, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
+import { keepAwake } from "./keep-awake";
+import { resourceUsage } from "./resources";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
 import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, opencodePluginRegistered } from "./agent-hooks";
@@ -180,6 +182,9 @@ export function startServer(options: ServerOptions) {
 	const firstRoot = roots.add(options.root);
 	// Each folder's own layout and commands (smoke runs: the user's own files and approvals stay in memory).
 	const folderLayouts = folderLayoutStore(options.smoke);
+
+	const awake = keepAwake(options.demo);
+	const shells = new Set<TerminalSocketData>();
 
 	const bootstrap = (): ClientBootstrap => ({
 		config,
@@ -399,6 +404,19 @@ export function startServer(options: ServerOptions) {
 			case "/api/usage":
 				if (!config.usage.show) return json({ fetchedAt: Date.now(), providers: [] });
 				return json(await usageReport(options.demo, query.get("refresh") === "1"));
+
+			case "/api/keep-awake": {
+				if (!isPost) return json(awake.state());
+				const { on } = await jsonBody(request);
+				try {
+					return json(await awake.set(on === true));
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
+			case "/api/resources":
+				return json({ usage: await resourceUsage([...shells].flatMap((data) => (data.session?.pid ? [{ pane: data.pane, pid: data.session.pid }] : []))) });
 
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");
@@ -648,7 +666,7 @@ export function startServer(options: ServerOptions) {
 				...(pane ? { VERTERM_PANE_ID: pane } : {}),
 				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
 			};
-		}, options.pets),
+		}, options.pets, shells),
 	});
 
 	controlPort = server.port ?? 0;

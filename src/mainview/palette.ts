@@ -58,7 +58,7 @@ export function rankFiles(files: string[], query: string, limit = LIMIT): string
 	return rank(files, (file) => file, query, limit);
 }
 
-interface PickerItem {
+export interface PickerItem {
 	/** Main text. */
 	label: string;
 	/** Dimmed text after the label (folder, description). */
@@ -226,4 +226,9 @@ export function commandPalette(commands: Command[]) {
 			})),
 		"一致するコマンドがありません",
 	);
+}
+
+/** Jump anywhere: every group and tab of every workspace (the items: jump.ts). */
+export function jumpPalette(items: PickerItem[]) {
+	openPicker("移動先を検索", async () => items, "一致する移動先がありません");
 }
