@@ -72,6 +72,8 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	let observer: IntersectionObserver | null = null;
 	let laidOutWidth = 0;
 	let slots: HTMLElement[] = [];
+	/** Where the view was when reading the file failed and its pages made way for the error: the next read that works goes back there. */
+	let left: ReturnType<typeof viewAnchor> | null = null;
 	let resolveFirst!: (value: PdfPaint) => void;
 	let rejectFirst!: (error: unknown) => void;
 	const firstPage = new Promise<PdfPaint>((resolve, reject) => {
@@ -216,7 +218,8 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	const layout = () => {
 		if (!doc || scroller.clientWidth === 0) return;
 		const mine = ++generation;
-		const anchor = slots.length ? viewAnchor() : null;
+		const anchor = left ?? (slots.length ? viewAnchor() : null);
+		left = null;
 		laidOutWidth = scroller.clientWidth;
 		observer?.disconnect();
 		wanted.clear();
@@ -380,6 +383,9 @@ export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 				if (loading !== task) loading?.destroy().catch(() => {});
 				// A reload that was replaced or closed has nothing to report.
 				if (!current()) return;
+				// A file still being written (LaTeX run in a terminal). Read before the pages go: off the
+				// page they have no place, and the view came back at the last one. A second failure finds them gone.
+				if (slots[0]?.offsetHeight) left = viewAnchor();
 				scroller.replaceChildren(errorBox(error));
 				rejectFirst(error);
 			}

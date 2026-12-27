@@ -2766,6 +2766,40 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "files and folders copied in byte for byte, taken names numbered, never overwritten or outside; a drop on a file row goes to its folder, on empty space to the root";
 	});
 
+	await check("pdf-half-written", async () => {
+		// A PDF read while something is still writing it cannot be shown; once it is whole again the
+		// view is back at the page being read (it used to land on the last one).
+		const whole = await files.fileBytes("sample.pdf");
+		await files.writeNew("smoke-half.pdf", new Blob([whole.slice()]));
+		try {
+			const view = (await open("smoke-half.pdf")) as PdfTab;
+			await withTimeout(view.firstPage, 40_000, "pdf first page render");
+			const scroller = view.el.querySelector<HTMLElement>(".pdf-page")!.parentElement!;
+			// Zoomed in, so that the first page is all there is to see also in a large window.
+			for (let step = 0; step < 12 && view.el.querySelector<HTMLElement>(".pdf-page")!.offsetHeight < scroller.clientHeight * 1.5; step++) view.zoom?.(1);
+			scroller.scrollTop = 60;
+			expect(view.currentPage() === 1, `the view starts at page ${view.currentPage()}`);
+			for (const bytes of [whole.slice(0, 200), whole.slice(0, 300)]) {
+				await files.fs({ op: "trash", path: "smoke-half.pdf" });
+				await files.writeNew("smoke-half.pdf", new Blob([bytes.slice()]));
+				await view.reload?.();
+				// Waited for: the watcher may be reading the file as well, and only the newest read shows its result.
+				await until("the error of a PDF cut short", () => view.el.querySelector(".viewer-error"), 10_000);
+			}
+			await files.fs({ op: "trash", path: "smoke-half.pdf" });
+			await files.writeNew("smoke-half.pdf", new Blob([whole.slice()]));
+			await view.reload?.();
+			await until("the pages back", () => view.el.querySelector(".pdf-page"), 10_000);
+			const back = () => view.currentPage() === 1 && Math.abs(scroller.scrollTop - 60) <= 2;
+			await until("the view back", back, 3000).catch(() => {});
+			expect(back(), `after the PDF was whole again the view is at page ${view.currentPage()}, ${scroller.scrollTop}px down (it was at page 1, 60px down)`);
+			closeFront();
+			return "the view is back where it was after a PDF was read half-written";
+		} finally {
+			await files.fs({ op: "trash", path: "smoke-half.pdf" }).catch(() => {});
+		}
+	});
+
 	await check("access-control", async () => {
 		const withToken = new URL(files.fileUrl("hello.py"), location.href);
 		const noToken = new URL(withToken);
