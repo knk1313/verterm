@@ -832,6 +832,32 @@ select.settings-input { appearance: none; -webkit-appearance: none; padding-righ
 body:has(> #statusbar:not([hidden])) :is(#stage, .usage) { margin-bottom: 0; }
 /* Clear of the status bar's buttons. */
 body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
+/* ── New task in a worktree (new-task.ts) ──────────── */
+#btn-new-task[hidden] { display: none; }
+.task-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--backdrop); }
+.task-dialog { box-sizing: border-box; width: min(520px, 94vw); max-height: 90vh; display: flex; flex-direction: column; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
+.task-title { flex: none; margin: 0; padding: var(--space-5) 20px var(--space-2); font-size: var(--font-lg); font-weight: 600; }
+.task-body { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) 20px var(--space-5); }
+.task-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.task-label { color: var(--text-muted); font-size: var(--font-sm); }
+.task-pair { display: flex; gap: var(--space-4); }
+.task-pair > * { flex: 1; }
+.task-field > .settings-input { flex: none; width: 100%; box-sizing: border-box; background-color: var(--surface); }
+.task-branch { font-family: var(--mono); }
+.task-prompt { box-sizing: border-box; width: 100%; resize: vertical; padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: var(--font-sm)/1.5 var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
+.task-prompt:focus { border-color: var(--field-focus); }
+.task-prompt:disabled, .task-base:disabled { opacity: 0.5; }
+.task-issues { height: 118px; overflow-y: auto; padding: var(--space-2); border-radius: var(--radius-md); background: var(--tint); }
+.task-issue { display: flex; gap: var(--space-3); width: 100%; align-items: center; height: 26px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--font-sm); text-align: left; cursor: pointer; }
+.task-issue:hover, .task-issue:focus-visible { background: var(--hover); }
+.task-issue-number { flex: none; color: var(--text-muted); font-family: var(--mono); }
+.task-issue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-empty { padding: var(--space-3); color: var(--text-muted); font-size: var(--font-sm); }
+.task-folder, .task-problem { color: var(--text-muted); font-size: var(--font-sm); overflow-wrap: anywhere; }
+.task-folder:empty, .task-problem:empty { display: none; }
+.task-actions { flex: none; display: flex; justify-content: flex-end; align-items: center; gap: var(--space-3); padding: var(--space-4) 20px; border-top: 1px solid var(--hairline); }
+.task-actions > .btn { height: 32px; font-size: var(--font-md); }
+.task-create:disabled { opacity: 0.4; cursor: default; }
 
 /* ── Small windows and narrow panes ───────────────── */
 /* After every rule for a control that sits in a viewer bar: equal specificity, this one must win. */

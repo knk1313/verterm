@@ -36,6 +36,7 @@ export const icons = {
 	outline: svg('<path d="M2.5 4h11M5 8h8.5M5 12h8.5"/>'),
 	diff: svg('<path d="M4.5 2.5v6M1.5 5.5h6M9 12.5h5.5"/><rect x="1.5" y="1.5" width="13" height="13" rx="1.5" opacity="0"/>'),
 	branch: svg('<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-7 1.5-7 4"/>'),
+	branchPlus: svg('<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><path d="M4.5 5v6M4.5 9c4 0 6-.5 6.5-1.5M11.5 2v5M9 4.5h5"/>'),
 	refresh: svg('<path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.5 2.5v3h-3"/>'),
 	minus: svg('<path d="M3 8h10"/>'),
 	fit: svg('<path d="M2 8h12M2 8l2.5-2.5M2 8l2.5 2.5M14 8l-2.5-2.5M14 8l-2.5 2.5"/>'),

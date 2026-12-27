@@ -22,7 +22,7 @@ import type {
 	LayoutState,
 } from "../shared/config";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
-import { gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitStatus, pullRequest } from "./git";
+import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
 import { keepAwake } from "./keep-awake";
@@ -348,6 +348,16 @@ export function startServer(options: ServerOptions) {
 			case "/api/git/pr": {
 				const root = roots.path(rootId);
 				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/git/worktrees": {
+				const root = roots.path(rootId);
+				return root ? json({ info: await gitWorktreeInfo(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/git/issues": {
+				const root = roots.path(rootId);
+				return root ? json({ issues: await gitIssues(root) }) : fail(404, "unknown root");
 			}
 
 			case "/api/tex/target":

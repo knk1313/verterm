@@ -11,7 +11,9 @@ import type {
 	LayoutState,
 	GitCommitFile,
 	GitHistory,
+	GitIssue,
 	GitStatus,
+	GitWorktreeInfo,
 	PullRequest,
 	RestoredSession,
 	RootInfo,
@@ -97,6 +99,10 @@ export interface RootApi {
 	gitCommitFiles(commit: string): Promise<GitCommitFile[]>;
 	gitCommitDiff(commit: string, path: string): Promise<string>;
 	pullRequest(): Promise<PullRequest | null>;
+	/** What a new worktree needs to know; null outside a repository. */
+	gitWorktrees(): Promise<{ info: GitWorktreeInfo | null }>;
+	/** Open GitHub issues; null when `gh` cannot list them. */
+	gitIssues(): Promise<{ issues: GitIssue[] | null }>;
 	/** What building this .tex file works on (its `%!TEX root`) and the PDF it makes. */
 	texTarget(path: string): Promise<TexTarget>;
 	/** Build a .tex file with the command in the settings (one build at a time per document). */
@@ -128,6 +134,8 @@ export const api = {
 	smokeConfigFile: (onDisk: string, before: unknown, edited: unknown) => request<{ saved: unknown; files: number }>("/api/smoke/config-file", {}, post({ onDisk, before, edited })),
 	/** Smoke runs only: the changes listed, and their diffs, after `git rm gone.txt` in a scratch repository (`never`: of a file it never had). */
 	smokeGitRemoved: () => request<{ files: GitStatus["files"]; diff: string; never: string }>("/api/smoke/git-removed", {}, post()),
+	/** Smoke runs only: a scratch repository with one commit, opened as a root; with `remove`, that folder and its worktrees are deleted. */
+	smokeTaskRepo: (remove?: string) => request<{ root: RootInfo }>("/api/smoke/task-repo", {}, post({ remove })),
 	/** Antigravity's usage parsed from a sample `agy usage --json` payload (src/bun/usage/antigravity.ts). */
 	smokeAntigravityUsage: () => request<{ provider: UsageProvider }>("/api/smoke/antigravity-usage", {}, post()),
 	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
@@ -262,6 +270,8 @@ export const api = {
 			gitCommitFiles: async (commit) => (await request<{ files: GitCommitFile[] }>("/api/git/commit-files", { root, commit })).files,
 			gitCommitDiff: async (commit, path) => (await request<{ diff: string }>("/api/git/commit-diff", { root, commit, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
+			gitWorktrees: () => request<{ info: GitWorktreeInfo | null }>("/api/git/worktrees", { root }),
+			gitIssues: () => request<{ issues: GitIssue[] | null }>("/api/git/issues", { root }),
 			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
 			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),
 			ptySocket(cols, rows, cwd, pane) {

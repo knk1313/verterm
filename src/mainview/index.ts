@@ -7,6 +7,7 @@ import { columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
 import { jumpAnywhere } from "./jump";
+import { newTask } from "./new-task";
 import { toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
 import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
@@ -62,6 +63,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
 	openSettings: "設定",
+	newTask: "作業ツリーで新しいタスク",
 };
 
 async function main() {
@@ -175,7 +177,13 @@ async function main() {
 		zoomReset: () => zoom(0),
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
+		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell }),
 	};
+	// Hidden on Windows: the command it types is for a POSIX shell (see new-task.ts).
+	const noTask = boot.platform === "win32";
+	$("btn-new-task").hidden = noTask;
+	$("btn-new-task").innerHTML = icons.branchPlus;
+	$("btn-new-task").addEventListener("click", () => actions.newTask());
 	const zoom = (direction: 1 | -1 | 0) => {
 		const view = layout().activeView;
 		if (view?.zoom) view.zoom(direction);
@@ -234,7 +242,7 @@ async function main() {
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])
-			.filter((action) => action !== "commandPalette")
+			.filter((action) => action !== "commandPalette" && !(noTask && action === "newTask"))
 			.map((action) => ({
 				title: ACTION_TITLES[action],
 				keywords: action,

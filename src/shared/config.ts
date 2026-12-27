@@ -139,7 +139,25 @@ export type KeyAction =
 	| "zoomOut"
 	| "zoomReset"
 	| "clearTerminal"
-	| "openSettings";
+	| "openSettings"
+	| "newTask";
+
+/** An open GitHub issue, as `gh issue list` gives it. The title is anyone's text. */
+export interface GitIssue {
+	number: number;
+	title: string;
+	updatedAt: string;
+}
+
+/** What a new worktree needs to know of a repository. */
+export interface GitWorktreeInfo {
+	/** The main worktree's folder, also when asked from another worktree. */
+	main: string;
+	/** The branch checked out where it was asked (a short hash when detached). */
+	current: string | null;
+	/** Local branches. */
+	branches: string[];
+}
 
 export function defineConfig(config: VertermConfig): VertermConfig {
 	return config;

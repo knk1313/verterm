@@ -14,6 +14,8 @@ import { THEMES } from "../shared/themes";
 import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
+import { shellQuote } from "../shared/shell-quote";
+import { branchNameError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened, toastDuration } from "./overlay";
@@ -5657,6 +5659,62 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await api.saveConfig(boot.config);
 			for (const view of opened) layout.closeView(view);
 		}
+	});
+
+	await check("new-task", async () => {
+		const button = document.querySelector<HTMLButtonElement>("#btn-new-task")!;
+		if (isWindows) {
+			expect(button.hidden, "the new task button shows on Windows");
+			return "hidden on Windows (the command is for a POSIX shell)";
+		}
+		const refused = ["", "a b", "a..b", "-a", "/a", "a/", "a.lock", "a~1", "a:b", "a\\b", ".a", "a/.b", "a@{1}"].filter((name) => !branchNameError(name));
+		expect(refused.length === 0, `taken as branch names: ${JSON.stringify(refused)}`);
+		expect(!branchNameError("feat/issue-12"), "feat/issue-12 was refused");
+		const typed = taskCommand({ main: "/r", branch: "a/b", base: "main", exists: false, agent: "claude", prompt: "- fix it's\n\tnow" });
+		const wanted = "git -C '/r' worktree add -b 'a/b' '/r-worktrees/a-b' 'main' && cd '/r-worktrees/a-b' && claude -- '- fix it'\\''s now'";
+		expect(typed === wanted, `the command is ${typed}`);
+
+		const before = workspaces.current;
+		const { root } = await api.smokeTaskRepo();
+		let workspace: Workspace | null = null;
+		try {
+			workspace = workspaces.create(root).workspace;
+			const made = `${root.path}-worktrees/smoke-task`;
+			button.click();
+			const dialog = await until("the dialog", () => document.querySelector<HTMLElement>(".task-dialog"), 5000);
+			const field = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
+			const branch = field<HTMLInputElement>(".task-branch");
+			const fill = (value: string) => {
+				branch.value = value;
+				branch.dispatchEvent(new Event("input"));
+			};
+			fill("bad..name");
+			expect(field<HTMLButtonElement>(".task-create").disabled, "a bad branch name can be submitted");
+			const agent = field<HTMLSelectElement>(".task-agent");
+			agent.value = "none";
+			agent.dispatchEvent(new Event("change"));
+			fill("smoke/task");
+			expect(field(".task-folder").textContent?.includes("repo-worktrees/smoke-task"), `the folder line is "${field(".task-folder").textContent}"`);
+			await until("the issue list answered", () => !field(".task-issues").textContent?.includes("読み込み中"), 20_000);
+			await shot("new-task");
+			field<HTMLButtonElement>(".task-create").click();
+			expect(!document.querySelector(".task-dialog"), "the dialog stayed open");
+			const group = workspace.group;
+			expect(group.name === "smoke/task", `the new group is named "${group.name}"`);
+			const shell = workspaces.primaryTerminal(group)!;
+			await until("the terminal is in the new worktree", () => shell.status?.cwdPath === made, 30_000);
+			await until("on the new branch", () => workspace!.root.path === made && workspace!.root.branch === "smoke/task", 30_000);
+			// What the quoting gives the shell is what was written.
+			const awkward = "a'b\\c $(x) `y` !z";
+			shell.send(`printf 'quoted[%s]\\n' ${shellQuote(awkward)}\r`);
+			await until("the quoted text unchanged", () => shell.screenText().includes(`quoted[${awkward}]`), TERMINAL_WAIT_MS);
+		} finally {
+			document.querySelector<HTMLButtonElement>(".task-actions .settings-action")?.click();
+			if (workspace) workspaces.close(workspace);
+			workspaces.switchTo(before);
+			await api.smokeTaskRepo(root.path);
+		}
+		return "bad names refused; the dialog made a group, whose terminal ran git worktree add and is in the new folder on the new branch";
 	});
 
 	await check("cleanup", async () => {

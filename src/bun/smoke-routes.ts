@@ -168,6 +168,29 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 			}
 		}
 
+		case "/api/smoke/task-repo": {
+			// A repository of the run's own for "new task in a worktree": <scratch>/repo, so that the
+			// worktrees made beside it stay inside <scratch>, which `remove` deletes.
+			if (!isPost || !options.smoke) return fail(404, "not found");
+			const temp = await realpath(tmpdir());
+			const { remove } = (await request.json().catch(() => ({}))) as { remove?: unknown };
+			if (typeof remove === "string") {
+				const scratch = dirname(resolve(remove));
+				if (!scratch.startsWith(join(temp, "verterm-smoke-task-"))) return fail(400, "not a scratch repository");
+				await rm(scratch, { recursive: true, force: true });
+				return json({});
+			}
+			const folder = join(await mkdtemp(join(temp, "verterm-smoke-task-")), "repo");
+			await mkdir(folder);
+			const git = (...args: string[]) => runGit(folder, ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+			await Bun.write(join(folder, "one.txt"), "one\n");
+			for (const step of [["init", "-q"], ["add", "one.txt"], ["commit", "-q", "-m", "smoke"]]) {
+				const done = await git(...step);
+				if (!done.ok) return fail(500, `git ${step.join(" ")} failed (${done.code})`);
+			}
+			return json({ root: roots.info(roots.add(folder)) });
+		}
+
 		case "/api/smoke/antigravity-usage": {
 			if (!isPost || !options.smoke) return fail(404, "not found");
 			const now = Date.now();

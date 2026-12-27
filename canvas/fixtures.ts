@@ -82,6 +82,7 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
 	openSettings: "設定",
+	newTask: "作業ツリーで新しいタスク",
 };
 
 /** Files of a made-up project, for quick open. */

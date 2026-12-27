@@ -275,6 +275,8 @@ function sampleRoot(id: string): RootApi {
 		gitCommitFiles: async () => structuredClone(GIT_COMMIT_FILES),
 		gitCommitDiff: async () => "",
 		pullRequest: async () => null,
+		gitWorktrees: async () => ({ info: null }),
+		gitIssues: async () => ({ issues: null }),
 		texTarget: refused("TeX"),
 		buildTex: refused("TeX"),
 	};

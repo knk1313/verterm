@@ -88,6 +88,8 @@ export default defineConfig({
 		moveGroupDown: ["ctrl+cmd+shift+down"],
 		// ワークスペース（上のタブ）。新しいフォルダーは openFolder（⌘O）で開く。
 		newWorkspace: ["cmd+shift+n"],
+		// macOS だけのキー。Windows/Linux では Ctrl+Shift+Alt+N になり、先の newWorkspace が使う。
+		newTask: ["ctrl+cmd+shift+n"],
 		closeWorkspace: ["cmd+shift+w"],
 		nextWorkspace: ["ctrl+cmd+right"],
 		prevWorkspace: ["ctrl+cmd+left"],
