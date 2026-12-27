@@ -6,7 +6,7 @@ import { isHexColor } from "../../shared/color";
 import { type ClientBootstrap, type HookAgent, type VertermConfig, type KeyAction, sameJson } from "../../shared/config";
 import { THEMES } from "../../shared/themes";
 import { api } from "../api";
-import { h, iconButton } from "../dom";
+import { h, iconButton, segments, textButton } from "../dom";
 import { icons } from "../icons";
 import { toast } from "../overlay";
 import { chordFromEvent, formatChord, sameChord, suspendShortcuts } from "../shortcuts";
@@ -86,8 +86,7 @@ const HOOKS_REGISTERED: Record<HookAgent, string> = {
 /** Not a setting of verTerm's: a one-time registration in the agent's own settings. */
 function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 	const registered = editor.hooksRegistered?.[field.agent] ?? null;
-	const button = h("button.settings-action", { "aria-label": field.label, "data-focus-key": `hooks:${field.agent}`, ...(registered === false ? {} : { disabled: true }) }, registered === null ? "確認中…" : registered ? "登録済み" : "登録する");
-	button.addEventListener("click", () => {
+	const register = () => {
 		api.enableAgentHooks(field.agent).then(
 			(result) => {
 				editor.hooksRegistered = result;
@@ -96,18 +95,21 @@ function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 			},
 			(error) => toast(error instanceof Error ? error.message : String(error), "error"),
 		);
+	};
+	return textButton(registered === null ? "確認中…" : registered ? "登録済み" : "登録する", register, {
+		className: "settings-action",
+		attrs: { "aria-label": field.label, "data-focus-key": `hooks:${field.agent}`, disabled: registered !== false },
 	});
-	return button;
 }
 
 /** A colour picker and the same colour as text. */
 function colorControls(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement[] {
-	const text = h("input.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
+	const text = h("input.field.settings-input.code", { type: "text", spellcheck: "false", placeholder: field.placeholder ?? "#rrggbb", "aria-label": field.label, "data-focus-key": pathKey(field.at) });
 	text.value = typeof value === "string" ? value : "";
 	const swatch = h("input.settings-swatch", { type: "color", "aria-label": `${field.label}の色を選ぶ`, "data-focus-key": `${pathKey(field.at)}:swatch` });
 	// An empty optional colour shows the text colour it falls back to.
 	const fallback = String(editor.config.theme.text);
-	swatch.value = isHexColor(text.value) ? text.value.toLowerCase() : isHexColor(fallback) ? fallback.toLowerCase() : "#808080";
+	swatch.value = isHexColor(text.value) ? text.value.toLowerCase() : isHexColor(fallback) ? fallback.toLowerCase() : "#808080"; // style-ok: the picker needs some colour to start from
 	// Dragging in the colour picker previews live; the row is redrawn when it closes.
 	swatch.addEventListener("input", () => {
 		text.value = swatch.value;
@@ -130,23 +132,21 @@ function colorControls(editor: SettingsEditor, field: ValueField, value: unknown
 /** One of a few values, as a row of buttons (a radio group). Arrow keys move between them. */
 function choiceControl(field: ValueField, value: unknown, set: (next: unknown) => void): HTMLElement {
 	const options = field.options ?? [];
-	const group = h("div.settings-choice", { role: "radiogroup", "aria-label": field.label });
-	const buttons = options.map((option, index) =>
-		h(
-			`button.settings-choice-option${option.value === value ? ".active" : ""}`,
-			{
-				role: "radio",
-				"aria-checked": String(option.value === value),
-				// Only the chosen one is in the tab order; the arrows move along the row.
-				tabindex: option.value === value || (index === 0 && !options.some((each) => each.value === value)) ? "0" : "-1",
-				"data-value": option.value,
-				"data-focus-key": `${pathKey(field.at)}:${option.value}`,
-				onClick: () => {
-					if (option.value !== value) set(option.value);
-				},
-			},
-			option.label,
-		),
+	const group = h("div.segmented.settings-choice", { role: "radiogroup", "aria-label": field.label });
+	const chosen = options.find((option) => option.value === value)?.value ?? null;
+	const buttons = segments(
+		options,
+		chosen,
+		(next) => {
+			if (next !== value) set(next);
+		},
+		(option, index) => ({
+			role: "radio",
+			"aria-checked": String(option === chosen),
+			// Only the chosen one is in the tab order; the arrows move along the row.
+			tabindex: option === chosen || (index === 0 && chosen === null) ? "0" : "-1",
+			"data-focus-key": `${pathKey(field.at)}:${option}`,
+		}),
 	);
 	group.addEventListener("keydown", (event) => {
 		const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
@@ -164,7 +164,7 @@ function choiceControl(field: ValueField, value: unknown, set: (next: unknown) =
 
 /** A text box for text, numbers, a delay (0 = off) and comma-separated lists. */
 function inputControl(editor: SettingsEditor, field: ValueField, value: unknown, base: unknown, set: (next: unknown) => void): HTMLElement {
-	const input = h("input.settings-input", {
+	const input = h("input.field.settings-input", {
 		type: field.kind === "number" || field.kind === "delay" ? "number" : "text",
 		spellcheck: "false",
 		placeholder: field.placeholder,

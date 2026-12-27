@@ -72,6 +72,8 @@ export function focusOwner(): HTMLElement | null {
 
 export interface MenuItem {
 	label: string;
+	/** Before the label. In a menu where only some have one, the others keep its room. */
+	icon?: string;
 	run(): void;
 	danger?: boolean;
 }
@@ -112,6 +114,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 		key.stopPropagation();
 		buttons[next]?.focus();
 	};
+	const withIcons = items.some((item) => item !== "-" && item.icon);
 	for (const item of items) {
 		if (item === "-") {
 			menu.append(h("div.menu-separator"));
@@ -127,7 +130,8 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[]) {
 						item.run();
 					},
 				},
-				item.label,
+				withIcons ? h("span.menu-icon", { html: item.icon ?? "" }) : null,
+				h("span.menu-label", null, item.label),
 			),
 		);
 	}

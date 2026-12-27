@@ -1,6 +1,6 @@
 // Read-only unified diff of one file: against HEAD, or within a specific commit.
 
-import { h } from "../dom";
+import { h, textButton } from "../dom";
 import { icons } from "../icons";
 import type { TabView } from "../layout";
 import { createFindBar } from "../findbar";
@@ -71,7 +71,7 @@ interface DiffTabSpec {
 
 function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 	const body = h("div.viewer-scroll");
-	const open = h("button.text-btn", { onClick: () => ctx.openFile(spec.path) }, "ファイルを開く");
+	const open = textButton("ファイルを開く", () => ctx.openFile(spec.path));
 	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), open), body);
 	const find = createFindBar(el, () => body);
 	// The watcher re-reads working-tree diffs every few seconds; redraw only when it changed.

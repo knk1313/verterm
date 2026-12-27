@@ -3,6 +3,8 @@
 // back when the window is wide enough again. One opened by hand while the
 // window is narrow lies over the panes instead of pushing them out of it.
 
+import { $ } from "./dom";
+
 /** The narrowest a column may be, from the stylesheet's own setting (--sidebar-min, --filepanel-min, --stage-min). */
 export function columnMin(name: "sidebar" | "filepanel" | "stage"): number {
 	return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${name}-min`)) || 0;
@@ -38,7 +40,7 @@ export function fitColumns(): Columns {
 	};
 	const shown = (column: Column) => !body.classList.contains(hiddenClass(column));
 
-	/** Whether there is room for each column beside the panes at this window width. */
+	/** Whether there is room for each column beside the panes in this width (the window's, less the rail). */
 	const room = (width: number): Record<Column, boolean> => {
 		const stage = columnMin("stage");
 		const sidebar = width >= columnMin("sidebar") + RESIZER + stage;
@@ -48,7 +50,7 @@ export function fitColumns(): Columns {
 	};
 
 	const fit = () => {
-		const fits = room(window.innerWidth);
+		const fits = room($("columns").clientWidth);
 		for (const column of COLUMNS) {
 			if (!fits[column] && shown(column) && !body.classList.contains(overlayClass(column))) {
 				autoHidden.add(column);

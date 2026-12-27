@@ -3,7 +3,7 @@
 
 import { type GitCommit, type GitCommitFile, type GitStatus, gitStatusLabel, sameJson } from "../shared/config";
 import type { RootApi } from "./api";
-import { h, iconButton } from "./dom";
+import { badge, h, iconButton, textButton } from "./dom";
 import { computeGraphLayout, renderContinuationRail, renderGraphRail } from "./git-graph";
 import { iconFor, icons } from "./icons";
 import { baseName, dirName } from "./paths";
@@ -63,7 +63,7 @@ export class GitPanel {
 
 	private emptyEl = h("div.tree-empty");
 	private changesSection: HTMLElement;
-	private changesCount = h("span.badge");
+	private changesCount = badge("");
 	private changesBody = h("div.git-section-body");
 	private splitResizer: HTMLElement;
 	private graphSection: HTMLElement;
@@ -581,11 +581,7 @@ export class GitPanel {
 		}
 
 		if (this.hasMore) {
-			const more = h(
-				"button.git-load-more",
-				{ type: "button", disabled: this.loadingHistory, onClick: () => void this.loadMore() },
-				this.loadingHistory ? "読み込み中…" : "さらに読み込む",
-			);
+			const more = textButton(this.loadingHistory ? "読み込み中…" : "さらに読み込む", () => void this.loadMore(), { className: "git-load-more", attrs: { disabled: this.loadingHistory } });
 			nodes.push(more);
 		}
 

@@ -2,7 +2,7 @@
 
 import type { SearchResult } from "../shared/config";
 import type { RootApi } from "./api";
-import { h } from "./dom";
+import { badge, h } from "./dom";
 import { iconFor } from "./icons";
 import { composing } from "./ime";
 import { baseName, dirName } from "./paths";
@@ -15,7 +15,7 @@ export interface SearchHost {
 
 export class SearchPanel {
 	readonly el = h("section.side-panel");
-	private input = h("input.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
+	private input = h("input.field.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
 	private summary = h("div.search-summary", { role: "status", "aria-live": "polite" });
 	private results = h("div.search-results");
 	private caseSensitive = false;
@@ -120,7 +120,7 @@ export class SearchPanel {
 						h("span.tree-icon", { html: iconFor(file.path) }),
 						h("span.search-file-name", null, baseName(file.path)),
 						h("span.search-file-dir", null, dirName(file.path)),
-						h("span.badge", null, String(file.matches.length)),
+						badge(String(file.matches.length)),
 					),
 				);
 				for (const match of file.matches) {

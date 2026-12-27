@@ -3,7 +3,7 @@
 // written back as a layout. See src/bun/folder-layout.ts.
 
 import type { FolderLayoutSpec, LayoutState } from "../shared/config";
-import { h } from "./dom";
+import { h, textButton } from "./dom";
 
 /**
  * A card over `host` (a terminal) listing the commands the folder's file would
@@ -20,25 +20,21 @@ export function approvalBar(host: HTMLElement, commands: string[], actions: { ru
 		h(
 			"div.layout-approval-actions",
 			null,
-			h(
-				"button.primary.layout-approval-run",
-				{
-					onClick: () => {
-						close();
-						actions.run();
-					},
-				},
+			textButton(
 				"実行する",
-			),
-			h(
-				"button.layout-approval-skip",
-				{
-					onClick: () => {
-						close();
-						actions.skip();
-					},
+				() => {
+					close();
+					actions.run();
 				},
+				{ primary: true, className: "layout-approval-run" },
+			),
+			textButton(
 				"実行しない",
+				() => {
+					close();
+					actions.skip();
+				},
+				{ className: "layout-approval-skip" },
 			),
 		),
 	);

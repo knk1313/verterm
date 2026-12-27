@@ -422,9 +422,9 @@ export function createTerminalTab(
 		cursorAccent: theme.background,
 		// A neutral grey, not the accent: a large green block was hard on the eyes.
 		// The text keeps its colour (ghostty-web's default draws it dark).
-		selectionBackground: isHexColor(options.foreground ?? theme.text) ? `${options.foreground ?? theme.text}40` : "rgba(128, 128, 128, 0.35)",
+		selectionBackground: isHexColor(options.foreground ?? theme.text) ? `${options.foreground ?? theme.text}40` : "rgba(128, 128, 128, 0.35)", // style-ok: a canvas colour, when the text's cannot be made translucent
 		selectionForeground: options.foreground ?? theme.text,
-		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])),
+		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])), // style-ok: a theme edited by hand may name fewer
 	});
 
 	// ghostty-web fixes the default colours and the 16 ANSI colours inside the

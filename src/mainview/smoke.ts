@@ -2972,7 +2972,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		);
 		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
 		choose("verterm");
-		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
+		expect(cssVar("--bg") === "#161616" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
 		const before = boot.config.theme.accent;
 		type("アクセント", "#ff8800");
 		expect(cssVar("--accent") === "#ff8800", `accent on screen is ${cssVar("--accent")}`);
@@ -3384,6 +3384,56 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "the diff of a file removed with git rm shows its lines";
 	});
 
+	await check("line-middles", async () => {
+		// The words, icons, dots and badges of a line share one middle. Words count by the middle of their
+		// capitals (measured from the baseline): the line box says nothing about where the letters are.
+		workspaces.switchTo(first);
+		sidebar.show("files");
+		const ruler = h("canvas").getContext("2d")!;
+		const wordMiddle = (el: HTMLElement) => {
+			const node = [...el.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+			if (!node) return null;
+			const probe = h("span", { style: "display: inline-block; width: 0; height: 0" });
+			el.insertBefore(probe, node);
+			const baseline = probe.getBoundingClientRect().bottom;
+			probe.remove();
+			const { fontWeight, fontSize, fontFamily } = getComputedStyle(el);
+			ruler.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+			return baseline - ruler.measureText("H").actualBoundingBoxAscent / 2;
+		};
+		// A web view without text-box (before Safari 18.2 and Chromium 133) centres the line boxes, as before.
+		if (!CSS.supports("text-box", "trim-both cap alphabetic")) return "skipped: this web view has no text-box";
+		const uneven: string[] = [];
+		let measured = 0;
+		const inspect = (root: ParentNode, selector: string) => {
+			for (const line of [...root.querySelectorAll<HTMLElement>(selector)].slice(0, 8)) {
+				if (line.getClientRects().length === 0) continue;
+				const middles: [string, number][] = [];
+				for (const el of line.querySelectorAll<HTMLElement>("svg, span, button")) {
+					if (el.matches(".offscreen, svg *") || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") continue;
+					const box = el.getBoundingClientRect();
+					const at = el.matches("svg, .workspace-state, .tree-git-dot, .tab-dot, .badge:not(:empty)") ? (box.top + box.bottom) / 2 : wordMiddle(el);
+					if (at !== null) middles.push([el.getAttribute("class") ?? el.tagName, at]);
+					if (el.matches(".badge:not(:empty)")) middles.push([`words of ${el.className}`, wordMiddle(el)!]);
+				}
+				if (middles.length < 2) continue;
+				measured++;
+				const values = middles.map(([, at]) => at);
+				const spread = Math.max(...values) - Math.min(...values);
+				// Icons sit on whole pixels, letters where their font puts them: up to a pixel apart.
+				if (spread > 1.1) uneven.push(`${selector}: ${spread.toFixed(1)}px (${middles.map(([name, at]) => `${name} ${(at - values[0]!).toFixed(1)}`).join(", ")})`);
+			}
+		};
+		for (const selector of [".workspace", ".sidebar-head", ".group-row-title", ".group-row-line", ".usage-head", ".pane-head", ".files-head", ".tree-row"]) inspect(document, selector);
+		sidebar.show("git");
+		await until("the changes are listed", () => document.querySelector("#panel-host .git-section-head")?.getClientRects().length, 5000);
+		for (const selector of [".git-section-head", ".git-row"]) inspect(document, selector);
+		sidebar.show("files");
+		expect(measured >= 8, `only ${measured} lines were measured`);
+		expect(uneven.length === 0, `not on one middle: ${[...new Set(uneven)].join("; ")}`);
+		return `${measured} lines: words, icons, dots and badges within 1.1px of one middle`;
+	});
+
 	await check("accessibility", async () => {
 		const active = () => document.activeElement as HTMLElement | null;
 		const key = (target: EventTarget, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
@@ -3412,7 +3462,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The refresh started by show() redraws the list: wait for a row that is laid out.
 		await until("changes panel", () => (gitRowNow()?.getBoundingClientRect().height ?? 0) > 0, 5000);
 		const gitRow = gitRowNow()!;
-		expect(gitRow.tagName === "BUTTON" && Math.round(gitRow.getBoundingClientRect().height) === 24, `change row is a ${gitRow.tagName}, ${gitRow.getBoundingClientRect().height}px tall`);
+		expect(gitRow.tagName === "BUTTON" && Math.round(gitRow.getBoundingClientRect().height) === 26, `change row is a ${gitRow.tagName}, ${gitRow.getBoundingClientRect().height}px tall`);
 		gitRow.focus();
 		sidebar.render();
 		await workspaces.refreshGit(first);
@@ -3546,22 +3596,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			})
 			.map(({ id }) => id);
 		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
-		// The row of the group on screen is drawn in the full text-on-accent colour, nothing thinned out.
+		// Every text of the group on screen reads at 4.5:1 or more on the row's own (translucent) fill, nothing thinned out.
 		// (Read after the redraw that follows: a row taken before it is no longer in the page, and has no colours.)
 		sidebar.render();
 		const activeRow = document.querySelector<HTMLElement>(".group-row.active");
 		expect(activeRow, "the group on screen has no selected row");
-		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
+		const pixel = h("canvas", { width: "1", height: "1" }).getContext("2d", { willReadFrequently: true })!;
+		/** The colours laid over each other, as "#rrggbb" (color-mix() is not reported as rgb). */
+		const over = (...colors: string[]) => {
+			for (const color of colors) {
+				pixel.fillStyle = color;
+				pixel.fillRect(0, 0, 1, 1);
+			}
+			return `#${[...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+		};
+		// The fill as it ends up, not on its way there.
+		await sleep(200);
+		const rowFill = [boot.config.theme.surface, getComputedStyle(activeRow!).backgroundColor];
 		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
 			.filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
 			.filter((el) => {
 				let opacity = 1;
 				for (let at: HTMLElement | null = el; at && at !== activeRow!.parentElement; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
-				const [r, g, b, a = 1] = (getComputedStyle(el).color.match(/[\d.]+/g) ?? []).map(Number);
-				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
+				const under = el === activeRow ? rowFill : [...rowFill, getComputedStyle(el).backgroundColor];
+				return opacity < 1 || contrast(over(...under, getComputedStyle(el).color), over(...under)) < 4.5;
 			})
 			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
-		expect(thinned.length === 0, `text in the selected group row is not full ${onAccent}: ${thinned.join(", ")}`);
+		expect(thinned.length === 0, `text in the selected group row reads below 4.5:1: ${thinned.join(", ")}`);
 		// What is on screen, not only the formula: a link is drawn in the readable accent.
 		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
 		const probe = document.body.appendChild(document.createElement("button"));
@@ -5279,7 +5340,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const sidebarStyle = sidebarEl.style.width;
 		try {
 			// Right at the edge of what fits (the widths come from the stylesheet): 2px either side.
-			const fitsAll = columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
+			const fitsAll = document.getElementById("rail")!.offsetWidth + columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
 			await resize(fitsAll + border.width + 2, 420);
 			expect(visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
 			await resize(fitsAll + border.width - 2, 420);
@@ -5288,7 +5349,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// A width the person gave the sidebar outlives its being hidden for want of room.
 			sidebarEl.style.width = "300px";
 			// [width, sidebar shown, file panel shown]
-			for (const [width, sidebar, panel] of [[720, true, true], [560, true, false], [440, false, false]] as const) {
+			for (const [width, sidebar, panel] of [[760, true, true], [560, true, false], [440, false, false]] as const) {
 				await resize(width, 420);
 				await shot(`window-${width}`);
 				const problems = outside();

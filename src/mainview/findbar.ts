@@ -70,7 +70,7 @@ function collectRanges(scope: HTMLElement, query: string): Range[] {
  * @param engine what is searched and how matches are shown
  */
 export function createFindUi(host: HTMLElement, engine: FindEngine, options: FindUiOptions = {}): FindBar {
-	const input = h("input.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
+	const input = h("input.field.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
 	const count = h("span.find-count", { role: "status", "aria-live": "polite" });
 	let total = 0;
 	let current = -1;

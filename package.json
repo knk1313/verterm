@@ -10,7 +10,8 @@
     "build": "node scripts/build.mjs",
     "prepare:devkit": "electrobun prepare",
     "smoke": "node scripts/smoke.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run check:style",
+    "check:style": "node scripts/check-style.mjs",
     "canvas": "bun canvas/server.ts"
   },
   "dependencies": {

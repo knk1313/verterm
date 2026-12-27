@@ -2,7 +2,7 @@
 // each pane holding a strip of tabs (terminals and file previews).
 
 import { type LayoutState, sameJson, type TabState } from "../shared/config";
-import { h, iconButton } from "./dom";
+import { h, iconButton, textButton } from "./dom";
 import { dragHandle, type DropSide, dropSide, sideBox, trackDrag } from "./drag";
 import { icons } from "./icons";
 import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
@@ -372,17 +372,17 @@ export class PaneLayout {
 	private tabMenu(event: MouseEvent, pane: Pane, tab: Tab) {
 		const { view } = tab;
 		const items: (MenuItem | "-")[] = [
-			{ label: "閉じる", run: () => this.close(pane, tab) },
+			{ label: "閉じる", icon: icons.close, run: () => this.close(pane, tab) },
 			{ label: "ほかのタブを閉じる", run: () => this.closeOthers(view) },
 		];
 		if (pane.tabs.length > 1) {
 			items.push(
 				"-",
-				{ label: "右に分割して移動", run: () => this.moveToSplit(view, "row") },
-				{ label: "下に分割して移動", run: () => this.moveToSplit(view, "column") },
+				{ label: "右に分割して移動", icon: icons.splitRight, run: () => this.moveToSplit(view, "row") },
+				{ label: "下に分割して移動", icon: icons.splitDown, run: () => this.moveToSplit(view, "column") },
 			);
 		}
-		if (view.path) items.push("-", { label: "相対パスをコピー", run: () => void copyText(view.path!) });
+		if (view.path) items.push("-", { label: "相対パスをコピー", icon: icons.copy, run: () => void copyText(view.path!) });
 		contextMenu(event, items);
 	}
 
@@ -723,7 +723,7 @@ export class PaneLayout {
 			"div.pane-empty",
 			null,
 			h("p", null, "ファイルを開くか、ターミナルを起動します"),
-			h("button.primary", { onClick: () => this.newTerminal() }, "新しいターミナル"),
+			textButton("新しいターミナル", () => this.newTerminal(), { primary: true }),
 		);
 		bodyEl.append(emptyEl);
 		const tabsObserver = new ResizeObserver(() => this.markOverflow(pane));

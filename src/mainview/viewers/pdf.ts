@@ -58,7 +58,7 @@ export function inspectCanvas(canvas: HTMLCanvasElement): { paper: number; ink: 
 
 export function createPdfTab(path: string, ctx: ViewerContext): PdfTab {
 	const scroller = h("div.viewer-scroll.pdf-view");
-	const pageInput = h("input.page-input", { type: "text", inputmode: "numeric", title: "ページへ移動" });
+	const pageInput = h("input.field.page-input", { type: "text", inputmode: "numeric", title: "ページへ移動" });
 	const pageTotal = h("span.pdf-info");
 	const zoomInfo = h("span.pdf-info");
 	let zoom: number | "fit" = "fit";

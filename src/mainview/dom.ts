@@ -54,3 +54,34 @@ export function iconButton(
 	if (options.className) button.classList.add(...options.className.split(" "));
 	return button;
 }
+
+/**
+ * The app's one button with words: a bordered one, or (`primary`) the one filled in the accent, for
+ * the action a panel is there for. `className` only adds a place or a name (.copy-code sits in a corner).
+ */
+export function textButton(
+	label: string,
+	onClick: ((event: MouseEvent) => void) | null,
+	options: { primary?: boolean; className?: string; attrs?: Record<string, unknown> } = {},
+): HTMLButtonElement {
+	const button = h("button.btn", { type: "button", ...(onClick ? { onClick } : {}), ...options.attrs }, label);
+	if (options.primary) button.classList.add("primary");
+	if (options.className) button.classList.add(...options.className.split(" "));
+	return button;
+}
+
+/** What a badge's colour says: nothing in particular, something at work, something waiting for the person. */
+export type BadgeTone = "neutral" | "active" | "waiting";
+
+/** The app's one badge: a few words or a count on a rounded tint. Empty, it draws nothing but keeps its place. */
+export function badge(text: string, tone: BadgeTone = "neutral", className = "", attrs: Record<string, unknown> | null = null): HTMLSpanElement {
+	const el = h("span.badge", attrs, text);
+	el.classList.add(tone);
+	if (className) el.classList.add(...className.split(" "));
+	return el;
+}
+
+/** The buttons of a segmented control: one of a few values, side by side in one frame (see .segmented). */
+export function segments<Value extends string>(options: readonly { value: Value; label: string }[], chosen: Value | null, pick: (value: Value) => void, attrs: (value: Value, index: number) => Record<string, unknown>): HTMLButtonElement[] {
+	return options.map(({ value, label }, index) => h(`button.segment${value === chosen ? ".active" : ""}`, { type: "button", "data-value": value, onClick: () => pick(value), ...attrs(value, index) }, label));
+}

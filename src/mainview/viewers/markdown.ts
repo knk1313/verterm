@@ -1,6 +1,6 @@
 // Markdown tab: rendered preview (with outline and find) or the editable source.
 
-import { h, iconButton } from "../dom";
+import { h, iconButton, segments, textButton } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
@@ -25,6 +25,11 @@ function decodePath(text: string): string {
 		return text;
 	}
 }
+
+const MODES = [
+	{ value: "preview", label: "プレビュー" },
+	{ value: "source", label: "編集" },
+] as const;
 
 export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab {
 	const preview = h("div.viewer-scroll");
@@ -97,12 +102,15 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		}
 		// Copy button on each code block.
 		for (const block of result.article.querySelectorAll<HTMLElement>("pre.hljs")) {
-			const button = h("button.copy-code", { title: "コードをコピー" }, "コピー");
-			button.addEventListener("click", () => {
-				void copyText(block.querySelector("code")?.textContent ?? "");
-				button.textContent = "コピーしました";
-				setTimeout(() => (button.textContent = "コピー"), 1500);
-			});
+			const button = textButton(
+				"コピー",
+				() => {
+					void copyText(block.querySelector("code")?.textContent ?? "");
+					button.textContent = "コピーしました";
+					setTimeout(() => (button.textContent = "コピー"), 1500);
+				},
+				{ className: "copy-code", attrs: { title: "コードをコピー" } },
+			);
 			block.append(button);
 		}
 		result.article.addEventListener("click", onLinkClick);
@@ -116,15 +124,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 
 	const setMode = (next: "preview" | "source") => {
 		mode = next;
-		toggle.replaceChildren(
-			...(["preview", "source"] as const).map((each) =>
-				h(
-					`button${each === mode ? ".active" : ""}`,
-					{ "aria-pressed": String(each === mode), onClick: () => setMode(each) },
-					each === "preview" ? "プレビュー" : "編集",
-				),
-			),
-		);
+		toggle.replaceChildren(...segments(MODES, mode, setMode, (each) => ({ "aria-pressed": String(each === mode) })));
 		el.dataset.mode = mode;
 		outlineButton.hidden = mode !== "preview";
 		if (mode === "preview") drawPreview();

@@ -85,7 +85,7 @@ function navigatedUrl(detail: unknown): string | undefined {
 let counter = 0;
 
 export function createBrowserTab(initialUrl: string, ctx: ViewerContext): BrowserTab {
-	const address = h("input.address", { type: "text", spellcheck: "false", placeholder: "URL または検索語" });
+	const address = h("input.field.address", { type: "text", spellcheck: "false", placeholder: "URL または検索語" });
 	const surface = h("div.browser-surface");
 	const useWebview = customElements.get("electrobun-webview") !== undefined;
 	let current = normalizeUrl(initialUrl);

@@ -3,7 +3,7 @@
 
 import type { UsageCompactStyle, UsageMeter, UsageProvider, UsageReport, VertermConfig } from "../shared/config";
 import { api } from "./api";
-import { h, iconButton } from "./dom";
+import { h, iconButton, textButton } from "./dom";
 import { icons } from "./icons";
 import { toast } from "./overlay";
 
@@ -160,11 +160,10 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
 		provider.canEnableLimits
-			? h(
-					"button.usage-enable",
-					{ title: "Claude Code のステータスライン（~/.claude/settings.json）に verTerm のスクリプトを登録します。今のステータスラインの表示は残ります", onClick: enableLimits },
-					"使用率を表示する",
-				)
+			? textButton("使用率を表示する", enableLimits, {
+					className: "usage-enable",
+					attrs: { title: "Claude Code のステータスライン（~/.claude/settings.json）に verTerm のスクリプトを登録します。今のステータスラインの表示は残ります" },
+				})
 			: null,
 	);
 }
@@ -189,7 +188,7 @@ export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage
 		settings().collapsed = !settings().collapsed;
 		draw();
 		save();
-	} }, chevron, h("span", null, "使用量"));
+	} }, chevron, h("span.usage-title", null, "使用量"));
 	const head = h("div.usage-head", null, toggle, reload);
 	const draw = () => {
 		const { show, collapsed } = settings();

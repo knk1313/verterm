@@ -198,8 +198,21 @@ async function main() {
 			},
 			page,
 		);
-	$("btn-settings").innerHTML = icons.gear;
-	$("btn-settings").addEventListener("click", () => settings());
+	// The rail: each button does what its shortcut does. (The bell is wired by the sidebar, which knows the unread count.)
+	const railButton = (id: string, icon: string, action: KeyAction) => {
+		const button = $(id);
+		button.innerHTML = icon;
+		const chord = boot.config.keys[action]?.[0];
+		button.title = `${ACTION_TITLES[action]}${chord ? `  (${formatChord(chord, isMac)})` : ""}`;
+		button.addEventListener("click", () => actions[action]());
+		return button;
+	};
+	const groupsButton = railButton("btn-groups", icons.layers, "toggleSidebar");
+	railButton("btn-commands", icons.command, "commandPalette");
+	railButton("btn-settings", icons.gear, "openSettings");
+	const markGroups = () => groupsButton.setAttribute("aria-pressed", String(!document.body.classList.contains("sidebar-hidden")));
+	new MutationObserver(markGroups).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+	markGroups();
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])
