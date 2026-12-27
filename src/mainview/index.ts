@@ -1,9 +1,10 @@
 // View entry point: load the bootstrap, build the UI, wire the pieces together.
 
+import type { TabView } from "./layout";
 import { startWatchdog } from "./watchdog";
 import type { FolderLayoutInfo, KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
-import { columnWidth, fitColumns } from "./columns";
+import { type Columns, columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
 import { jumpAnywhere } from "./jump";
@@ -103,9 +104,16 @@ async function main() {
 			reportedTitle = ""; // try again on the next change
 		});
 	};
+	let columns: Columns | null = null;
+	/** The tab in front as of the last change. */
+	let inFront: TabView | null = null;
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
 		statusbar?.update();
+		columns?.fit();
+		const view = workspaces.current?.layout.activeView ?? null;
+		if (view !== inFront) columns?.stepAside();
+		inFront = view;
 		reportUnsaved();
 		reportWindowTitle();
 	});
@@ -178,7 +186,7 @@ async function main() {
 		zoomReset: () => zoom(0),
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
-		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell }),
+		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell ?? boot.defaultShell }),
 		toggleConversation: () => {
 			const view = layout().activeView;
 			if (view?.toggleConversation) view.toggleConversation();
@@ -306,7 +314,7 @@ async function main() {
 	first ??= boot.config.session.restore ? await workspaces.open(boot.root) : workspaces.create(boot.root);
 	void workspaces.refreshGit(workspaces.current);
 	// After the restore: the columns it hid were hidden by the person, not for want of room.
-	const columns = fitColumns();
+	columns = fitColumns(() => workspaces.current.layout.panesAcross());
 
 	// Remember the layout whenever it settles, and once more as the window closes.
 	let lastSaved = "";
@@ -322,8 +330,8 @@ async function main() {
 			sidebarWidth: columnWidth($("sidebar")),
 			panelWidth: columnWidth($("filepanel")),
 			// What the person chose, not what a narrow window hid for them.
-			sidebarHidden: columns.hiddenByUser("sidebar"),
-			panelHidden: columns.hiddenByUser("filepanel"),
+			sidebarHidden: columns!.hiddenByUser("sidebar"),
+			panelHidden: columns!.hiddenByUser("filepanel"),
 		};
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;

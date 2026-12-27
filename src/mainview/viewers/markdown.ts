@@ -4,7 +4,7 @@ import { h, iconButton, segments } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
-import { baseName, dirName, joinPath } from "../paths";
+import { baseName, decodePath, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
 import { addCopyButtons, findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
 import { fileKey, type ViewerContext } from "./shared";
@@ -14,15 +14,6 @@ export interface MarkdownTab extends TabView {
 	settled(): Promise<void>;
 	setMode(mode: "preview" | "source"): void;
 	setText(text: string): void;
-}
-
-/** decodeURIComponent, or the text unchanged when it is not valid percent-encoding ("50%.png"). */
-function decodePath(text: string): string {
-	try {
-		return decodeURIComponent(text);
-	} catch {
-		return text;
-	}
 }
 
 const MODES = [

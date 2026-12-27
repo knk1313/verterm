@@ -52,6 +52,8 @@ export const icons = {
 	plug: svg('<path d="M5.5 1.5V5M10.5 1.5V5M3.5 5h9v2a4.5 4.5 0 0 1-9 0zM8 11.5v3"/>'),
 	activity: svg('<path d="M1.5 8h3l2-5 3 10 2-5h3"/>'),
 	arrowUp: svg('<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/>'),
+	arrowDown: svg('<path d="M8 3v10M3.5 8.5 8 13l4.5-4.5"/>'),
+	more: svg('<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2"/>'),
 	stop: svg('<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>'),
 	cloud: svg('<path d="M4.5 12h7.2a2.8 2.8 0 0 0 .4-5.6A4 4 0 0 0 4.4 5.5a2.6 2.6 0 0 0 .1 6.5z"/>'),
 };

@@ -24,7 +24,7 @@ import type {
 import { Conversations, readConversation } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
-import { expectedBackend } from "./pty";
+import { defaultShell, expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
 import { keepAwake } from "./keep-awake";
 import { resourceUsage } from "./resources";
@@ -195,6 +195,7 @@ export function startServer(options: ServerOptions) {
 		root: roots.info(firstRoot)!,
 		home: homedir(),
 		platform: process.platform,
+		defaultShell: defaultShell().shell,
 		ptyBackend: expectedBackend(),
 		smoke: options.smoke,
 	});

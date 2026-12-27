@@ -11,6 +11,7 @@ import { createFindBar } from "./findbar";
 import { iconFor, icons } from "./icons";
 import { composing } from "./ime";
 import { toast } from "./overlay";
+import { decodePath } from "./paths";
 import { sanitizePaste } from "./terminal-input";
 import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { diffRow, languageOf } from "./viewers/diff";
@@ -23,6 +24,8 @@ const MAX_EDIT_ROWS = 200;
 /** How often to look for more while the agent works, and otherwise. */
 const RUNNING_POLL_MS = 1000;
 const IDLE_POLL_MS = 5000;
+/** A slash command that has not set the agent to work by then is one of Claude Code's own (a menu, a setting). */
+const COMMAND_MS = 1500;
 /** The Enter that submits goes this long after the pasted text, so it is not taken for part of the paste. */
 const SUBMIT_MS = 80;
 
@@ -49,6 +52,10 @@ export interface ConversationHost {
 	connected(): boolean;
 	/** Whether a conversation comes to the front by itself (the setting). */
 	auto(): boolean;
+	/** Nothing is half-typed in the terminal, and no conversion is open: covering it would split what is being written. */
+	quiet(): boolean;
+	/** Keep the terminal under the view from taking the keyboard (or let it again). */
+	cover(covered: boolean): void;
 	/** Whether this tab has the keyboard. */
 	focused(): boolean;
 	focusTerminal(): void;
@@ -64,6 +71,8 @@ export interface ConversationView {
 	update(status: TerminalStatus): void;
 	/** The tab came on screen or left it: nothing is read while it is not there. */
 	setOnScreen(onScreen: boolean): void;
+	/** Put text into the box to answer in (after what is there), if the conversation is what the tab shows. */
+	compose(text: string): boolean;
 	focus(): void;
 	find(): void;
 	dispose(): void;
@@ -75,19 +84,26 @@ function toolState(block: Block): string {
 
 const STATE_NAMES: Record<string, string> = { running: "実行中", done: "完了", failed: "失敗" };
 
-/** The diff's lines as rows marked up like a diff tab's, highlighted by the file's extension. */
-function diffRows(hunks: DiffHunk[], file: string): HTMLElement[] {
+/** The diff's lines as rows marked up like a diff tab's, coloured by the file's extension: `count` of them from row `from`. */
+function diffRows(hunks: DiffHunk[], file: string, from = 0, count = Number.POSITIVE_INFINITY): HTMLElement[] {
 	const language = languageOf(file);
 	const rows: HTMLElement[] = [];
+	let at = 0;
+	/** Only the rows asked for are built: colouring thousands nobody sees held up the page. */
+	const add = (build: () => HTMLElement) => {
+		if (at >= from && at < from + count) rows.push(build());
+		at++;
+	};
 	for (const hunk of hunks) {
 		// Lines are left out before it, unless it is the top of the file.
-		if (hunk.newStart > 1) rows.push(h("div.diff-row.hunk", null, h("span.diff-num"), h("span.diff-num"), h("span.diff-text", null, "⋯")));
+		if (hunk.newStart > 1) add(() => h("div.diff-row.hunk", null, h("span.diff-num"), h("span.diff-num"), h("span.diff-text", null, "⋯")));
 		let oldLine = hunk.oldStart;
 		let newLine = hunk.newStart;
 		for (const line of hunk.lines) {
 			if (line[0] === "\\") continue; // "\ No newline at end of file"
 			const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
-			rows.push(diffRow(kind, oldLine, newLine, line.slice(1), language));
+			const [left, right] = [oldLine, newLine];
+			add(() => diffRow(kind, left, right, line.slice(1), language));
 			if (kind !== "add" && oldLine) oldLine++;
 			if (kind !== "del" && newLine) newLine++;
 		}
@@ -116,7 +132,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const older = textButton("以前のやりとりを表示", () => showOlder(), { className: "conversation-older", attrs: { hidden: true } });
 	const cutNote = h("p.conversation-note", { hidden: true }, "長い会話のため、最初のほうは表示していません");
 	const scroll = h("div.conversation-scroll", null, h("div.conversation-column", null, cutNote, older, list));
-	const latest = textButton("最新へ", () => toEnd(), { className: "conversation-latest", attrs: { hidden: true } });
+	const latest = iconButton(icons.arrowDown, "最新へ", () => toEnd(), { className: "conversation-latest", attrs: { hidden: true } });
 	const askText = h("span.conversation-ask-text");
 	const ask = h(
 		"div.conversation-ask",
@@ -125,7 +141,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		askText,
 		textButton("ターミナルで答える", () => choose(false)),
 	);
-	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "Claude Code へのメッセージ", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
+	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "メッセージを入力", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
 	const stop = iconButton(icons.stop, "止める（Esc を送る）", () => host.send("\x1b"), { className: "conversation-stop", attrs: { hidden: true } });
 	const submit = iconButton(icons.arrowUp, "送る（Enter）", () => void sendMessage(), { className: "conversation-send" });
 	const root = h(
@@ -169,8 +185,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 		event.preventDefault();
 		const href = anchor.getAttribute("href") ?? "";
 		if (/^https?:/i.test(href)) window.open(href);
-		else if (href.startsWith("#")) findAnchor(article, href.slice(1))?.scrollIntoView();
-		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(href.split(/[?#]/)[0]!);
+		else if (href.startsWith("#")) findAnchor(article, decodePath(href.slice(1)))?.scrollIntoView();
+		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(decodePath(href.split(/[?#]/)[0]!));
 	};
 
 	const prose = (text: string): HTMLElement => {
@@ -194,15 +210,16 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const item = block.item as ToolItem;
 		if (item.edit) {
 			const body = el.querySelector<HTMLElement>(".conversation-edit-body")!;
-			const rows = diffRows(block.result?.hunks ?? item.edit.hunks, item.edit.file);
-			const added = rows.filter((row) => row.classList.contains("add")).length;
-			const removed = rows.filter((row) => row.classList.contains("del")).length;
-			el.querySelector(".conversation-added")!.textContent = `+${added}`;
-			el.querySelector(".conversation-removed")!.textContent = `−${removed}`;
-			const table = h("div.diff", null, ...rows.slice(0, MAX_EDIT_ROWS));
-			const rest = rows.slice(MAX_EDIT_ROWS);
-			const all = rest.length
-				? textButton(`すべて表示（残り ${rest.length} 行）`, () => (table.append(...rest), all?.remove()), { className: "conversation-all" })
+			const hunks = block.result?.hunks ?? item.edit.hunks;
+			const { file } = item.edit;
+			const lines = hunks.flatMap((hunk) => hunk.lines);
+			const counted = (mark: string) => lines.reduce((sum, line) => sum + (line[0] === mark ? 1 : 0), 0);
+			el.querySelector(".conversation-added")!.textContent = `+${counted("+")}`;
+			el.querySelector(".conversation-removed")!.textContent = `−${counted("-")}`;
+			const table = h("div.diff", null, ...diffRows(hunks, file, 0, MAX_EDIT_ROWS));
+			const rest = lines.length - MAX_EDIT_ROWS;
+			const all = rest > 0
+				? textButton(`すべて表示（残り ${rest} 行）`, () => (table.append(...diffRows(hunks, file, MAX_EDIT_ROWS)), all?.remove()), { className: "conversation-all" })
 				: null;
 			body.replaceChildren(table);
 			if (all) body.append(all);
@@ -345,7 +362,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (following) trim();
 		for (const block of blocks.slice(Math.max(first, before))) append(block, list);
 		for (const call of answered) {
-			paintTool(call);
+			// One that came with its answer was drawn with it just now.
+			if (blocks.indexOf(call, before) < 0) paintTool(call);
 			const group = call.el?.closest<HTMLDetailsElement>(".conversation-tools");
 			if (group) paintGroup(group);
 		}
@@ -395,6 +413,13 @@ export function createConversationView(host: ConversationHost): ConversationView
 	};
 	/** Waiting, and not known to be merely idle: a permission prompt may be up, where Enter would answer it. */
 	const asking = (state: AgentState | null | undefined) => state?.state === "waiting" && state.asking !== false;
+	/** The shell's own prompt is in front (the agent ended or was suspended): what is sent now would run as a command. */
+	const atShell = () => status !== null && !status.agent && !status.process;
+	/** Read what was added to the transcript, now. */
+	const catchUp = async () => {
+		while (reading) await new Promise((resolve) => setTimeout(resolve, 20));
+		await read();
+	};
 	let sending = false;
 	let warned = 0;
 
@@ -402,7 +427,13 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const text = sanitizePaste(composer.value.replace(/\r\n?/g, "\n"));
 		if (!text.trim() || sending) return;
 		if (!host.connected()) return toast("ターミナルにつながっていないため送れません", "error");
+		if (atShell()) return toast("Claude Code が動いていないため送れません。ターミナルで確かめてください", "error");
 		if (asking(status?.agentState)) return toast("Claude Code が確認を待っています。ターミナルで答えてから送ってください");
+		// What is on screen may be a second old: look again, so that a tool that started meanwhile is seen.
+		sending = true;
+		await catchUp();
+		sending = false;
+		if (disposed || asking(status?.agentState)) return;
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
 		if (status?.agentState?.state === "running" && blocks.slice(first).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
@@ -416,8 +447,22 @@ export function createConversationView(host: ConversationHost): ConversationView
 		resize();
 		toEnd();
 		await new Promise((resolve) => setTimeout(resolve, SUBMIT_MS));
-		if (!disposed) host.send("\r");
 		sending = false;
+		if (disposed) return;
+		if (asking(status?.agentState)) {
+			// A prompt came up in between: this Enter would answer it.
+			toast("送る直前に確認が出たので、止めました。ターミナルで続けてください");
+			return choose(false);
+		}
+		host.send("\r");
+		// A command of Claude Code's own may open a menu, which only the terminal shows. One that starts the agent stays here.
+		if (text.startsWith("/")) {
+			setTimeout(() => {
+				if (disposed || !shown || status?.agentState?.state === "running") return;
+				toast("コマンドの続きはターミナルに出ます");
+				choose(false);
+			}, COMMAND_MS);
+		}
 		schedule(RUNNING_POLL_MS / 2);
 	};
 
@@ -432,12 +477,14 @@ export function createConversationView(host: ConversationHost): ConversationView
 	// ── showing ────────────────────────────────────────
 
 	const draw = () => {
-		const known = status?.conversation === true;
+		// After /clear the session is over but Claude Code goes on: the view waits for the next one, rather
+		// than leave the person in the terminal with their next message hidden.
+		const known = status?.conversation === true || (shown && status?.agent === "claude");
 		if (!known) {
 			chosen = false;
 			offered = false;
-		} else if (!offered) {
-			// Once per session: after that, the tab keeps what the person chose.
+		} else if (!offered && (chosen || !host.auto() || host.quiet())) {
+			// Once per session: after that, the tab keeps what the person chose. (Not quiet: the next status tries again.)
 			offered = true;
 			chosen ||= host.auto();
 		}
@@ -458,13 +505,14 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (shown && hid !== ask.hidden && following) toEnd();
 		if (chosen === shown) return;
 		shown = chosen;
-		const hadKeyboard = root.contains(document.activeElement);
+		const hadKeyboard = host.host.contains(document.activeElement);
 		root.hidden = !shown;
+		host.cover(shown);
 		if (shown) {
 			if (following) toEnd();
 			schedule(0);
-			// It came by itself while the person was typing in the terminal under it.
-			if (host.focused()) composer.focus({ preventScroll: true });
+			// It may have come by itself: the keyboard follows only from this terminal, never from another place.
+			if (hadKeyboard) composer.focus({ preventScroll: true });
 		} else {
 			finder.close();
 			schedule(0); // stops the reading
@@ -504,6 +552,12 @@ export function createConversationView(host: ConversationHost): ConversationView
 			onScreen = value;
 			if (value && shown && following) toEnd();
 			schedule(0);
+		},
+		compose(text) {
+			if (!shown) return false;
+			composer.value = composer.value.trim() ? `${composer.value.trimEnd()}\n\n${text}` : text;
+			resize();
+			return true;
 		},
 		focus: () => composer.focus({ preventScroll: true }),
 		find: () => finder.open(),

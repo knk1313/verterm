@@ -162,6 +162,12 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?
 	menu.querySelector<HTMLElement>(".menu-item")?.focus();
 }
 
+/** A menu under the button that opens it (its right edge at the button's). */
+export function menuUnder(button: HTMLElement, items: (MenuItem | "-")[]) {
+	const { left, bottom } = button.getBoundingClientRect();
+	contextMenu(new MouseEvent("contextmenu", { clientX: left, clientY: bottom + 4 }), items);
+}
+
 /** Put text on the clipboard. Leaves the keyboard focus where it was. Resolves to whether it worked. */
 export async function copyText(text: string): Promise<boolean> {
 	try {

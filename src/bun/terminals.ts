@@ -362,7 +362,7 @@ export function terminalSocketHandler(
 			const detail = await transcriptDetail(transcript, state.state);
 			if (terminal.status.agentState !== state) return;
 			if (detail) {
-				state.detail = detail.text;
+				if (detail.text) state.detail = detail.text;
 				state.asking = detail.asking;
 				pushStatus(terminal);
 				return;

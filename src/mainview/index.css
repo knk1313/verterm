@@ -24,7 +24,7 @@
 	color-scheme: dark;
 
 	/* ── Design scale ── Use these instead of raw values: a few text sizes,
-	   four corner radii (plus pill), one spacing scale. Text in documents
+	   five corner radii (plus pill), one spacing scale. Text in documents
 	   (Markdown, diff, PDF) follows the zoom and is sized on its own. */
 	--font-2xs: 10px; /* counts under the small pies, marks */
 	--font-xs: 11px; /* labels, badges, hints */
@@ -34,6 +34,7 @@
 	--font-code: 12.5px; /* the editor and diffs, before the zoom */
 	--font-doc: 14.5px; /* Markdown, before the zoom */
 	--font-clock: 64px; /* the browser's new tab */
+	--radius-xs: 4px; /* a part inside a small control */
 	--radius-sm: 6px; /* inputs, small buttons, bars */
 	--radius-md: 8px; /* buttons, tabs, rows, cards in lists */
 	--radius-lg: 10px; /* menus, the stage, large cards */
@@ -45,9 +46,9 @@
 	--space-4: 12px;
 	--space-5: 16px;
 	--space-6: 24px;
-	--control-height: 28px; /* settings inputs, keys, actions */
+	--control-height: 24px; /* every button with words, field and segmented control */
 	--head-height: 38px; /* the strips at the top of the columns and panes: one height, so they line up */
-	--tab-height: 26px; /* a tab, and the buttons beside it */
+	--tab-height: 26px; /* a pane's tab */
 	--rail: 46px;
 	--gutter: 6px; /* the chrome around the stage, and beside rows in the columns */
 	/* The narrowest the columns may be; src/mainview/columns.ts reads these to decide what fits. */
@@ -132,12 +133,12 @@ button { font: inherit; color: inherit; }
 
 /* ── Shared controls ──────────────────────────────── */
 /* padding: 0 — WebKit gives buttons side padding that leaves less room than the 14px icon, pushing it off centre. */
-.icon-btn { display: grid; place-items: center; width: 26px; height: 26px; flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.12s, color 0.12s; }
+.icon-btn { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.12s, color 0.12s; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 /* A button with words (dom.ts, textButton); .primary: the one a panel is there for. */
-.btn { height: var(--tab-height); padding: 0 var(--space-4); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--hover); color: var(--text); font: var(--font-sm)/1 var(--sans); white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.btn { flex: none; height: var(--control-height); padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--hover); color: var(--text); font: var(--font-sm)/1 var(--sans); white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
 .btn:hover { background: var(--selected); color: var(--text-strong); }
-.btn.primary { height: 32px; padding: 0 var(--space-5); border-color: transparent; background: var(--accent); color: var(--on-accent); font-size: var(--font-md); font-weight: 600; }
+.btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--text-strong)); color: var(--on-accent); }
 .btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
 .link { border: 0; background: transparent; color: var(--accent-text); cursor: pointer; padding: 0 var(--space-2); font-size: var(--font-sm); }
@@ -155,11 +156,11 @@ button { font: inherit; color: inherit; }
 .badge.waiting { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning-text); }
 .badge:empty { padding: 0; background: none; }
 /* A field to type one line in. */
-.field { height: var(--tab-height); padding: 0 var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: var(--font-sm) var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
+.field { height: var(--control-height); padding: 0 var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: var(--font-sm) var(--sans); outline: none; user-select: text; -webkit-user-select: text; }
 .field:focus { border-color: var(--field-focus); }
 /* One of a few values, side by side in one frame (dom.ts, segments). */
-.segmented { flex: none; display: flex; align-items: stretch; gap: var(--space-1); height: var(--control-height); padding: var(--space-1); border-radius: var(--radius-md); background: var(--hover); }
-.segment { padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: var(--font-sm)/1 var(--sans); white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.segmented { flex: none; display: flex; align-items: stretch; gap: var(--space-1); height: var(--control-height); padding: var(--space-1); border-radius: var(--radius-sm); background: var(--hover); }
+.segment { flex: none; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); font: var(--font-sm)/1 var(--sans); white-space: nowrap; cursor: pointer; transition: background 0.12s, color 0.12s; }
 .segment:hover { color: var(--text); }
 .segment.active { background: var(--selected); color: var(--text-strong); font-weight: 500; }
 
@@ -168,9 +169,9 @@ button { font: inherit; color: inherit; }
    height again where Japanese falls back to another font), so centring the box leaves the words a pixel or
    two high. Cut to the capitals' height, the box is the letters, and centring it centres them. The padding,
    taken back by the margin, keeps what hangs out of it (g, y, the lower part of kana) from being clipped. */
-.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title, .jump-label, .jump-shortcut, .statusbar-text, .diff-note-count, .conversation-tool-name, .conversation-tool-summary, .conversation-tool-state, .conversation-file, .conversation-added, .conversation-removed { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
+.workspace-name, .workspace-info-folder, .script-status, .group-row-name, .group-row-state, .group-row-text, .group-row-meta.cwd, .usage-title, .usage-link, .usage-plan, .usage-label, .usage-detail, .usage-compact-label, .usage-compact-amount, .tab-title, .pane-git-branch, .pane-git-add, .pane-git-del, .tree-name, .tree-git, .git-name, .git-dir, .git-status, .git-section-title, .git-commit-subject, .git-ref-label, .git-ref-check, .search-file-name, .search-file-dir, .palette-name, .palette-dir, .palette-hint, .menu-label, .panel-title, .settings-tab-label, .viewer-path, .drag-ghost-title, .jump-label, .jump-shortcut, .statusbar-text, .diff-send-label, .conversation-tool-name, .conversation-tool-summary, .conversation-tool-state, .conversation-file, .conversation-added, .conversation-removed { text-box: trim-both cap alphabetic; padding-block: 0.4em; margin-block: -0.4em; }
 /* The same for words in a box of a set height: a button centres its content by itself, a badge is told to. */
-.btn, .segment, .link, .chip, .badge, .toggle { text-box: trim-both cap alphabetic; }
+.btn, .segment, .link, .chip, .badge, .toggle, .diff-note-count { text-box: trim-both cap alphabetic; }
 .badge { align-content: center; }
 
 /* ── Columns ──────────────────────────────────────── */
@@ -182,7 +183,7 @@ button { font: inherit; color: inherit; }
 #rail .icon-btn[aria-pressed="true"] { background: var(--selected); color: var(--text-strong); }
 #columns { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
 /* The side columns give way before the panes do. */
-#sidebar { width: 268px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
+#sidebar { container: sidebar / inline-size; width: 268px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
 body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: none; }
 /* Right column: files / search / changes. */
 #filepanel { width: 280px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--filepanel-min); overflow: clip; }
@@ -193,7 +194,7 @@ body.sidebar-overlay #sidebar { left: 0; }
 body.filepanel-overlay #filepanel { right: 0; }
 body.sidebar-overlay #sidebar-resizer, body.filepanel-overlay #panel-resizer { display: none; }
 /* The sheet the panes are on. The edge is drawn inside (no border), so the panes keep the whole box. */
-#stage { flex: 1; min-width: min(var(--stage-min), 100%); position: relative; display: flex; overflow: clip; margin-bottom: var(--gutter); border-radius: var(--radius-lg); background: var(--bg); }
+#stage { flex: 1; min-width: min(var(--stage-need, var(--stage-min)), 100%); /* --stage-need: columns.ts */ position: relative; display: flex; overflow: clip; margin-bottom: var(--gutter); border-radius: var(--radius-lg); background: var(--bg); }
 #stage::after { content: ""; position: absolute; inset: 0; z-index: 6; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hairline); pointer-events: none; }
 /* With the file panel away, the stage keeps its margin to the window's edge. (At the left there is always the rail.) */
 body.filepanel-hidden #stage, body.filepanel-overlay #stage { margin-right: var(--gutter); }
@@ -298,6 +299,7 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 /* The group in front: a card on the chrome. */
 .group-row.active { background: var(--selected); }
 .group-row.active .group-row-title { color: var(--text-strong); }
+.group-row.active .badge.neutral { color: var(--text-soft); }
 .group-row.active .group-row-line, .group-row.active .group-row-detail:not(.asking) { color: var(--text-soft); }
 
 .chip { padding: 0 5px; border: 0; border-radius: var(--radius-sm); background: var(--hover); color: inherit; font: inherit; cursor: pointer; }
@@ -318,7 +320,7 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 /* Folded, "bar": one line per meter, on one grid (name, window, bar, amount) shared by every service. */
 .usage-compact-bars { display: grid; grid-template-columns: auto auto minmax(16px, 1fr) auto; column-gap: var(--space-3); row-gap: var(--space-1); min-width: 0; color: var(--text-muted); white-space: nowrap; }
 .usage-compact-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; row-gap: inherit; grid-auto-rows: 16px; align-items: center; min-width: 0; }
-.usage-compact-name { grid-column: 1; align-self: start; height: 16px; display: grid; align-items: center; }
+.usage-compact-name { grid-column: 1; align-self: start; height: 16px; display: grid; align-items: center; justify-items: start; }
 .usage-compact-bars .usage-compact-meter { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
 .usage-compact-meter { font-variant-numeric: tabular-nums; }
 .usage-compact-label { font-size: var(--font-xs); }
@@ -392,7 +394,7 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 /* Keyboard focus in the tree: the selected row gets an accent edge. */
 .tree:focus-visible .tree-row.selected { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
 /* ...and with no row selected, the tree itself shows the focus. */
-.tree:focus-visible:not(:has(.tree-row.selected)) { box-shadow: inset 0 0 0 1px var(--accent); }
+.tree:focus-visible:not(:has(.tree-row.selected)) { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .tree-row { display: flex; align-items: center; gap: 6px; height: 26px; margin: 0 var(--gutter); padding-right: var(--space-3); border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap; color: var(--text-soft); }
 .tree-row:hover { background: var(--hover); color: var(--text); }
 .tree-row.selected { background: var(--selected); color: var(--text-strong); }
@@ -671,7 +673,7 @@ button.tex-issue { color: var(--accent-text); }
 /* ── Diff ─────────────────────────────────────────── */
 .diff { min-width: max-content; padding: var(--space-3) 0 40px; font: calc(var(--font-code) * var(--zoom, 1))/1.6 var(--mono); }
 .diff-row { display: flex; white-space: pre; }
-.diff-num { flex: none; width: 46px; padding-right: var(--space-3); text-align: right; color: var(--text-muted); user-select: none; -webkit-user-select: none; }
+.diff-num { flex: none; width: 40px; padding-right: var(--space-3); text-align: right; color: var(--text-muted); user-select: none; -webkit-user-select: none; }
 .diff-text { flex: 1; padding: 0 var(--space-5) 0 var(--space-3); }
 .diff-row.add { background: var(--diff-add); }
 .diff-row.del { background: var(--diff-del); }
@@ -684,9 +686,12 @@ button.tex-issue { color: var(--accent-text); }
 .browser-surface > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .browser-surface > [hidden] { display: none; }
 /* New tab: clock, search box and shortcut cards, in the app's theme. */
-.browser-start { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 24px calc(32px + 12vh); overflow: hidden auto; container-type: inline-size; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--text) 8%, var(--bg)) 0%, var(--bg) 60%); color: var(--text); user-select: none; -webkit-user-select: none; }
+/* In the middle, a little high; one taller than the pane starts at its top (centring would put that out of reach). */
+.browser-start { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 32px clamp(12px, 6cqi, 24px); overflow: hidden auto; container-type: inline-size; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--text) 8%, var(--bg)) 0%, var(--bg) 60%); color: var(--text); user-select: none; -webkit-user-select: none; }
+.browser-start::before { content: ""; flex: 2 0 0; }
+.browser-start::after { content: ""; flex: 3 0 0; }
 .browser-start-head { text-align: center; }
-.browser-start-time { font: 200 var(--font-clock)/1 var(--sans); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+.browser-start-time { font: 200 min(var(--font-clock), 24cqi)/1 var(--sans); letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 .browser-start-date { margin-top: var(--space-3); color: var(--text-muted); font-size: var(--font-lg); }
 .browser-start-box { position: relative; width: min(560px, 100%); }
 .browser-start-search-icon { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-muted); pointer-events: none; }
@@ -746,7 +751,7 @@ button.tex-issue { color: var(--accent-text); }
 
 /* ── Settings ─────────────────────────────────────── */
 .settings-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--backdrop); }
-.settings { width: min(800px, 94vw); height: min(580px, 88vh); display: flex; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
+.settings { container: settings / inline-size; width: min(800px, 94vw); height: min(580px, 88vh); display: flex; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
 .settings-nav { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) var(--space-3); background: var(--surface); }
 .settings-title { padding: var(--space-1) 10px 10px; font-size: var(--font-xs); font-weight: 500; color: var(--text-muted); }
 .settings-tab { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--text-muted); text-align: left; cursor: pointer; }
@@ -755,7 +760,7 @@ button.tex-issue { color: var(--accent-text); }
 .settings-tab.active { background: var(--selected); color: var(--text-strong); font-weight: 500; }
 .settings-body { flex: 1; min-width: 0; overflow-y: auto; padding: 0 22px var(--space-6); }
 .settings-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: 18px 0 10px; background: var(--bg); }
-.settings-head h2 { margin: 0; font-size: var(--font-lg); font-weight: 600; }
+.settings-head h2 { min-width: 0; margin: 0; font-size: var(--font-lg); font-weight: 600; }
 /* Readable on the page background, like the other controls; dimmed only while there is nothing to reset. */
 .settings-note { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--font-sm); }
 /* Top-aligned: a hint that wraps to several lines grows the row downwards and leaves the control beside the label. */
@@ -773,18 +778,18 @@ button.tex-issue { color: var(--accent-text); }
 .settings-control { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--control-height); }
 
 /* Every control on the settings pages: one height, border, corner, background and focus ring. */
-.settings-input, .settings-key, .settings-action, .settings-swatch { height: var(--control-height); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--surface); color: var(--text); font: var(--font-sm) var(--sans); }
+.settings-input, .settings-key, .settings-action, .settings-swatch { height: var(--control-height); border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: var(--font-sm)/1 var(--sans); }
 .settings-input:hover, .settings-key:hover, .settings-action:not(:disabled):hover, .settings-swatch:hover { border-color: color-mix(in srgb, var(--border-strong), var(--text) 25%); }
 .settings-input:focus, .settings-input:focus-visible { border-color: var(--field-focus); outline: none; }
 .settings-key:focus-visible, .settings-action:focus-visible, .settings-swatch:focus-visible { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px; }
 .settings-input { width: 110px; padding: 0 var(--space-3); outline: none; user-select: text; -webkit-user-select: text; }
 .settings-input.code { width: 92px; font-family: var(--mono); }
-select.settings-input { appearance: none; -webkit-appearance: none; padding-right: var(--space-6); background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 11px, calc(100% - 8px) 11px; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
+select.settings-input { appearance: none; -webkit-appearance: none; padding-right: var(--space-6); background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 9px, calc(100% - 8px) 9px; background-size: 5px 5px; background-repeat: no-repeat; cursor: pointer; }
 .settings-swatch { width: 30px; padding: 0; cursor: pointer; }
 .settings-swatch::-webkit-color-swatch-wrapper { padding: var(--space-1); }
 .settings-swatch::-webkit-color-swatch { border: 0; border-radius: calc(var(--radius-sm) - 1px); }
-.settings-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 3px 0; border-radius: var(--radius-pill); background: var(--border-strong); cursor: pointer; transition: background 0.12s; }
-.settings-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text); transition: transform 0.12s; }
+.settings-switch { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 32px; height: 18px; margin: 3px 0; border-radius: var(--radius-pill); background: var(--border-strong); cursor: pointer; transition: background 0.12s; }
+.settings-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform 0.12s; }
 .settings-switch:checked { background: var(--accent); }
 .settings-switch:checked::after { transform: translateX(14px); background: var(--on-accent); }
 .settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -793,7 +798,7 @@ select.settings-input { appearance: none; -webkit-appearance: none; padding-righ
 /* One of a few values: a row of buttons inside one control frame. */
 /* Nothing to reset: still drawn (dimmed), so the row keeps its shape instead of showing a gap. */
 .settings-reset:disabled { opacity: 0.25; cursor: default; pointer-events: none; }
-.settings-reset-slot { width: 26px; height: 26px; flex: none; }
+.settings-reset-slot { width: var(--control-height); height: var(--control-height); flex: none; }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; padding: var(--space-2) 0 14px; }
 .theme-card { display: flex; flex-direction: column; gap: 5px; padding: 0; border: 0; background: transparent; color: var(--text-muted); font-size: var(--font-sm); cursor: pointer; text-align: center; }
 .theme-preview { display: flex; height: 62px; border: 2px solid; border-radius: var(--radius-lg); overflow: hidden; }
@@ -855,7 +860,6 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .task-folder, .task-problem { color: var(--text-muted); font-size: var(--font-sm); overflow-wrap: anywhere; }
 .task-folder:empty, .task-problem:empty { display: none; }
 .task-actions { flex: none; display: flex; justify-content: flex-end; align-items: center; gap: var(--space-3); padding: var(--space-4) 20px; border-top: 1px solid var(--hairline); }
-.task-actions > .btn { height: 32px; font-size: var(--font-md); }
 .task-create:disabled { opacity: 0.4; cursor: default; }
 /* ── Diff notes ───────────────────────────────────── */
 .diff-num:has(> .diff-add) { position: relative; }
@@ -867,13 +871,15 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .diff-note textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; outline: none; user-select: text; -webkit-user-select: text; }
 .diff-note textarea:focus { border-color: var(--field-focus); }
 .diff-note-actions { display: flex; gap: var(--space-3); }
-.diff-note-actions .btn.primary, .btn.diff-send { flex: none; height: var(--tab-height); padding: 0 var(--space-4); font-size: var(--font-sm); }
 .diff-note-body { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff-note-where { color: var(--text-muted); font-family: var(--mono); }
+.diff-send { display: flex; align-items: center; gap: 6px; }
+.diff-send[hidden] { display: none; }
+.diff-send-icon { display: grid; }
+.diff-note-count { min-width: 14px; padding: 3px; border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); font-size: var(--font-2xs); font-weight: 600; line-height: 1; text-align: center; }
 .diff-orphans { position: sticky; left: 0; width: min(640px, 100cqw); display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); }
-.diff-note-count { flex: none; white-space: nowrap; }
 /* ── Conversation view (conversation.ts) ──────────── */
-.conversation-switch { position: absolute; top: 6px; right: 18px; z-index: 4; background: var(--surface); }
+.conversation-switch { position: absolute; top: 6px; right: 14px; z-index: 4; background: var(--surface-raised); box-shadow: 0 0 0 1px var(--hairline); }
 .conversation-switch[hidden], .conversation[hidden] { display: none; }
 .conversation { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--bg); }
 .conversation > .find-bar { top: 40px; max-width: calc(100% - 36px); }
@@ -912,22 +918,63 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-edit-body .diff { padding: var(--space-2) 0; }
 .conversation-edit-body .conversation-io { margin: 0; border-radius: 0; }
 .conversation-all { margin: var(--space-2) var(--space-4) var(--space-3); }
-.conversation-latest { position: relative; z-index: 1; align-self: center; flex: none; margin: -30px 0 var(--space-2); background: var(--surface-raised); }
+.conversation-latest { position: relative; z-index: 1; align-self: center; flex: none; width: 28px; height: 28px; margin: -36px 0 var(--space-3); border-radius: var(--radius-pill); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--hairline), var(--float); }
 .conversation-latest[hidden] { display: none; }
 .conversation-foot { flex: none; box-sizing: border-box; width: 100%; max-width: calc(760px * var(--zoom, 1)); margin: 0 auto; padding: 0 var(--space-5) var(--space-4); }
 .conversation-ask { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--warning) 14%, var(--bg)); color: var(--warning-text); font-size: var(--font-sm); }
 .conversation-ask[hidden] { display: none; }
 .conversation-ask-icon { display: grid; flex: none; color: var(--warning); }
 .conversation-ask-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.conversation-composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-3) 14px; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--surface); }
+.conversation-composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: 6px 6px 6px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--surface); }
 .conversation-composer:focus-within { border-color: var(--field-focus); }
-.conversation-input { flex: 1; min-width: 0; max-height: calc(8 * 1.5em + 10px); padding: 4px 0; border: 0; background: transparent; color: var(--text); font: calc(var(--font-lg) * var(--zoom, 1))/1.5 var(--sans); outline: none; resize: none; overflow-y: auto; user-select: text; -webkit-user-select: text; }
-.conversation-stop, .conversation-send { width: 30px; height: 30px; border-radius: var(--radius-pill); background: var(--selected); color: var(--text); }
+.conversation-input { flex: 1; min-width: 0; max-height: calc(8 * 1.5em + 10px); padding: 3px 0; border: 0; background: transparent; color: var(--text); font: calc(var(--font-lg) * var(--zoom, 1))/1.5 var(--sans); outline: none; resize: none; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.conversation-input::placeholder { white-space: nowrap; }
+.conversation-stop, .conversation-send { width: 26px; height: 26px; border-radius: var(--radius-pill); background: var(--selected); color: var(--text); }
 .conversation-send { background: var(--text); color: var(--bg); }
 .conversation-send:hover { background: var(--text-strong); color: var(--bg); }
 .conversation-stop[hidden] { display: none; }
 
 /* ── Small windows and narrow panes ───────────────── */
+.pane-more { display: none; }
+@container (max-width: 340px) {
+	.pane-actions > .pane-wide { display: none; }
+	.pane-more { display: grid; }
+	.pane-actions { padding-left: 0; }
+}
+/* A narrow sidebar: a row's badge says the state only, and the usage keeps its numbers without the bars. */
+@container sidebar (max-width: 210px) {
+	.group-row-program, .usage-compact-bars .usage-track { display: none; }
+	.usage-compact-bars { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+/* The settings: the pages' names give way to their icons, then the rows' hints use the whole width. */
+@container settings (max-width: 640px) {
+	.settings-nav { width: auto; padding: var(--space-4) 6px; }
+	.settings-title, .settings-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.settings-tab { width: 34px; justify-content: center; padding: 0; }
+	.settings-body { padding: 0 var(--space-5) var(--space-5); }
+}
+@container settings (max-width: 440px) {
+	.settings-row.inline { flex-wrap: nowrap; gap: var(--space-3); }
+	.settings-row.inline > .settings-label { flex: 1 1 0; }
+	.settings-row.inline:has(.segmented, .settings-input) { flex-wrap: wrap; }
+	.settings-row.inline:has(.segmented, .settings-input) > .settings-label { flex: 1 0 100%; }
+	.settings-control .settings-reset, .settings-reset-slot { display: none; }
+	.settings-control .settings-reset:not(:disabled) { display: grid; }
+}
+@container (max-width: 220px) {
+	.viewer-bar { padding-inline: 6px; gap: 0; }
+	.viewer-bar > .bar-extra { display: none; }
+}
+/* A conversation in a narrow pane: less margin, and one column of line numbers in its diffs. */
+@container (max-width: 420px) {
+	.conversation-column, .conversation-foot { padding-inline: var(--space-4); }
+	.conversation-bubble { max-width: 100%; }
+	.conversation-edit-body .diff-num:first-child { display: none; }
+	.conversation-ask { flex-wrap: wrap; }
+	.diff-send-label { display: none; }
+	.diff-num { width: 30px; padding-right: 6px; }
+	.diff-text { padding-left: 4px; }
+}
 /* After every rule for a control that sits in a viewer bar: equal specificity, this one must win. */
 .viewer-bar > * { flex: none; }
 .viewer-bar > .viewer-path, .viewer-bar > .address { flex: 1 1 0; min-width: 0; }

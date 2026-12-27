@@ -74,8 +74,8 @@ export function textButton(
 export type BadgeTone = "neutral" | "active" | "waiting";
 
 /** The app's one badge: a few words or a count on a rounded tint. Empty, it draws nothing but keeps its place. */
-export function badge(text: string, tone: BadgeTone = "neutral", className = "", attrs: Record<string, unknown> | null = null): HTMLSpanElement {
-	const el = h("span.badge", attrs, text);
+export function badge(text: string, tone: BadgeTone = "neutral", className = "", attrs: Record<string, unknown> | null = null, ...more: (Node | string)[]): HTMLSpanElement {
+	const el = h("span.badge", attrs, text, ...more);
 	el.classList.add(tone);
 	if (className) el.classList.add(...className.split(" "));
 	return el;

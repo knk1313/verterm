@@ -161,7 +161,8 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 			null,
 			unread ? h("span.group-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 			nameBox,
-			badge(running ? `${running} · ${state}` : "", tone, "group-row-state"),
+			// A narrow list keeps the state and leaves the program to the terminal (index.css).
+			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [h("span.group-row-program", null, `${running} · `), state] : [])),
 		),
 		h(
 			"div.group-row-line",

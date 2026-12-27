@@ -59,10 +59,13 @@ export function createDiffNotes(options: DiffNotesOptions) {
 	let editor: { el: HTMLElement; input: HTMLTextAreaElement; before: string; discard(): void } | null = null;
 
 	const count = h("span.diff-note-count", { role: "status" });
-	const send = textButton("エージェントに送る", () => sendAll(), { primary: true, className: "diff-send" });
+	const send = textButton("", () => sendAll(), { className: "diff-send", attrs: { title: "メモをまとめて、エージェントのターミナルに入れます" } });
+	// A narrow pane keeps the icon and the count.
+	send.append(h("span.diff-send-icon", { html: icons.arrowUp }), h("span.diff-send-label", null, "エージェントに送る"), count);
 	const update = () => {
-		count.textContent = notes.length ? `メモ ${notes.length} 件` : "";
-		count.hidden = send.hidden = notes.length === 0;
+		count.textContent = String(notes.length);
+		send.setAttribute("aria-label", `メモ ${notes.length} 件をエージェントに送る`);
+		send.hidden = notes.length === 0;
 	};
 	update();
 
@@ -145,7 +148,7 @@ export function createDiffNotes(options: DiffNotesOptions) {
 				orphan ? h("div.diff-note-where", null, `行が変わりました — ${note.line} 行目${note.side === "old" ? "（削除された行）" : ""}: ${note.text.slice(0, MAX_QUOTE)}`) : null,
 				h("div.diff-note-text", null, note.note),
 			),
-			textButton("編集", () => {
+			iconButton(icons.pencil, "メモを編集", () => {
 				let shown: HTMLElement;
 				openEditor(
 					note.note,
@@ -237,7 +240,7 @@ export function createDiffNotes(options: DiffNotesOptions) {
 	});
 
 	return {
-		bar: [count, send],
+		bar: [send],
 		place,
 		/** A box is open: leave the diff as it is. */
 		editing: () => editor !== null,

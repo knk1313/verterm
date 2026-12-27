@@ -77,10 +77,10 @@ let closeDialog: (() => void) | null = null;
 let opening = false;
 
 /** Open the dialog for the workspace in front; while it is open, close it (the shortcut toggles). */
-export async function newTask(manager: WorkspaceManager, host: { platform: string; home: string; shell: string | null }) {
+export async function newTask(manager: WorkspaceManager, host: { platform: string; home: string; shell: string }) {
 	if (closeDialog) return closeDialog();
 	// The command is for a POSIX shell or fish (PowerShell 5.1 has no "&&", and quotes otherwise).
-	if (host.platform === "win32" || (host.shell && !/(^|\/)((ba|z|da|k)?sh|fish)$/.test(host.shell))) {
+	if (host.platform === "win32" || !/(^|\/)((ba|z|da|k)?sh|fish)$/.test(host.shell)) {
 		toast("このシェルでは、作業ツリーのタスクは使えません");
 		return;
 	}

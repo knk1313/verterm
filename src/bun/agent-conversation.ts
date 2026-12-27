@@ -3,9 +3,10 @@
 // The path comes from the agent's hook (terminal output, see agent-transcript.ts),
 // never from the page: the page names a terminal only.
 
+import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { type ConversationPage, parseConversation } from "../shared/conversation";
-import { openRegular, trustedTranscript } from "./agent-transcript";
+import { openRegular } from "./agent-transcript";
 
 /** At most this much is read at once: a long transcript starts this far from its end. */
 const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -33,7 +34,9 @@ const nothing = (): ConversationPage => ({ session: null, cursor: 0, reset: true
 /** The items added to the transcript at `path` after byte `after` of session `session` (null: the first look). */
 export async function readConversation(path: string | null, after: number, session: string | null): Promise<ConversationPage> {
 	try {
-		const trusted = path ? await trustedTranscript(path) : null;
+		// Checked when the hook named it (Conversations.set): it is the real path, and must still be. Not checked in
+		// full on each look, once a second: that asks the login shell for a variable while it has not answered.
+		const trusted = path !== null && (await realpath(path)) === path ? path : null;
 		const opened = trusted ? await openRegular(trusted) : null;
 		if (!trusted || !opened) return nothing();
 		const { file, size } = opened;

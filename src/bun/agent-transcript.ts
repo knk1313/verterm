@@ -184,7 +184,9 @@ export async function transcriptDetail(path: string, state: "waiting" | "done"):
 	try {
 		const trusted = await trustedTranscript(path);
 		const lines = trusted ? await tailLines(trusted) : null;
-		return lines ? summarize(lines, state) : null;
+		const detail = lines ? summarize(lines, state) : null;
+		// Waiting with no call left to allow and no words since (interrupted, a command of its own): merely idle.
+		return detail ?? (lines && state === "waiting" ? { text: "", asking: false } : null);
 	} catch {
 		return null; // gone, unreadable: the state alone still shows
 	}

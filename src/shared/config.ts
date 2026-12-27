@@ -372,6 +372,8 @@ export interface ClientBootstrap {
 	/** The home folder, to show a path as "~/..." before the server has named it (a restored tab's folder). */
 	home: string;
 	platform: string;
+	/** The shell a terminal starts when the settings name none. */
+	defaultShell: string;
 	ptyBackend: string;
 	smoke: boolean;
 }

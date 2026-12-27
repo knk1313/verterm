@@ -3524,7 +3524,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const under = () => rowOfText("bravo").nextElementSibling?.querySelector(".diff-note-text")?.textContent;
 			expect(rowOfText("zero") && under() === "ここを直してください", `after adding, the note under "bravo" is ${under()}`);
 			const count = () => one(".diff-note-count")!.textContent;
-			expect(count() === "メモ 1 件", `the bar says "${count()}"`);
+			expect(count() === "1", `the bar says "${count()}"`);
 			const second = add("charlie");
 			second.value = "消える行";
 			enter(second, { metaKey: true });
@@ -3535,19 +3535,19 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			add("delta").value = "書きかけ";
 			await shot("diff-notes");
 			one(".diff-note.editing textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-			expect(!one(".diff-note.editing") && count() === "メモ 2 件", "Esc did not cancel the box");
+			expect(!one(".diff-note.editing") && count() === "2", "Esc did not cancel the box");
 			closeFront();
 			expect(layout.views().includes(view), "a tab with unsent notes closed without asking");
 			if (isWindows) return "notes survive redraws and an open box; sending is not checked on Windows";
 			// A stand-in for an agent: it asks for bracketed paste, reports itself and reads.
 			agent = true;
-			terminal.send("printf '\\033[?2004h\\033]7777;verterm-agent;claude;waiting;\\007'; cat >/dev/null\r");
+			terminal.send("printf '\\033[?2004h\\033]7777;verterm-agent;claude;done;\\007'; cat >/dev/null\r");
 			await until("the agent reports", () => terminal.status?.agentState && terminal.status.process, 20_000);
 			layout.revealView(view);
 			one<HTMLButtonElement>(".diff-send")!.click();
 			await until("the notes reach the terminal", () => terminal.output().includes(`${name}:3`) && terminal.output().includes("消える行"), 10_000);
 			expect(layout.activeView === terminal, "the terminal is not in front after sending");
-			expect(count() === "" && !one(".diff-note"), "the notes stayed after sending");
+			expect(one(".diff-send")!.hidden && !one(".diff-note"), "the notes stayed after sending");
 			return "a note on a line survives redraws and a box being written, is listed when its line changes, warns on close, and is pasted into the agent's terminal";
 		} finally {
 			if (agent) terminal.send("\x03");
@@ -3787,6 +3787,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Every text of the group on screen reads at 4.5:1 or more on the row's own (translucent) fill, nothing thinned out.
 		// (Read after the redraw that follows: a row taken before it is no longer in the page, and has no colours.)
 		sidebar.render();
+		// The fill as it ends up, not on its way there. (The wait comes first: a status meanwhile draws the rows anew.)
+		await sleep(200);
 		const activeRow = document.querySelector<HTMLElement>(".group-row.active");
 		expect(activeRow, "the group on screen has no selected row");
 		const pixel = h("canvas", { width: "1", height: "1" }).getContext("2d", { willReadFrequently: true })!;
@@ -3798,8 +3800,6 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			}
 			return `#${[...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 		};
-		// The fill as it ends up, not on its way there.
-		await sleep(200);
 		const rowFill = [boot.config.theme.surface, getComputedStyle(activeRow!).backgroundColor];
 		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
 			.filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
@@ -4586,6 +4586,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await shot("conversation");
 			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
 			expect(document.activeElement === composer, "the keyboard is not in the composer");
+			// Not into the shell's prompt: until a command is seen in front, nothing is sent.
+			await until("the program is noticed", () => shell.status?.process);
 			composer.value = line({ type: "assistant", message: { content: [{ type: "text", text: "composer-smoke" }] } });
 			// The Enter of an IME conversion sends nothing.
 			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
@@ -4593,6 +4595,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
 			await until("the sent text reaches the shell and is read back", () => [...shell.el.querySelectorAll(".conversation-assistant")].some((each) => each.textContent?.trim() === "composer-smoke"));
 			expect(composer.value === "" && shell.screenText().includes("composer-smoke"), "the composer's text did not go to the terminal");
+			// Text for the agent goes into the box while the conversation covers the terminal, which is out of Tab's reach.
+			const composed = shell.compose("メモ");
+			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");
+			composer.value = "";
 			// A permission request: a card, and nothing is typed for the person.
 			shell.send("\x04");
 			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
@@ -5629,7 +5635,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const sidebarStyle = sidebarEl.style.width;
 		try {
 			// Right at the edge of what fits (the widths come from the stylesheet): 2px either side.
-			const fitsAll = document.getElementById("rail")!.offsetWidth + columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
+			const fitsAll = document.getElementById("rail")!.offsetWidth + columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columns.stageMin();
 			await resize(fitsAll + border.width + 2, 420);
 			expect(visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
 			await resize(fitsAll + border.width - 2, 420);
@@ -5637,8 +5643,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			results.push(`edge of ${fitsAll}px respected`);
 			// A width the person gave the sidebar outlives its being hidden for want of room.
 			sidebarEl.style.width = "300px";
+			// Room for either side column, not for both.
+			const middle = fitsAll - Math.round(columnMin("sidebar") / 2) - 1;
 			// [width, sidebar shown, file panel shown]
-			for (const [width, sidebar, panel] of [[760, true, true], [560, true, false], [440, false, false]] as const) {
+			for (const [width, sidebar, panel] of [[Math.max(760, fitsAll + 6), true, true], [middle, true, false], [440, false, false]] as const) {
 				await resize(width, 420);
 				await shot(`window-${width}`);
 				const problems = outside();
@@ -5647,14 +5655,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const panes = first.layout.el.getBoundingClientRect().width;
 				expect(panes >= 290, `at ${width}px the panes are only ${Math.round(panes)}px wide`);
 				results.push(`${width}px: ${[sidebar && "sidebar", panel && "file panel", `panes ${Math.round(panes)}px`].filter(Boolean).join(", ")}`);
-				if (width !== 560) continue;
+				if (width !== middle) continue;
 				// Closing the sidebar by hand makes room for the file panel; opening it again takes that back.
 				body.classList.add("sidebar-hidden");
 				await until("the file panel comes back when the sidebar is closed", () => visible("filepanel"), 3000);
 				body.classList.remove("sidebar-hidden");
 				await until("the file panel steps aside when the sidebar is opened", () => !visible("filepanel") && visible("sidebar"), 3000);
 				const squeezed = outside();
-				expect(squeezed.length === 0, `after closing and opening the sidebar at 560px: ${squeezed.join(", ")}`);
+				expect(squeezed.length === 0, `after closing and opening the sidebar at ${middle}px: ${squeezed.join(", ")}`);
 			}
 			// Hidden for want of room is not hidden by the person: the session remembers them shown, at their width.
 			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("filepanel"), "columns hidden for want of room would be saved as closed");
@@ -5666,6 +5674,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(visible("filepanel") && overlay.right <= window.innerWidth + 1 && overlay.left >= 0, `the file panel opened at 440px spans ${Math.round(overlay.left)}..${Math.round(overlay.right)}`);
 			expect(first.layout.el.getBoundingClientRect().width >= 290, "opening the file panel squeezed the panes");
 			await shot("window-overlay");
+			// A click on the panes puts it away for now; it is still the person's to have.
+			document.getElementById("stage")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			await until("the file panel steps aside when the panes are clicked", () => !visible("filepanel"), 3000);
+			expect(!columns.hiddenByUser("filepanel"), "the file panel put away by a click would be saved as closed");
+			body.classList.remove("filepanel-hidden");
+			await sleep(100);
 			body.classList.add("filepanel-hidden");
 			expect(columns.hiddenByUser("filepanel"), "the file panel the person closed would be saved as shown");
 			// Wide again: what stepped aside comes back; what the person closed stays closed.

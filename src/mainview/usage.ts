@@ -182,16 +182,26 @@ export interface UsagePanel {
  */
 export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage"], save: () => void): UsagePanel {
 	let report: UsageReport | null = null;
+	/** A window too short for the open panel and the group list above it. */
+	const short = matchMedia("(max-height: 700px)");
+	let openedShort = false;
 	const reload = iconButton(icons.refresh, "使用量を更新", () => void refresh(true));
 	const chevron = h("span.usage-chevron", { html: icons.chevron, "aria-hidden": "true" });
 	const toggle = h("button.usage-toggle", { "aria-controls": "usage", onClick: () => {
+		if (short.matches) {
+			// Folded for want of room, not by choice: opened (or folded again) for now, and not remembered.
+			openedShort = !openedShort;
+			draw();
+			return;
+		}
 		settings().collapsed = !settings().collapsed;
 		draw();
 		save();
 	} }, chevron, h("span.usage-title", null, "使用量"));
 	const head = h("div.usage-head", null, toggle, reload);
 	const draw = () => {
-		const { show, collapsed } = settings();
+		const { show } = settings();
+		const collapsed = short.matches ? !openedShort : settings().collapsed;
 		el.hidden = !show || !report || report.providers.length === 0;
 		if (el.hidden || !report) return;
 		const now = Date.now();
@@ -236,6 +246,10 @@ export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage
 		reload.classList.remove("busy");
 		draw();
 	};
+	short.addEventListener("change", () => {
+		openedShort = false;
+		draw();
+	});
 	setInterval(() => {
 		if (!document.hidden) void refresh();
 	}, REFRESH_MS);

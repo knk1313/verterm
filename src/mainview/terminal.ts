@@ -95,6 +95,8 @@ export interface TerminalTab extends TabView {
 	connected(): boolean;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
 	paste(text: string): void;
+	/** Put text into the conversation's box, if the tab shows its conversation; false: it shows the terminal. */
+	compose(text: string): boolean;
 	/** Whether the program asked for bracketed paste: without it, pasted line breaks submit. */
 	bracketedPaste(): boolean;
 	/** The text currently on screen, one line per row (for tests). */
@@ -346,7 +348,11 @@ export function createTerminalTab(
 		else if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
 	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
+	/** Something was typed that no Enter has sent yet, or a conversion is open (see ConversationHost.quiet). */
+	let halfTyped = false;
+	let converting = false;
 	const typeIn = (data: string) => {
+		halfTyped = !/[\r\x03]$/.test(data) && (halfTyped || /[^\x00-\x1f\x7f]/.test(data.replace(/\x1b\[[\d;?]*[A-Za-z~]/g, "")));
 		flushOutput();
 		term?.scrollToBottom();
 		send({ type: "input", data });
@@ -676,6 +682,9 @@ export function createTerminalTab(
 		{ onClose: () => input?.focus() },
 	);
 
+	el.addEventListener("compositionstart", () => (converting = true));
+	el.addEventListener("compositionend", () => (converting = false));
+
 	// The agent's conversation, laid over the terminal while chosen; the terminal runs on underneath.
 	const conversation = createConversationView({
 		host: el,
@@ -684,6 +693,12 @@ export function createTerminalTab(
 		send: (data) => typeIn(data),
 		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		auto: () => boot.config.conversation.auto,
+		quiet: () => !halfTyped && !converting,
+		cover(covered) {
+			// Out of reach of Tab and of the find bar's closing: what is typed must not go in unseen.
+			if (covered) finder.close();
+			host.inert = covered;
+		},
 		focused: () => paneFocused,
 		focusTerminal: () => input?.focus(),
 		openFile: async (file) => {
@@ -702,6 +717,7 @@ export function createTerminalTab(
 		finder,
 		find: () => (conversation.visible() ? conversation.find() : finder.open()),
 		toggleConversation: () => conversation.toggle(),
+		compose: (text) => conversation.compose(text),
 		status: null,
 		state: () => {
 			if (exited) return null;

@@ -25,7 +25,7 @@ import { approvalBar, specFromLayout } from "./folder-layout";
 import { PaneLayout, type PaneGitInfo, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
-import { contextMenu, copyText, toast } from "./overlay";
+import { copyText, menuUnder, toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -691,19 +691,26 @@ export class WorkspaceManager {
 		};
 		const paste = (terminal: TerminalTab) => {
 			if (!terminal.connected()) return void copy("ターミナルが終了しているので");
+			const show = () => {
+				sent();
+				this.reveal(workspace, terminal);
+				terminal.focus?.();
+			};
+			// Shown as a conversation: into its box, where it can be read before it is sent.
+			if (terminal.compose(text)) return show();
+			// A permission prompt has no field: it would swallow the text.
+			const state = terminal.status?.agentState;
+			if (state?.state === "waiting" && state.asking !== false) return void copy("エージェントが確認を待っているので");
 			// Its line breaks would submit it line by line.
 			if (!terminal.bracketedPaste()) return void copy("エージェントが貼り付けを受け付けない状態なので");
 			terminal.paste(text);
-			sent();
-			this.reveal(workspace, terminal);
-			terminal.focus?.();
+			show();
 		};
 		const agents = this.terminals(workspace).filter((terminal) => terminal.connected() && (terminal.status?.agent || terminal.status?.agentState));
 		if (agents.length === 0) return void copy("エージェントが動いているターミナルがないので");
 		if (agents.length === 1) return paste(agents[0]!);
-		const rect = at.getBoundingClientRect();
-		contextMenu(
-			new MouseEvent("contextmenu", { clientX: rect.left, clientY: rect.bottom }),
+		menuUnder(
+			at,
 			agents.map((terminal) => ({
 				label: `${agentTitle(terminal.status!.agent ?? terminal.status!.agentState!.agent)} · ${terminal.title} · ${this.groupOf(workspace, terminal)?.name ?? ""}`,
 				run: () => paste(terminal),
