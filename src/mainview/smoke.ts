@@ -4815,7 +4815,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			});
 			petChecked = `the pet got no file for Claude Code, done${python === "yes" ? " and perm, each pane in its own file," : " (perm and a second pane not checked: no python3)"} then end`;
 		} finally {
-			paneB.send("\x03exit\r");
+			// Apart: bash throws away what was typed in one go with Ctrl+C (zsh does not), and the pane would stay.
+			paneB.send("\x03");
+			await sleep(300);
+			paneB.send("exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
 		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}; ${petChecked}`;
@@ -4941,7 +4944,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Computed, so the echo of the typed line does not count as the output.
 		shell.send(isWindows ? 'Write-Host ("smoke-last-" + (6*7)); exit\r' : "echo smoke-last-$((6*7)); exit\r");
 		await sleep(1500);
-		expect(workspaces.terminals(workspace).length === 1, "the tab closed while the shell's last output was still held back");
+		const open = workspaces.terminals(workspace).length;
+		expect(open > 0, "the tab closed while the shell's last output was still held back");
+		expect(open === 1, `${open} terminals are open: an earlier check left one behind`);
 		// ...but the tab already knows the shell is gone: `verterm send` must not say its keys went anywhere.
 		expect(!shell.connected(), "a terminal whose shell has exited still counts as connected");
 		shell.holdOutput(false);
