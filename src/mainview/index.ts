@@ -62,6 +62,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomOut: "縮小",
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
+	toggleConversation: "会話の表示とターミナルを切り替える",
 	openSettings: "設定",
 	newTask: "作業ツリーで新しいタスク",
 };
@@ -178,6 +179,11 @@ async function main() {
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
 		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell }),
+		toggleConversation: () => {
+			const view = layout().activeView;
+			if (view?.toggleConversation) view.toggleConversation();
+			else toast("このタブには Claude Code の会話がありません");
+		},
 	};
 	// Hidden on Windows: the command it types is for a POSIX shell (see new-task.ts).
 	const noTask = boot.platform === "win32";

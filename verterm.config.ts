@@ -60,6 +60,10 @@ export default defineConfig({
 		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
 		compact: "bar",
 	},
+	conversation: {
+		// Claude Code を動かすと、ターミナルの上に会話を読みやすく描く。オフなら、切り替えたときだけ
+		auto: true,
+	},
 	statusBar: {
 		show: true,
 	},
@@ -111,6 +115,7 @@ export default defineConfig({
 		zoomOut: ["cmd+-"],
 		zoomReset: ["cmd+0"],
 		clearTerminal: ["cmd+k"],
+		toggleConversation: ["cmd+shift+j"],
 		openSettings: ["cmd+,"],
 	},
 });

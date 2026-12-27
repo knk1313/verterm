@@ -50,6 +50,8 @@ export interface TabView {
 	zoom?(direction: 1 | -1 | 0): void;
 	/** Clear the screen (terminals). */
 	clear?(): void;
+	/** Switch between the terminal and the agent's conversation (terminals). */
+	toggleConversation?(): void;
 	/** The settings were edited: pick up what can change while running. */
 	configChanged?(): void;
 	/** Whether this view is the active tab of the focused pane. */

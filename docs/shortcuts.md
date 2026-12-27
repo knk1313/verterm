@@ -34,6 +34,7 @@ cmux と同じ割り当てを基本にしています。設定画面の「キー
 | 最新の未読通知へ | ⌘⇧U | Ctrl+Shift+Alt+U |
 | ブラウザーを右に開く | ⌘⇧L | Ctrl+Shift+Alt+L |
 | ターミナルにフォーカス | ⌃` | Ctrl+` |
+| 会話の表示とターミナルを切り替える | ⌘⇧J | Ctrl+Shift+Alt+J（会話の表示は Windows では使えません） |
 | コマンドパレット（全操作を名前で実行） | ⌘⇧P | Ctrl+Shift+Alt+P |
 | 拡大 / 縮小 / 元に戻す | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | ターミナルの画面を消去 | ⌘K | Ctrl+Shift+K |

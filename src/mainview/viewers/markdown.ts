@@ -1,13 +1,12 @@
 // Markdown tab: rendered preview (with outline and find) or the editable source.
 
-import { h, iconButton, segments, textButton } from "../dom";
+import { h, iconButton, segments } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
-import { copyText } from "../overlay";
 import { baseName, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
-import { findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
+import { addCopyButtons, findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
 import { fileKey, type ViewerContext } from "./shared";
 
 export interface MarkdownTab extends TabView {
@@ -100,19 +99,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 			if (target === null) image.removeAttribute("src");
 			else image.src = ctx.files.fileUrl(target);
 		}
-		// Copy button on each code block.
-		for (const block of result.article.querySelectorAll<HTMLElement>("pre.hljs")) {
-			const button = textButton(
-				"コピー",
-				() => {
-					void copyText(block.querySelector("code")?.textContent ?? "");
-					button.textContent = "コピーしました";
-					setTimeout(() => (button.textContent = "コピー"), 1500);
-				},
-				{ className: "copy-code", attrs: { title: "コードをコピー" } },
-			);
-			block.append(button);
-		}
+		addCopyButtons(result.article);
 		result.article.addEventListener("click", onLinkClick);
 		preview.replaceChildren(result.article);
 		// Only now: a render that threw part-way is tried again next time.

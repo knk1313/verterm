@@ -25,6 +25,7 @@ import type {
 	KeepAwake,
 	ResourceUsage,
 } from "../shared/config";
+import type { ConversationPage } from "../shared/conversation";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
 import type { ControlReply, ControlRequest } from "../shared/control";
 import type { CompositionEnding } from "./terminal-input";
@@ -122,6 +123,9 @@ export const api = {
 	config: () => request<ClientBootstrap>("/api/config"),
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
+	/** What was added to the Claude Code conversation of a terminal (its pane id) since `after` of `session`. */
+	conversation: (pane: string, after: number, session: string | null) =>
+		request<ConversationPage>("/api/agent/conversation", { pane, after, ...(session ? { session } : {}) }),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
 	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
 	smokeScrollback: (tidy?: SessionState) =>

@@ -85,6 +85,10 @@ export interface VertermConfig {
 		/** The folded form: one line of short bars per service, or one pie per service in a row. */
 		compact: UsageCompactStyle;
 	};
+	conversation: {
+		/** Show a Claude Code session as a conversation as soon as one is known (off: only when switched to). */
+		auto: boolean;
+	};
 	statusBar: {
 		/** The bar under the window: keep awake, listening ports, CPU and memory of the terminals. */
 		show: boolean;
@@ -139,6 +143,7 @@ export type KeyAction =
 	| "zoomOut"
 	| "zoomReset"
 	| "clearTerminal"
+	| "toggleConversation"
 	| "openSettings"
 	| "newTask";
 
@@ -443,6 +448,8 @@ export interface TerminalStatus {
 	agentSession: AgentSession | null;
 	/** TCP ports that processes started from this terminal are listening on. */
 	ports: number[];
+	/** A Claude Code conversation is known here: the view may show it (GET /api/agent/conversation). */
+	conversation?: boolean;
 }
 
 /**

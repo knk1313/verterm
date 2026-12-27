@@ -10,7 +10,8 @@
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 import { type AgentState, type VertermConfig, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus, agentSession, sameJson } from "../shared/config";
-import { transcriptDetail } from "./agent-transcript";
+import type { Conversations } from "./agent-conversation";
+import { transcriptDetail, trustedTranscript } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import type { PetMirror } from "./pets";
@@ -70,6 +71,8 @@ interface Terminal {
 	agentStateAt: number;
 	/** This terminal's state file for the desktop pet (see pets.ts). */
 	petKey: string;
+	/** The transcript Claude Code's hook last named, being checked or kept for the conversation view. */
+	transcript: string | null;
 }
 
 /** How often to look at the shells while something is happening in a terminal. */
@@ -189,6 +192,8 @@ export function terminalSocketHandler(
 	pets: PetMirror | null = null,
 	/** Kept holding the terminals that have a running shell (for resources.ts). */
 	shells: Set<TerminalSocketData> = new Set(),
+	/** Where each terminal's transcript is kept for the conversation view (see agent-conversation.ts). */
+	conversations: Conversations | null = null,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -365,6 +370,36 @@ export function terminalSocketHandler(
 		}
 	};
 
+	const forgetConversation = (terminal: Terminal) => {
+		terminal.transcript = null;
+		const { pane } = terminal.socket.data;
+		if (pane) conversations?.forget(pane, terminal);
+		delete terminal.status.conversation;
+	};
+
+	/** Keep the transcript a report named for the conversation view, once it is one we read. */
+	const keepConversation = async (terminal: Terminal, transcript: string) => {
+		const { pane } = terminal.socket.data;
+		if (!pane || !conversations || terminal.transcript === transcript) return;
+		terminal.transcript = transcript;
+		let waited = 0;
+		// A new session's file may not be there yet when its first hook runs.
+		for (const at of TRANSCRIPT_READS_MS) {
+			await new Promise((resolve) => setTimeout(resolve, at - waited));
+			waited = at;
+			if (terminal.transcript !== transcript || terminal.socket.data.closed) return;
+			const trusted = await trustedTranscript(transcript).catch(() => null);
+			if (terminal.transcript !== transcript || terminal.socket.data.closed) return;
+			if (trusted) {
+				conversations.set(pane, terminal, trusted);
+				terminal.status.conversation = true;
+				pushStatus(terminal);
+				return;
+			}
+		}
+		terminal.transcript = null; // try again on the next report
+	};
+
 	const poll = async () => {
 		if (polling) return; // previous round still running
 		const now = Date.now();
@@ -401,6 +436,7 @@ export function terminalSocketHandler(
 					if (found.foreground === null && terminal.agentStateAt < pollStartedAt) {
 						terminal.status.agentState = null;
 						terminal.status.agentSession = null;
+						forgetConversation(terminal);
 					}
 					if (withPorts) terminal.status.ports = found.ports;
 				}
@@ -455,6 +491,7 @@ export function terminalSocketHandler(
 					sentStatus: "",
 					agentStateAt: 0,
 					petKey: pets?.key(socket.data.pane) ?? "",
+					transcript: null,
 				};
 				setCwd(terminal, socket.data.cwd);
 				track(terminal);
@@ -492,6 +529,9 @@ export function terminalSocketHandler(
 							// Not dropped on "exit": quitting verTerm ends the agent (SessionEnd) possibly before the layout
 							// is saved, and the conversation must still be there to resume. Back at the prompt drops it.
 							terminal.agentStateAt = Date.now();
+							// Claude Code's transcripts only: other agents' are not read.
+							if (!state || state.agent !== "claude") forgetConversation(terminal);
+							else if (event.transcript) void keepConversation(terminal, event.transcript);
 							pushStatus(terminal);
 							if (state && state.state !== "running" && event.transcript) void describeAgent(terminal, state, event.transcript);
 						} else {
@@ -511,6 +551,7 @@ export function terminalSocketHandler(
 					// Not after the socket closed (a closed tab, a reload): close() did both, and a newer tab of the
 					// same pane may hold the pet's key by now.
 					if (!socket.data.closed) {
+						forgetConversation(terminal);
 						pets?.end(terminal.petKey);
 						untrack(socket);
 						shells.delete(socket.data);
@@ -590,7 +631,10 @@ export function terminalSocketHandler(
 			socket.data.session?.kill();
 			shells.delete(socket.data);
 			const terminal = terminals.get(socket); // gone already when the shell exited first
-			if (terminal) pets?.end(terminal.petKey);
+			if (terminal) {
+				forgetConversation(terminal);
+				pets?.end(terminal.petKey);
+			}
 			untrack(socket);
 		},
 	};

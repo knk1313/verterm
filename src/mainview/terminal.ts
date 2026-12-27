@@ -10,6 +10,7 @@ import { Ghostty, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
+import { createConversationView } from "./conversation";
 import { bannerParts, h, iconButton } from "./dom";
 import { terminalKey } from "./keys";
 import { icons } from "./icons";
@@ -263,7 +264,7 @@ export function createTerminalTab(
 		if (!pendingResume || exited) return;
 		send({ type: "input", data: `${resumeCommand(pendingResume)}\r` });
 		dropResume();
-		input?.focus();
+		view.focus?.();
 	};
 	/** Output arrived since the text was last kept. */
 	let unsavedOutput = false;
@@ -553,6 +554,7 @@ export function createTerminalTab(
 				switch (message.type) {
 					case "status":
 						view.status = message.status;
+						conversation.update(message.status);
 						// An agent reports a conversation here (the one offered, resumed by hand, or another): nothing left to offer.
 						if (message.status.agentSession && pendingResume) dropResume();
 						if (boot.smoke) {
@@ -663,7 +665,7 @@ export function createTerminalTab(
 			refit();
 			renderer?.poke();
 		});
-		if (paneFocused) input.focus();
+		if (paneFocused) view.focus?.();
 	};
 
 	const finder = createTerminalFind(
@@ -674,6 +676,23 @@ export function createTerminalTab(
 		{ onClose: () => input?.focus() },
 	);
 
+	// The agent's conversation, laid over the terminal while chosen; the terminal runs on underneath.
+	const conversation = createConversationView({
+		host: el,
+		pane: scrollbackId,
+		paste: (text) => term?.paste(text),
+		send: (data) => typeIn(data),
+		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
+		auto: () => boot.config.conversation.auto,
+		focused: () => paneFocused,
+		focusTerminal: () => input?.focus(),
+		openFile: async (file) => {
+			const path = await hooks.resolvePath(view, file);
+			if (path) hooks.onOpenPath(view, path);
+			return path !== null;
+		},
+	});
+
 	const view: TerminalTab = {
 		kind: "terminal",
 		title,
@@ -681,7 +700,8 @@ export function createTerminalTab(
 		el,
 		whenReady,
 		finder,
-		find: () => finder.open(),
+		find: () => (conversation.visible() ? conversation.find() : finder.open()),
+		toggleConversation: () => conversation.toggle(),
 		status: null,
 		state: () => {
 			if (exited) return null;
@@ -776,6 +796,8 @@ export function createTerminalTab(
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
 		clear() {
+			// Not from the conversation view: what is typed there never reaches the terminal unasked.
+			if (conversation.visible()) return;
 			flushOutput();
 			term?.clear();
 			written++;
@@ -791,7 +813,9 @@ export function createTerminalTab(
 				host.replaceChildren(h("div.viewer-error", null, `ターミナルを初期化できません: ${error}`));
 			});
 		},
+		onHide: () => conversation.setOnScreen(false),
 		onShow() {
+			conversation.setOnScreen(true);
 			if (!started) {
 				view.startNow();
 			} else {
@@ -813,10 +837,12 @@ export function createTerminalTab(
 			}
 		},
 		focus() {
-			input?.focus();
+			if (conversation.visible()) conversation.focus();
+			else input?.focus();
 		},
 		dispose() {
 			disposed = true;
+			conversation.dispose();
 			cancelScheduledFlush();
 			pendingChunks = [];
 			pendingBytes = 0;

@@ -5,6 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
+import { parseConversation } from "../shared/conversation";
 import { readBeat } from "../shared/watchdog";
 import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
@@ -118,6 +119,8 @@ function pressEscape() {
 
 export async function runSmoke({ boot, workspaces, sidebar, columns, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
+	// The terminal checks report made-up agents and type into the terminal: a conversation must not come over it by itself.
+	boot.config.conversation.auto = false;
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
 	// How long to wait for the shell to answer in the terminal checks. Other builds and
@@ -4515,6 +4518,103 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await prompt();
 		}
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
+	});
+
+	await check("conversation", async () => {
+		expect(second, "no second workspace");
+		// The reading of transcript lines, on made-up ones.
+		const line = (entry: unknown) => JSON.stringify(entry);
+		const user = (content: unknown, extra: object = {}) => line({ type: "user", message: { content }, ...extra });
+		const items = parseConversation([
+			user("こんにちは<system-reminder>x</system-reminder>"),
+			user([{ type: "text", text: "<command-name>/clear</command-name> <command-message>clear</command-message> <command-args></command-args>" }]),
+			user("meta", { isMeta: true }),
+			user("subagent", { isSidechain: true }),
+			"{broken",
+			"null",
+			line({ type: "assistant", message: { content: [{ type: "thinking", thinking: "x" }, { type: "text", text: "はい" }, { type: "tool_use", id: "w", name: "Write", input: { file_path: "/a/b.md", content: "one\ntwo\n" } }] } }),
+			user([{ type: "tool_result", tool_use_id: "w", content: [{ type: "text", text: "y".repeat(30_000) }], is_error: true }]),
+			line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "e", content: "ok" }] }, toolUseResult: { structuredPatch: [{ oldStart: 3, newStart: 3, lines: ["-a", "+b"] }] } }),
+			line({ type: "system", content: "noise" }),
+		]);
+		const kinds = items.map((item) => item.kind).join(" ");
+		expect(kinds === "user user assistant tool result result", `parsed as ${kinds}`);
+		const [hello, command, , write, failed, patched] = items;
+		expect(hello?.kind === "user" && hello.text === "こんにちは" && command?.kind === "user" && command.text === "/clear", `the person's words: ${JSON.stringify([hello, command])}`);
+		expect(write?.kind === "tool" && write.summary === "b.md" && write.edit?.hunks[0]?.lines.join() === "+one,+two", `a Write: ${JSON.stringify(write)}`);
+		expect(failed?.kind === "result" && !failed.ok && failed.text.length < 21_000, "a long failed result was not marked and cut");
+		expect(patched?.kind === "result" && patched.hunks?.[0]?.oldStart === 3, `structuredPatch: ${JSON.stringify(patched)}`);
+		// The hook script is POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "parser only on Windows (the agent hook is a shell script)";
+
+		const { workspace } = second;
+		workspaces.switchTo(workspace);
+		const before = workspace.layout.activeView;
+		workspace.layout.newTerminal();
+		const shell = workspace.layout.activeView as TerminalTab;
+		const q = <T extends HTMLElement = HTMLElement>(selector: string) => shell.el.querySelector<T>(selector);
+		try {
+			await withTimeout(shell.whenReady, 30_000, "pty ready");
+			const report = (state: string, path: string) => `printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "${path}"`;
+			// Outside the projects folder, directly and through a link: nothing to show.
+			for (const path of ["$VERTERM_SMOKE_OUTSIDE", "$VERTERM_SMOKE_TRANSCRIPTS/link.jsonl"]) {
+				shell.send(`${report("done", path)}; sleep 4\r`);
+				await until("the state arrives", () => (shell.status?.agentState?.state === "done" ? true : null));
+				await sleep(1500);
+				const page = await api.conversation(shell.scrollbackId, 0, null);
+				expect(q(".conversation-switch")?.hidden && !shell.status?.conversation && page.session === null && page.items.length === 0, `a transcript outside the projects folder was offered (${path})`);
+				await until("back at the prompt", () => shell.status?.agentState === null, 12_000);
+			}
+			// `cat` stands in for the agent: what the composer sends is added to the transcript.
+			shell.send(`cp "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl" "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"; ${report("done", "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl")}; cat >> "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"\r`);
+			await until("the switch appears", () => q(".conversation-switch")?.hidden === false);
+			expect(q(".conversation")?.hidden, "the conversation is shown without being chosen");
+			shell.toggleConversation?.();
+			const prose = await until("the reply is drawn", () => q(".conversation-assistant h2"));
+			expect(prose.textContent === "調べます" && q(".conversation-bubble")?.textContent === "テストを流して", "the prompt and the reply are not shown");
+			expect(!q(".conversation-assistant img") && q(".conversation-assistant a")?.textContent === "画像: 図", "a remote image was not turned into a link");
+			const group = q<HTMLDetailsElement>(".conversation-tools");
+			expect(group && !group.open && group.querySelector("summary")?.textContent === "2件の操作", `the two calls are not folded: ${group?.textContent}`);
+			group.open = true;
+			const bash = q<HTMLDetailsElement>(".conversation-tool")!;
+			bash.open = true;
+			await until("the output shows", () => bash.querySelector(".conversation-io.output")?.textContent === "conversation-smoke-output");
+			group.open = false;
+			bash.open = false;
+			const edit = q(".conversation-edit");
+			expect(edit?.querySelector(".conversation-added")?.textContent === "+1" && edit.querySelector(".diff-row.add .diff-num:nth-child(2)")?.textContent === "7" && edit.querySelector(".diff-row.del .hljs-keyword"), `the edit is not a highlighted diff: ${edit?.innerHTML.slice(0, 300)}`);
+			await shot("conversation");
+			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
+			expect(document.activeElement === composer, "the keyboard is not in the composer");
+			composer.value = line({ type: "assistant", message: { content: [{ type: "text", text: "composer-smoke" }] } });
+			// The Enter of an IME conversion sends nothing.
+			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+			expect(composer.value !== "", "the Enter that confirms a conversion sent the message");
+			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+			await until("the sent text reaches the shell and is read back", () => [...shell.el.querySelectorAll(".conversation-assistant")].some((each) => each.textContent?.trim() === "composer-smoke"));
+			expect(composer.value === "" && shell.screenText().includes("composer-smoke"), "the composer's text did not go to the terminal");
+			// A permission request: a card, and nothing is typed for the person.
+			shell.send("\x04");
+			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
+			shell.send(`${report("waiting", "$VERTERM_SMOKE_TRANSCRIPTS/waiting.jsonl")}; sleep 8\r`);
+			await until("the switch comes back", () => q(".conversation-switch")?.hidden === false);
+			await until("the request is read", () => shell.status?.agentState?.asking);
+			shell.toggleConversation?.();
+			const ask = await until("the card shows", () => (q(".conversation-ask")?.hidden === false ? q(".conversation-ask") : null));
+			expect(ask.textContent?.includes("Bash(npm test)"), `the card says "${ask.textContent}"`);
+			composer.value = "yes";
+			q<HTMLButtonElement>(".conversation-send")!.click();
+			expect(composer.value === "yes", "a message was sent into a permission request");
+			composer.value = "";
+			ask.querySelector("button")!.click();
+			expect(q(".conversation")?.hidden, "the card's button did not show the terminal");
+			shell.send("\x03");
+			return "transcript lines parsed; outside the projects folder nothing is offered; prose, folded calls and a highlighted diff shown; the composer's text reached the shell and the file was read on; a permission request shows a card and takes no message";
+		} finally {
+			shell.send("\x03");
+			workspace.layout.closeView(shell);
+			if (before) workspace.layout.revealView(before);
+		}
 	});
 
 	await check("codex-state", async () => {

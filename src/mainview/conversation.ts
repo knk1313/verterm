@@ -1,0 +1,516 @@
+// A Claude Code conversation shown over its terminal: prose as Markdown, tool
+// calls folded, file edits as diffs, and a box to answer in. It reads the
+// session transcript through the server (GET /api/agent/conversation) and types
+// into the terminal underneath, which stays alive and sized.
+
+import type { AgentState, TerminalStatus } from "../shared/config";
+import type { ConversationItem, ConversationPage, DiffHunk } from "../shared/conversation";
+import { api } from "./api";
+import { h, iconButton, segments, textButton } from "./dom";
+import { createFindBar } from "./findbar";
+import { iconFor, icons } from "./icons";
+import { composing } from "./ime";
+import { toast } from "./overlay";
+import { sanitizePaste } from "./terminal-input";
+import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
+import { diffRow, languageOf } from "./viewers/diff";
+
+/** At most this many messages and tool calls are in the page; older ones come back on request. */
+const MAX_SHOWN = 400;
+const OLDER_STEP = 200;
+/** A longer diff is cut until asked for. */
+const MAX_EDIT_ROWS = 200;
+/** How often to look for more while the agent works, and otherwise. */
+const RUNNING_POLL_MS = 1000;
+const IDLE_POLL_MS = 5000;
+/** The Enter that submits goes this long after the pasted text, so it is not taken for part of the paste. */
+const SUBMIT_MS = 80;
+
+const VIEWS = [
+	{ value: "talk", label: "会話" },
+	{ value: "terminal", label: "ターミナル" },
+] as const;
+
+type ToolItem = Extract<ConversationItem, { kind: "tool" }>;
+type ResultItem = Extract<ConversationItem, { kind: "result" }>;
+interface Block {
+	item: Exclude<ConversationItem, ResultItem>;
+	result?: ResultItem;
+	/** Null once taken out of the page. */
+	el: HTMLElement | null;
+}
+
+export interface ConversationHost {
+	/** The terminal's element: the view and its switch go into it. */
+	host: HTMLElement;
+	pane: string;
+	paste(text: string): void;
+	send(data: string): void;
+	connected(): boolean;
+	/** Whether a conversation comes to the front by itself (the setting). */
+	auto(): boolean;
+	/** Whether this tab has the keyboard. */
+	focused(): boolean;
+	focusTerminal(): void;
+	/** Open a file the conversation names; false if it is not one of the workspace's. */
+	openFile(path: string): Promise<boolean>;
+}
+
+export interface ConversationView {
+	/** The conversation is what the tab shows (chosen, and one is known). */
+	visible(): boolean;
+	toggle(): void;
+	/** The terminal reported a new status. */
+	update(status: TerminalStatus): void;
+	/** The tab came on screen or left it: nothing is read while it is not there. */
+	setOnScreen(onScreen: boolean): void;
+	focus(): void;
+	find(): void;
+	dispose(): void;
+}
+
+function toolState(block: Block): string {
+	return block.result ? (block.result.ok ? "done" : "failed") : "running";
+}
+
+const STATE_NAMES: Record<string, string> = { running: "実行中", done: "完了", failed: "失敗" };
+
+/** The diff's lines as rows marked up like a diff tab's, highlighted by the file's extension. */
+function diffRows(hunks: DiffHunk[], file: string): HTMLElement[] {
+	const language = languageOf(file);
+	const rows: HTMLElement[] = [];
+	for (const hunk of hunks) {
+		// Lines are left out before it, unless it is the top of the file.
+		if (hunk.newStart > 1) rows.push(h("div.diff-row.hunk", null, h("span.diff-num"), h("span.diff-num"), h("span.diff-text", null, "⋯")));
+		let oldLine = hunk.oldStart;
+		let newLine = hunk.newStart;
+		for (const line of hunk.lines) {
+			if (line[0] === "\\") continue; // "\ No newline at end of file"
+			const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "ctx";
+			rows.push(diffRow(kind, oldLine, newLine, line.slice(1), language));
+			if (kind !== "add" && oldLine) oldLine++;
+			if (kind !== "del" && newLine) newLine++;
+		}
+	}
+	return rows;
+}
+
+export function createConversationView(host: ConversationHost): ConversationView {
+	let status: TerminalStatus | null = null;
+	let chosen = false;
+	/** The conversation was put in front by itself for this session (conversation.auto). */
+	let offered = false;
+	let onScreen = false;
+	let disposed = false;
+	let shown = false;
+
+	// What has been received of the session, and the part of it in the page: blocks[first..].
+	let blocks: Block[] = [];
+	let calls = new Map<string, Block>();
+	let first = 0;
+	let limit = MAX_SHOWN;
+	let session: string | null = null;
+	let cursor = 0;
+
+	const list = h("div.conversation-list");
+	const older = textButton("以前のやりとりを表示", () => showOlder(), { className: "conversation-older", attrs: { hidden: true } });
+	const cutNote = h("p.conversation-note", { hidden: true }, "長い会話のため、最初のほうは表示していません");
+	const scroll = h("div.conversation-scroll", null, h("div.conversation-column", null, cutNote, older, list));
+	const latest = textButton("最新へ", () => toEnd(), { className: "conversation-latest", attrs: { hidden: true } });
+	const askText = h("span.conversation-ask-text");
+	const ask = h(
+		"div.conversation-ask",
+		{ hidden: true, role: "status" },
+		h("span.conversation-ask-icon", { html: icons.warning }),
+		askText,
+		textButton("ターミナルで答える", () => choose(false)),
+	);
+	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "Claude Code へのメッセージ", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
+	const stop = iconButton(icons.stop, "止める（Esc を送る）", () => host.send("\x1b"), { className: "conversation-stop", attrs: { hidden: true } });
+	const submit = iconButton(icons.arrowUp, "送る（Enter）", () => void sendMessage(), { className: "conversation-send" });
+	const root = h(
+		"div.conversation",
+		{ hidden: true },
+		scroll,
+		latest,
+		h("div.conversation-foot", null, ask, h("div.conversation-composer", null, composer, stop, submit)),
+	);
+	const switcher = h("div.segmented.conversation-switch", { hidden: true, role: "group", "aria-label": "表示の切り替え" });
+	host.host.append(root, switcher);
+	const finder = createFindBar(root, () => list);
+
+	// ── following the end ──────────────────────────────
+
+	let following = true;
+	const atEnd = () => scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
+	const setFollowing = (value: boolean) => {
+		following = value;
+		latest.hidden = value;
+	};
+	const toEnd = () => {
+		setFollowing(true);
+		scroll.scrollTop = scroll.scrollHeight;
+	};
+	scroll.addEventListener("scroll", () => setFollowing(atEnd()), { passive: true });
+	// Something opened or closed by hand changes the height without scrolling.
+	list.addEventListener("toggle", () => shown && setFollowing(atEnd()), true);
+
+	// ── rendering ──────────────────────────────────────
+
+	const openFile = (path: string) => {
+		void host.openFile(path).then((opened) => {
+			if (!opened) toast("このワークスペースにないファイルは開けません");
+		});
+	};
+
+	const onLink = (event: MouseEvent, article: HTMLElement) => {
+		const anchor = (event.target as HTMLElement).closest("a");
+		if (!anchor) return;
+		event.preventDefault();
+		const href = anchor.getAttribute("href") ?? "";
+		if (/^https?:/i.test(href)) window.open(href);
+		else if (href.startsWith("#")) findAnchor(article, href.slice(1))?.scrollIntoView();
+		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(href.split(/[?#]/)[0]!);
+	};
+
+	const prose = (text: string): HTMLElement => {
+		const { article, settled } = renderMarkdown(text, { remoteImages: false });
+		addCopyButtons(article);
+		article.addEventListener("click", (event) => onLink(event, article));
+		// Diagrams are drawn later and make the message taller.
+		void settled.then(() => {
+			if (following && shown && article.querySelector(".mermaid-diagram")) toEnd();
+		});
+		return h("div.conversation-assistant", null, article);
+	};
+
+	/** The state shown at the right of a tool call, and its output once opened. */
+	const paintTool = (block: Block) => {
+		const el = block.el;
+		if (!el) return;
+		const state = toolState(block);
+		el.dataset.state = state;
+		el.querySelector(".conversation-tool-state")!.textContent = STATE_NAMES[state]!;
+		const item = block.item as ToolItem;
+		if (item.edit) {
+			const body = el.querySelector<HTMLElement>(".conversation-edit-body")!;
+			const rows = diffRows(block.result?.hunks ?? item.edit.hunks, item.edit.file);
+			const added = rows.filter((row) => row.classList.contains("add")).length;
+			const removed = rows.filter((row) => row.classList.contains("del")).length;
+			el.querySelector(".conversation-added")!.textContent = `+${added}`;
+			el.querySelector(".conversation-removed")!.textContent = `−${removed}`;
+			const table = h("div.diff", null, ...rows.slice(0, MAX_EDIT_ROWS));
+			const rest = rows.slice(MAX_EDIT_ROWS);
+			const all = rest.length
+				? textButton(`すべて表示（残り ${rest.length} 行）`, () => (table.append(...rest), all?.remove()), { className: "conversation-all" })
+				: null;
+			body.replaceChildren(table);
+			if (all) body.append(all);
+			if (state === "failed") body.append(h("pre.conversation-io", null, block.result!.text));
+			return;
+		}
+		const body = el.querySelector<HTMLElement>(".conversation-tool-body")!;
+		if (!(el as HTMLDetailsElement).open) return void body.replaceChildren();
+		body.replaceChildren(h("pre.conversation-io", null, item.input));
+		if (block.result?.text) body.append(h("pre.conversation-io.output", null, block.result.text));
+	};
+
+	/** A run of tool calls folds into "N件の操作"; a single one is shown as it is. */
+	const paintGroup = (group: HTMLDetailsElement) => {
+		const rows = [...group.querySelectorAll<HTMLElement>(".conversation-tool")];
+		const single = rows.length === 1;
+		group.classList.toggle("single", single);
+		if (single) group.open = true;
+		else if (!group.dataset.touched) group.open = false;
+		const running = rows.some((row) => row.dataset.state === "running");
+		const failed = rows.filter((row) => row.dataset.state === "failed").length;
+		group.querySelector("summary")!.textContent = `${rows.length}件の操作${running ? "（実行中）" : ""}${failed ? `・${failed}件失敗` : ""}`;
+	};
+
+	const append = (block: Block, container: HTMLElement) => {
+		const { item } = block;
+		if (item.kind === "user") block.el = h("div.conversation-user", null, h("div.conversation-bubble", null, item.text));
+		else if (item.kind === "note") block.el = h("p.conversation-note", null, item.text);
+		else if (item.kind === "assistant") block.el = prose(item.text);
+		else if (item.edit) {
+			const { file } = item.edit;
+			const cwd = status?.cwdPath;
+			const name = cwd && file.startsWith(`${cwd}/`) ? file.slice(cwd.length + 1) : file;
+			block.el = h(
+				"section.conversation-edit",
+				null,
+				h(
+					"header.conversation-edit-head",
+					null,
+					h("span.conversation-icon", { html: iconFor(file) }),
+					h("button.conversation-file", { title: file, onClick: () => openFile(file) }, name),
+					h("span.conversation-added"),
+					h("span.conversation-removed"),
+					h("span.conversation-tool-state"),
+				),
+				h("div.conversation-edit-body"),
+			);
+		} else {
+			const icon = item.name === "Bash" ? icons.terminal : item.name === "Read" ? icons.file : /^(Grep|Glob|WebSearch)$/.test(item.name) ? icons.search : /^Web/.test(item.name) ? icons.globe : icons.bolt;
+			const row = h(
+				"details.conversation-tool",
+				null,
+				h(
+					"summary",
+					null,
+					h("span.conversation-icon", { html: icon }),
+					h("span.conversation-tool-name", null, item.name),
+					h("span.conversation-tool-summary", null, item.summary),
+					h("span.conversation-tool-state"),
+				),
+				h("div.conversation-tool-body"),
+			);
+			// Input and output are put in when first opened: a long session has hundreds of these.
+			row.addEventListener("toggle", () => paintTool(block));
+			block.el = row;
+			let group = container.lastElementChild as HTMLDetailsElement | null;
+			if (!group?.classList.contains("conversation-tools")) {
+				group = h("details.conversation-tools", null, h("summary"), h("div.conversation-tools-body"));
+				const made = group;
+				group.firstElementChild!.addEventListener("click", () => (made.dataset.touched = "true"));
+				container.append(group);
+			}
+			group.lastElementChild!.append(row);
+			paintTool(block);
+			paintGroup(group);
+			return;
+		}
+		container.append(block.el);
+		if (item.kind === "tool") paintTool(block);
+	};
+
+	/** Take the oldest ones out of the page once there are too many. */
+	const trim = () => {
+		while (blocks.length - first > limit) {
+			const block = blocks[first++]!;
+			const group = block.el?.closest<HTMLDetailsElement>(".conversation-tools");
+			block.el?.remove();
+			block.el = null;
+			if (group?.querySelector(".conversation-tool")) paintGroup(group);
+			else group?.remove();
+		}
+		older.hidden = first === 0;
+	};
+
+	const showOlder = () => {
+		const from = Math.max(0, first - OLDER_STEP);
+		const earlier = h("div");
+		for (const block of blocks.slice(from, first)) append(block, earlier);
+		const height = scroll.scrollHeight;
+		list.prepend(...earlier.childNodes);
+		limit += first - from;
+		first = from;
+		older.hidden = first === 0;
+		scroll.scrollTop += scroll.scrollHeight - height;
+	};
+
+	const clear = () => {
+		blocks = [];
+		calls = new Map();
+		first = 0;
+		limit = MAX_SHOWN;
+		list.replaceChildren();
+		older.hidden = true;
+		cutNote.hidden = true;
+		setFollowing(true);
+	};
+
+	const apply = (page: ConversationPage) => {
+		if (page.reset) clear();
+		session = page.session;
+		cursor = page.cursor;
+		if (page.truncated) cutNote.hidden = false;
+		if (page.items.length === 0) return;
+		const before = blocks.length;
+		const answered: Block[] = [];
+		for (const item of page.items) {
+			if (item.kind === "result") {
+				const call = calls.get(item.id);
+				if (!call) continue; // asked for before the part that was read
+				call.result = item;
+				answered.push(call);
+				continue;
+			}
+			const block: Block = { item, el: null };
+			blocks.push(block);
+			if (item.kind === "tool") calls.set(item.id, block);
+		}
+		// Not while the person reads further up: what they read would move. Before
+		// appending, so that of a long first read only what stays is drawn.
+		if (following) trim();
+		for (const block of blocks.slice(Math.max(first, before))) append(block, list);
+		for (const call of answered) {
+			paintTool(call);
+			const group = call.el?.closest<HTMLDetailsElement>(".conversation-tools");
+			if (group) paintGroup(group);
+		}
+		if (following) toEnd();
+	};
+
+	// ── reading ────────────────────────────────────────
+
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	let reading = false;
+	let again = false;
+
+	const schedule = (delay: number) => {
+		if (timer !== null) clearTimeout(timer);
+		timer = shown && onScreen && !disposed ? setTimeout(() => void read(), delay) : null;
+	};
+
+	const read = async () => {
+		if (reading) {
+			again = true;
+			return;
+		}
+		reading = true;
+		again = false;
+		let more = false;
+		try {
+			if (!document.hidden) {
+				const page = await api.conversation(host.pane, cursor, session);
+				if (disposed) return;
+				apply(page);
+				more = page.more === true;
+			}
+		} catch {
+			// The server is busy or gone: the next turn tries again.
+		} finally {
+			reading = false;
+		}
+		schedule(more || again ? 0 : status?.agentState?.state === "running" ? RUNNING_POLL_MS : IDLE_POLL_MS);
+	};
+
+	// ── answering ──────────────────────────────────────
+
+	const resize = () => {
+		composer.style.height = "auto";
+		composer.style.height = `${composer.scrollHeight}px`;
+		if (following) toEnd();
+	};
+	/** Waiting, and not known to be merely idle: a permission prompt may be up, where Enter would answer it. */
+	const asking = (state: AgentState | null | undefined) => state?.state === "waiting" && state.asking !== false;
+	let sending = false;
+	let warned = 0;
+
+	const sendMessage = async () => {
+		const text = sanitizePaste(composer.value.replace(/\r\n?/g, "\n"));
+		if (!text.trim() || sending) return;
+		if (!host.connected()) return toast("ターミナルにつながっていないため送れません", "error");
+		if (asking(status?.agentState)) return toast("Claude Code が確認を待っています。ターミナルで答えてから送ってください");
+		// The hook may report a permission prompt seconds after it appears: while a
+		// tool has not answered, ask for a second Enter before typing into it.
+		if (status?.agentState?.state === "running" && blocks.slice(first).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
+			warned = Date.now();
+			return toast("ツールの実行中です。ターミナルに確認が出ていなければ、もう一度送ってください");
+		}
+		warned = 0;
+		sending = true;
+		host.paste(text);
+		composer.value = "";
+		resize();
+		toEnd();
+		await new Promise((resolve) => setTimeout(resolve, SUBMIT_MS));
+		if (!disposed) host.send("\r");
+		sending = false;
+		schedule(RUNNING_POLL_MS / 2);
+	};
+
+	composer.addEventListener("input", resize);
+	composer.addEventListener("keydown", (event) => {
+		// The Enter that confirms an IME conversion must not send (see ime.ts).
+		if (composing(event) || event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+		event.preventDefault();
+		void sendMessage();
+	});
+
+	// ── showing ────────────────────────────────────────
+
+	const draw = () => {
+		const known = status?.conversation === true;
+		if (!known) {
+			chosen = false;
+			offered = false;
+		} else if (!offered) {
+			// Once per session: after that, the tab keeps what the person chose.
+			offered = true;
+			chosen ||= host.auto();
+		}
+		switcher.hidden = !known;
+		const view = chosen ? "talk" : "terminal";
+		// Redrawn only when it changed: a status comes with every line the agent prints, and a button
+		// replaced between the press and the release of a click never gets the click.
+		if (switcher.dataset.view !== view) {
+			switcher.dataset.view = view;
+			switcher.replaceChildren(...segments(VIEWS, view, (next) => choose(next === "talk"), (each) => ({ "aria-pressed": String(each === view) })));
+		}
+		const state = status?.agentState;
+		stop.hidden = state?.state !== "running";
+		const hid = ask.hidden;
+		ask.hidden = !asking(state);
+		if (!ask.hidden) askText.textContent = (state!.asking && state!.detail) || "Claude Code が入力を待っています";
+		// The card takes height from the conversation: keep its end in sight.
+		if (shown && hid !== ask.hidden && following) toEnd();
+		if (chosen === shown) return;
+		shown = chosen;
+		const hadKeyboard = root.contains(document.activeElement);
+		root.hidden = !shown;
+		if (shown) {
+			if (following) toEnd();
+			schedule(0);
+			// It came by itself while the person was typing in the terminal under it.
+			if (host.focused()) composer.focus({ preventScroll: true });
+		} else {
+			finder.close();
+			schedule(0); // stops the reading
+			if (hadKeyboard && host.focused()) host.focusTerminal();
+		}
+	};
+
+	const choose = (talk: boolean) => {
+		chosen = talk;
+		draw();
+		if (shown) composer.focus();
+		else host.focusTerminal();
+	};
+
+	// A click that selects nothing gives the keyboard back to the box.
+	scroll.addEventListener("click", (event) => {
+		if (window.getSelection()?.isCollapsed && !(event.target as HTMLElement).closest("button, a, summary, input")) composer.focus({ preventScroll: true });
+	});
+
+	let lastState = "";
+	return {
+		visible: () => shown,
+		toggle() {
+			if (status?.conversation) choose(!chosen);
+			else toast("このタブには Claude Code の会話がありません");
+		},
+		update(next) {
+			status = next;
+			const state = JSON.stringify(next.agentState);
+			draw();
+			if (state === lastState) return;
+			lastState = state;
+			if (shown) schedule(0);
+		},
+		setOnScreen(value) {
+			if (onScreen === value) return;
+			onScreen = value;
+			if (value && shown && following) toEnd();
+			schedule(0);
+		},
+		focus: () => composer.focus({ preventScroll: true }),
+		find: () => finder.open(),
+		dispose() {
+			disposed = true;
+			if (timer !== null) clearTimeout(timer);
+			finder.close();
+		},
+	};
+}

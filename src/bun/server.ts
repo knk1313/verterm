@@ -21,6 +21,7 @@ import type {
 	SmokeReport,
 	LayoutState,
 } from "../shared/config";
+import { Conversations, readConversation } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
 import { expectedBackend } from "./pty";
@@ -182,6 +183,7 @@ export function startServer(options: ServerOptions) {
 	const firstRoot = roots.add(options.root);
 	// Each folder's own layout and commands (smoke runs: the user's own files and approvals stay in memory).
 	const folderLayouts = folderLayoutStore(options.smoke);
+	const conversations = new Conversations();
 
 	const awake = keepAwake(options.demo);
 	const shells = new Set<TerminalSocketData>();
@@ -310,6 +312,14 @@ export function startServer(options: ServerOptions) {
 				} catch (error) {
 					return fail(400, fsErrorMessage(error));
 				}
+			}
+
+			case "/api/agent/conversation": {
+				// The terminal is named, never a file: the transcript is the one its own hook reported.
+				const pane = query.get("pane") ?? "";
+				if (!PANE_ID.test(pane)) return fail(400, "bad pane");
+				const after = Number(query.get("after") ?? 0);
+				return json(await readConversation(conversations.path(pane), Number.isSafeInteger(after) && after > 0 ? after : 0, query.get("session")));
 			}
 
 			case "/api/git/status": {
@@ -676,7 +686,7 @@ export function startServer(options: ServerOptions) {
 				...(pane ? { VERTERM_PANE_ID: pane } : {}),
 				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
 			};
-		}, options.pets, shells),
+		}, options.pets, shells, conversations),
 	});
 
 	controlPort = server.port ?? 0;
