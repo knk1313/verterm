@@ -134,6 +134,8 @@ button { font: inherit; color: inherit; }
 /* ── Shared controls ──────────────────────────────── */
 /* padding: 0 — WebKit gives buttons side padding that leaves less room than the 14px icon, pushing it off centre. */
 input, input::placeholder { text-overflow: ellipsis; }
+/* WebKit draws it nearly as bright as text typed. */
+::placeholder { color: var(--text-muted); opacity: 1; }
 .icon-btn { display: grid; place-items: center; width: var(--control-height); height: var(--control-height); flex: none; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.12s, color 0.12s; }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
 /* A button with words (dom.ts, textButton); .primary: the one a panel is there for. */
