@@ -2538,6 +2538,41 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return "CRLF and the byte order mark survive a save; an unreadable encoding is warned about";
 	});
 
+	await check("edit-reload", async () => {
+		// A file open in the editor and rewritten by something else (an agent) stays at the line being
+		// read, with the cursor and the selection on the same text: it used to jump to the top.
+		const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1}`);
+		await files.writeNew("smoke-long.txt", new Blob([`${lines.join("\n")}\n`]));
+		try {
+			const view = await open("smoke-long.txt");
+			view.goToLine?.(200, 0, 4); // selects "line"
+			const scroller = view.el.querySelector<HTMLElement>(".cm-scroller")!;
+			/** The first line whose top is in view. */
+			const topLine = () => [...scroller.querySelectorAll<HTMLElement>(".cm-line")].find((el) => el.getBoundingClientRect().top >= scroller.getBoundingClientRect().top)?.textContent;
+			const cursorLine = () => scroller.querySelector(".cm-line.cm-activeLine")?.textContent;
+			await until("line 200 on screen", () => scroller.scrollTop > 0 && cursorLine() === "line 200", 5000);
+			await sleep(300);
+			const [read, height] = [topLine(), scroller.scrollHeight];
+			expect(read && read !== "line 1", `the view is at "${read}" after going to line 200`);
+			// 30 lines more at the start, one less, and one changed at the end.
+			const rewritten = [...Array.from({ length: 30 }, (_, index) => `new ${index + 1}`), ...lines.toSpliced(9, 1).map((line) => (line === "line 390" ? "line 390 changed" : line))];
+			await files.writeText("smoke-long.txt", `${rewritten.join("\n")}\n`);
+			await view.reload?.();
+			await until("the longer file laid out", () => scroller.scrollHeight > height, 5000);
+			await until("the view back at the same line", () => topLine() === read, 5000).catch(() => {});
+			expect(topLine() === read, `the view went from "${read}" to "${topLine()}" when the file was rewritten`);
+			expect(cursorLine() === "line 200", `the cursor went from "line 200" to "${cursorLine()}"`);
+			expect(view.dirty !== true, "a file read again from disk is marked unsaved");
+			// All of the change arrived, not only what is on screen.
+			view.goToLine?.(419);
+			await until("the last change", () => cursorLine() === "line 390 changed", 5000);
+			closeFront();
+			return `the view stayed at "${read}" and the cursor at line 200 while the file was rewritten around them`;
+		} finally {
+			await files.fs({ op: "trash", path: "smoke-long.txt" }).catch(() => {});
+		}
+	});
+
 	await check("file-ops", async () => {
 		const explorer = first.explorer;
 		expect(await explorer.apply({ op: "create-dir", path: "smoke-dir" }), "create folder failed");
