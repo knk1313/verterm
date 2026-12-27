@@ -157,15 +157,16 @@ export async function gitDiff(root: string, path: string): Promise<string> {
 	if (full === root || !isInside(root, full)) return "";
 	const tracked = await runGit(root, ["ls-files", "--error-unmatch", "--", path]);
 	const hasHead = (await runGit(root, ["rev-parse", "--verify", "-q", "HEAD"])).ok;
-	if (tracked.ok && hasHead) {
-		return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "HEAD", "--", path], MAX_DIFF_BYTES));
-	}
+	const againstHead = async () => diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "HEAD", "--", path], MAX_DIFF_BYTES));
+	if (tracked.ok && hasHead) return againstHead();
 	if (tracked.ok) {
 		// Repository without commits: compare against the empty tree via the index.
 		return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, NO_SUBMODULE_FILES, "--cached", "--", path], MAX_DIFF_BYTES));
 	}
 	const real = await realpath(full).catch(() => null);
-	if (real === null || !isInside(root, real)) return "";
+	// Taken out of the index and off the disk (`git rm`): only HEAD still has it, and the diff is its removal.
+	if (real === null) return hasHead ? againstHead() : "";
+	if (!isInside(root, real)) return "";
 	// --no-index exits 1 when the files differ; that is the expected case here.
 	return diffText(await runGit(root, ["diff", "--no-color", ...NO_DIFF_PROGRAMS, "--no-index", "--", NULL_DEVICE, path], MAX_DIFF_BYTES));
 }

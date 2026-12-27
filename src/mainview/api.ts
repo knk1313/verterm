@@ -124,6 +124,8 @@ export const api = {
 	smokeCodexUsage: () => request<{ provider: UsageProvider; at: number }>("/api/smoke/codex-usage", {}, post()),
 	/** Smoke runs only: a change in the app (`before` -> `edited`, differences from the defaults) saved over a config.json holding `onDisk`, in a scratch folder. */
 	smokeConfigFile: (onDisk: string, before: unknown, edited: unknown) => request<{ saved: unknown; files: number }>("/api/smoke/config-file", {}, post({ onDisk, before, edited })),
+	/** Smoke runs only: the changes listed, and their diffs, after `git rm gone.txt` in a scratch repository (`never`: of a file it never had). */
+	smokeGitRemoved: () => request<{ files: GitStatus["files"]; diff: string; never: string }>("/api/smoke/git-removed", {}, post()),
 	/** Antigravity's usage parsed from a sample `agy usage --json` payload (src/bun/usage/antigravity.ts). */
 	smokeAntigravityUsage: () => request<{ provider: UsageProvider }>("/api/smoke/antigravity-usage", {}, post()),
 	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
