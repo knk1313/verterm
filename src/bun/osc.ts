@@ -9,7 +9,7 @@
 //   OSC 9 ; 9 ; <path>                  working directory (Windows Terminal style)
 //   OSC 7777 ; verterm-agent ; <agent> ; <state> [; <transcript>]
 //                                       an agent's hook reporting its state
-//                                       (running / waiting / done / exit; verTerm's own),
+//                                       (start / running / waiting / done / exit; verTerm's own),
 //                                       with the session transcript's path when the hook knows it
 //   OSC 7777 ; verterm-session ; <agent> ; <id>
 //                                       the agent's session id, from the same hook (to resume it
@@ -20,7 +20,7 @@ import { AGENT_SESSION_ID } from "../shared/config";
 export type OscEvent =
 	| { type: "notify"; title: string; body: string }
 	| { type: "cwd"; path: string }
-	| { type: "agent"; agent: string; state: "running" | "waiting" | "done" | "exit"; transcript?: string }
+	| { type: "agent"; agent: string; state: "start" | "running" | "waiting" | "done" | "exit"; transcript?: string }
 	| { type: "session"; agent: string; id: string };
 
 const ESC = 0x1b;
@@ -62,7 +62,7 @@ function interpret(payload: string): OscEvent | null {
 		if (!/^[\w.-]{1,24}$/.test(agent)) return null;
 		if (kind === SESSION_MARKER) return path.length === 0 && AGENT_SESSION_ID.test(state) ? { type: "session", agent, id: state } : null;
 		if (kind !== AGENT_MARKER) return null;
-		if (state !== "running" && state !== "waiting" && state !== "done" && state !== "exit") return null;
+		if (state !== "start" && state !== "running" && state !== "waiting" && state !== "done" && state !== "exit") return null;
 		// Only a path is taken here; agent-transcript.ts decides whether to read it.
 		// POSIX paths only: the hook script that sends one is not installed on Windows.
 		const transcript = path.join(";");

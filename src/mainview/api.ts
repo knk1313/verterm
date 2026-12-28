@@ -166,6 +166,9 @@ export const api = {
 	/** Smoke runs only: register over Claude Code settings (in memory) that run copies of the scripts left elsewhere. */
 	smokeStaleRegistrations: () =>
 		request<{
+			reportsBefore: boolean;
+			earlierRegistered: boolean;
+			earlierReports: boolean;
 			hooksBefore: boolean;
 			hooksAfter: boolean;
 			hooks: { hooks: Record<string, { hooks?: { command?: string }[] }[]> };

@@ -9,9 +9,9 @@
 // directory, foreground command, agent, ports) and pushes it as "status".
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
-import { type AgentState, type VertermConfig, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus, agentSession, sameJson } from "../shared/config";
+import { type AgentState, type VertermConfig, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus, AGENT_SESSION_ID, agentSession, sameJson } from "../shared/config";
 import type { Conversations } from "./agent-conversation";
-import { transcriptDetail, trustedTranscript } from "./agent-transcript";
+import { transcriptDetail, transcriptOf, trustedTranscript } from "./agent-transcript";
 import { Utf8Chunker, utf8Locale } from "./locale";
 import { OscScanner } from "./osc";
 import type { PetMirror } from "./pets";
@@ -88,6 +88,8 @@ const IDLE_AFTER_MS = 8000;
 const PORTS_MS = 10_000;
 /** A foreground command counts as busy for this long after its last output. */
 const BUSY_WINDOW_MS = 2500;
+/** A typed `claude --resume` may take this long until Claude Code is seen running. */
+const RESUME_WAIT_MS = 30_000;
 /**
  * When to read an agent's transcript after its hook reports (ms after the report;
  * see describeAgent): the hook can run a moment before the agent's last words
@@ -194,6 +196,8 @@ export function terminalSocketHandler(
 	shells: Set<TerminalSocketData> = new Set(),
 	/** Where each terminal's transcript is kept for the conversation view (see agent-conversation.ts). */
 	conversations: Conversations | null = null,
+	/** Whether Claude Code tells us, through our hooks, what it does. */
+	hooked: () => Promise<boolean> = async () => false,
 ): WebSocketHandler<TerminalSocketData> {
 	const terminals = new Map<Socket, Terminal>();
 	let timer: ReturnType<typeof setInterval> | null = null;
@@ -400,6 +404,23 @@ export function terminalSocketHandler(
 		terminal.transcript = null; // try again on the next report
 	};
 
+	/**
+	 * verTerm itself typed the command that resumes Claude Code's session `id`: its conversation is known
+	 * once Claude Code runs, also where its settings do not have our SessionStart hook yet. Not without
+	 * our other hooks: nothing would say when it asks for a permission, or that /clear ended it.
+	 */
+	const awaitResumed = async (terminal: Terminal, id: string) => {
+		const since = Date.now();
+		while (Date.now() - since < RESUME_WAIT_MS) {
+			await Bun.sleep(1000);
+			if (terminal.socket.data.closed || terminal.transcript) return;
+			if (terminal.status.agent !== "claude" || terminal.status.process === null) continue;
+			const path = (await hooked()) ? await transcriptOf(id) : null;
+			if (path && !terminal.transcript && !terminal.socket.data.closed) void keepConversation(terminal, path);
+			return;
+		}
+	};
+
 	const poll = async () => {
 		if (polling) return; // previous round still running
 		const now = Date.now();
@@ -518,6 +539,12 @@ export function terminalSocketHandler(
 								pushStatus(terminal);
 							}
 						} else if (event.type === "agent") {
+							if (event.state === "start") {
+								// A session opened or resumed, before anything is sent to it: only its conversation is news.
+								terminal.agentStateAt = Date.now();
+								if (event.agent === "claude" && event.transcript) void keepConversation(terminal, event.transcript);
+								continue;
+							}
 							const previous = terminal.status.agentState;
 							const state: AgentState | null = event.state === "exit" ? null : { agent: event.agent, state: event.state, since: Date.now() };
 							// The same state again: keep its line until the new read replaces it, instead of blinking.
@@ -599,6 +626,9 @@ export function terminalSocketHandler(
 				lastActivityAt = Date.now();
 				if (parsed.data.includes("\x03") && session.interruptDiscardsOutput()) discardWaitingOutput(socket);
 				session.write(parsed.data);
+			} else if (parsed.type === "resuming" && typeof parsed.id === "string" && AGENT_SESSION_ID.test(parsed.id)) {
+				const terminal = terminals.get(socket);
+				if (terminal) void awaitResumed(terminal, parsed.id);
 			} else if (parsed.type === "ack") {
 				const bytes = Number(parsed.bytes);
 				if (Number.isFinite(bytes) && bytes > 0) socket.data.unackedBytes = Math.max(0, socket.data.unackedBytes - bytes);
