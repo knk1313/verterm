@@ -71,7 +71,7 @@ export function setupStatusbar(el: HTMLElement, manager: WorkspaceManager, show:
 			label: `:${port} — ${workspace.root.name}`,
 			run: () => manager.openBrowser(manager.current, `http://localhost:${port}`),
 		}));
-		contextMenu(event, items.length ? items : [{ label: "待ち受けているポートはありません", disabled: true, run: () => {} }], ports.button);
+		contextMenu(event, items.length ? items : [{ label: "ポートはありません", disabled: true, run: () => {} }], ports.button);
 	});
 
 	// ── Resources ──
@@ -85,7 +85,7 @@ export function setupStatusbar(el: HTMLElement, manager: WorkspaceManager, show:
 			}
 		}
 		rows.sort((a, b) => b.cost.memory - a.cost.memory);
-		contextMenu(event, rows.length ? rows.map((row) => row.menu) : [{ label: "計測中のターミナルはありません", disabled: true, run: () => {} }], resources.button);
+		contextMenu(event, rows.length ? rows.map((row) => row.menu) : [{ label: "ターミナルはありません", disabled: true, run: () => {} }], resources.button);
 	});
 	const terminalLabel = (workspace: Workspace, view: TerminalTab, cost: Resources) => {
 		const status = view.status;

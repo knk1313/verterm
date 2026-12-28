@@ -2,7 +2,7 @@
 // `git worktree add` (and the agent) into a terminal of a new group, so the
 // person sees what runs and its errors. The app itself writes nothing.
 
-import type { GitIssue, GitWorktreeInfo, RootInfo } from "../shared/config";
+import type { GitIssue, GitWorktreeInfo } from "../shared/config";
 import { shellQuote } from "../shared/shell-quote";
 import { shortenHome } from "../shared/tilde";
 import { api } from "./api";
@@ -81,7 +81,7 @@ export async function newTask(manager: WorkspaceManager, host: { platform: strin
 	if (closeDialog) return closeDialog();
 	// The command is for a POSIX shell or fish (PowerShell 5.1 has no "&&", and quotes otherwise).
 	if (host.platform === "win32" || !/(^|\/)((ba|z|da|k)?sh|fish)$/.test(host.shell)) {
-		toast("このシェルでは、作業ツリーのタスクは使えません");
+		toast("このシェルでは使えません");
 		return;
 	}
 	if (opening) return;
@@ -91,10 +91,10 @@ export async function newTask(manager: WorkspaceManager, host: { platform: strin
 	try {
 		const { info } = await files.gitWorktrees();
 		if (!info) {
-			toast("git リポジトリの中で使ってください");
+			toast("git リポジトリではありません");
 			return;
 		}
-		showDialog(info, workspace.root, host.home, () => files.gitIssues(), (command, branch) => {
+		showDialog(info, host.home, () => files.gitIssues(), (command, branch) => {
 			if (!manager.list.includes(workspace)) return;
 			manager.switchTo(workspace);
 			const group = manager.newGroup(workspace);
@@ -111,7 +111,6 @@ export async function newTask(manager: WorkspaceManager, host: { platform: strin
 
 function showDialog(
 	info: GitWorktreeInfo,
-	root: RootInfo,
 	home: string,
 	loadIssues: () => ReturnType<ReturnType<typeof api.forRoot>["gitIssues"]>,
 	create: (command: string, branch: string) => void,
@@ -138,12 +137,14 @@ function showDialog(
 		submit.disabled = !!error;
 		base.disabled = exists;
 		prompt.disabled = agent.value === "none";
-		const note = name && error ? error : exists ? "このブランチは既にあります。そのブランチで作業ツリーを作ります" : "";
-		if (problem.textContent !== note) problem.textContent = note;
-		folder.textContent = name && !error ? `作るフォルダー: ${shortenHome(taskFolder(info.main, name), home)}` : "";
+		const note = name && error ? error : exists ? "既にあるブランチを使います" : "";
+		if (problem.textContent !== note) problem.textContent = problem.title = note;
+		folder.textContent = name && !error ? shortenHome(taskFolder(info.main, name), home) : "";
+		folder.title = folder.textContent;
+		folder.hidden = !!note;
 	};
 
-	const filter = h("input.field.settings-input.task-filter", { type: "text", placeholder: "Issue を絞り込む", spellcheck: "false", "aria-label": "Issue を絞り込む" });
+	const filter = h("input.field.settings-input.task-filter", { type: "text", placeholder: "絞り込む", spellcheck: "false", "aria-label": "Issue を絞り込む" });
 	const list = h("div.task-issues");
 	let issues: GitIssue[] | null | undefined;
 	const matching = () => {
@@ -161,8 +162,8 @@ function showDialog(
 		const shown = matching();
 		const empty =
 			issues === undefined ? "読み込み中…"
-			: issues === null ? "Issue を取得できません（gh がないか、GitHub のリポジトリではありません）"
-			: "開いている Issue はありません";
+			: issues === null ? "Issue を取得できません（gh が必要です）"
+			: "Issue はありません";
 		list.replaceChildren(
 			...(shown.length
 				? shown.map((issue) =>
@@ -175,19 +176,17 @@ function showDialog(
 	const field = (label: string, control: HTMLElement) => h("label.task-field", null, h("span.task-label", null, label), control);
 	const panel = h(
 		"div.task-dialog",
-		{ role: "dialog", "aria-modal": "true", "aria-label": "作業ツリーで新しいタスク" },
-		h("h2.task-title", null, "作業ツリーで新しいタスク"),
+		{ role: "dialog", "aria-modal": "true", "aria-label": "新しいタスク" },
+		h("h2.task-title", null, "新しいタスク"),
 		h(
 			"div.task-body",
 			null,
 			field("ブランチ名", branch),
 			h("div.task-pair", null, field("元にするブランチ", base), field("エージェント", agent)),
-			field("最初の指示（任意・改行は空白にして渡します）", prompt),
-			h("div.task-field", null, h("span.task-label", null, `開いている Issue（${root.name}）`), filter, list),
-			folder,
-			problem,
+			field("最初の指示（任意）", prompt),
+			h("div.task-field.issues", null, h("span.task-label", null, "Issue から始める"), filter, list),
 		),
-		h("div.task-actions", null, cancel, submit),
+		h("div.task-actions", null, h("div.task-status", null, folder, problem), cancel, submit),
 	);
 	const backdrop = h("div.task-backdrop", null, panel);
 

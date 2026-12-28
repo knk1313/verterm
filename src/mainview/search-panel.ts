@@ -102,7 +102,7 @@ export class SearchPanel {
 		this.summary.textContent =
 			result.matchCount === 0
 				? // The listing may have stopped early (outside a repository, see files.ts): "none" may be wrong then.
-					`一致するものはありません${result.truncated ? "（ファイルが多いため、一部のファイルだけを探しました）" : ""}`
+					`見つかりません${result.truncated ? "（ファイルが多いため、一部のファイルだけを探しました）" : ""}`
 				: `${result.files.length} ファイル、${result.matchCount} 件${result.truncated ? "（上限に達したため一部のみ）" : ""}`;
 		this.results.replaceChildren(
 			...result.files.map((file) => {

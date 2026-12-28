@@ -10,7 +10,10 @@ export type FieldPath = { [S in Section]: [S, keyof VertermConfig[S] & string] }
 /** A row that edits one value of the configuration. */
 export interface ValueField {
 	label: string;
+	/** Under the label: only what the person must know before touching it (it stores or deletes something). */
 	hint?: string;
+	/** The label's tooltip: how it works, for who wonders. */
+	title?: string;
 	at: FieldPath;
 	kind: "color" | "text" | "number" | "toggle" | "list" | "delay" | "theme" | "choice";
 	/** For "choice": the values offered, in order, each with its label. */
@@ -28,7 +31,6 @@ export interface ValueField {
 /** Not a setting of verTerm's: the button that registers an agent's hooks. */
 export interface HooksField {
 	label: string;
-	hint?: string;
 	kind: "hooks";
 	agent: HookAgent;
 }
@@ -49,7 +51,6 @@ export const rowLayout = (field: Field): "inline" | "stack" =>
 export interface Page {
 	id: string;
 	title: string;
-	note?: string;
 	fields: Field[];
 }
 
@@ -78,7 +79,6 @@ export const PAGES: Page[] = [
 			{ label: "カーソルの点滅", at: ["terminal", "cursorBlink"], kind: "toggle" },
 			{
 				label: "Option を Alt として使う",
-				hint: "macOS で、Option+文字を ESC と文字として送ります（単語の移動など）。オフのときは、Option で入る文字（å など）を入力します。",
 				at: ["terminal", "optionAsAlt"],
 				kind: "toggle",
 			},
@@ -92,18 +92,18 @@ export const PAGES: Page[] = [
 		fields: [
 			{ label: "ターミナルの隣に開く", at: ["preview", "openBeside"], kind: "toggle" },
 			{ label: "外部の変更の読み込み", at: ["preview", "autoReload"], kind: "toggle" },
-			{ label: "自動保存までのミリ秒", hint: "0にすると、自動保存しません。", at: ["editor", "autoSaveDelay"], kind: "delay", min: 0, max: 60000 },
+			{ label: "自動保存まで（ミリ秒、0 でオフ）", at: ["editor", "autoSaveDelay"], kind: "delay", min: 0, max: 60000 },
 			{ label: "隠しファイルの表示", at: ["explorer", "showHidden"], kind: "toggle" },
-			{ label: "ツリーに出さない名前", hint: "カンマで区切って入力します。", at: ["explorer", "exclude"], kind: "list" },
-			{ label: "TeX を保存したら組む", hint: ".tex を保存したとき、またはディスク上で書き換わったときに組み、隣の PDF を更新します。", at: ["tex", "build"], kind: "toggle" },
-			{ label: "TeX のビルドのコマンド", hint: "ファイル名を最後の引数として足して、ファイルのあるフォルダーで実行します。シェルは通しません。", at: ["tex", "command"], kind: "text", long: true, placeholder: "lualatex -interaction=nonstopmode -synctex=1" },
+			{ label: "ツリーに出さない名前（カンマ区切り）", at: ["explorer", "exclude"], kind: "list" },
+			{ label: "TeX を保存したら組む", at: ["tex", "build"], kind: "toggle" },
+			{ label: "TeX のビルドのコマンド", title: "ファイル名を最後に足して実行します。シェルは通しません（&& やパイプは使えません）", at: ["tex", "command"], kind: "text", long: true, placeholder: "lualatex -interaction=nonstopmode -synctex=1" },
 		],
 	},
 	{
 		id: "browser",
 		title: "ブラウザー",
 		fields: [
-			{ label: "ショートカット", hint: "カンマで区切って、3つまで入力できます。", at: ["browser", "shortcuts"], kind: "list", maxItems: 3, placeholder: "github.com, localhost:3000" },
+			{ label: "ショートカット（3つまで）", at: ["browser", "shortcuts"], kind: "list", maxItems: 3, placeholder: "github.com, localhost:3000" },
 		],
 	},
 	{
@@ -113,14 +113,14 @@ export const PAGES: Page[] = [
 			{ label: "前回の状態の復元", at: ["session", "restore"], kind: "toggle" },
 			{
 				label: "ターミナルの文字の復元",
-				hint: "画面に出たパスワードなども保存されます。オフにすると、保存した文字を消します。",
+				hint: "画面に出たパスワードなども保存します。オフにすると消します。",
 				at: ["session", "restoreScrollback"],
 				kind: "toggle",
 			},
 			{ label: "復元する行数", at: ["session", "scrollbackLines"], kind: "number", min: 100, max: 10000 },
 			{
 				label: "エージェントの会話の再開",
-				hint: "終了したときに動いていた Claude Code と Codex の会話です。エージェントの状態の登録が要ります。",
+				title: "「エージェント」で Claude Code か Codex CLI の状態を登録すると使えます",
 				at: ["session", "resumeAgents"],
 				kind: "choice",
 				options: [
@@ -130,7 +130,7 @@ export const PAGES: Page[] = [
 				],
 			},
 			{ label: "起動時に開くフォルダー", at: ["workspace"], kind: "text", placeholder: "~", long: true },
-			{ label: "ステータスバー", hint: "ウィンドウの下端に、スリープの抑止、待ち受けポート、CPU とメモリーを出します。", at: ["statusBar", "show"], kind: "toggle" },
+			{ label: "ステータスバー", at: ["statusBar", "show"], kind: "toggle" },
 		],
 	},
 	{
@@ -147,10 +147,10 @@ export const PAGES: Page[] = [
 					{ value: "pie", label: "円グラフ" },
 				],
 			},
-			{ label: "Claude Code を会話で表示", hint: "オフにすると、タブの右上の「会話」か、そのショートカットを使うまで、ターミナルのまま表示します。", at: ["conversation", "auto"], kind: "toggle" },
-			{ label: "Claude Code の状態", hint: "~/.claude/settings.json にフックを追加します。", kind: "hooks", agent: "claude" },
-			{ label: "Codex CLI の状態", hint: "登録したら、Codex の /hooks で verTerm のフックを許可してください。", kind: "hooks", agent: "codex" },
-			{ label: "OpenCode の状態", hint: "~/.config/opencode/plugins に verterm.js を置きます。lca と、--standalone で開いた OpenCode で出ます。", kind: "hooks", agent: "opencode" },
+			{ label: "Claude Code を会話で表示", at: ["conversation", "auto"], kind: "toggle" },
+			{ label: "Claude Code の状態", kind: "hooks", agent: "claude" },
+			{ label: "Codex CLI の状態", kind: "hooks", agent: "codex" },
+			{ label: "OpenCode の状態", kind: "hooks", agent: "opencode" },
 			{ label: "デスクトップ通知", at: ["notifications", "desktop"], kind: "toggle" },
 		],
 	},

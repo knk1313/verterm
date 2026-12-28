@@ -111,13 +111,13 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 	const terminals = manager.groupTerminals(group);
 	const unread = manager.notifications.latestUnreadIn(new Set(group.layout.views()));
 
-	// "Claude · 実行中" for an agent, "npm · Running" for any other foreground command.
+	// "Claude · 実行中" for an agent, "npm · 実行中" for any other foreground command.
 	// When the agent reports its own state through hooks, that is exact;
 	// otherwise the state is inferred from the process and its output.
 	const reported = activity.agentState;
-	const running = reported ? agentTitle(reported.agent) : (activity.agent ?? activity.process);
+	const running = reported ? agentTitle(reported.agent) : activity.agent ? agentTitle(activity.agent) : activity.process;
 	const waiting = terminals.filter((terminal) => terminal.status?.agentState?.state === "waiting").length;
-	const state = reported ? `${REPORTED[reported.state]}${waiting > 1 ? ` ${waiting}` : ""}` : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
+	const state = reported ? `${REPORTED[reported.state]}${waiting > 1 ? ` ${waiting}` : ""}` : activity.agent ? (activity.busy ? "実行中" : unread ? "入力待ち" : "待機中") : "実行中";
 	const tone = reported ? ({ running: "active", waiting: "waiting", done: "neutral" } as const)[reported.state] : activity.busy ? "active" : "neutral";
 
 	// The repository of the terminal the group is in (see TerminalStatus.root); until it reports, or without a terminal, the workspace's.
@@ -163,7 +163,7 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 			unread ? h("span.group-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 			nameBox,
 			// A narrow list keeps the state and leaves the program to the terminal (index.css).
-			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [h("span.group-row-program", null, `${running} · `), state] : [])),
+			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [h("span.group-row-program", null, `${running} · `), h("span.group-row-status", null, state)] : [])),
 		),
 		h(
 			"div.group-row-line",
