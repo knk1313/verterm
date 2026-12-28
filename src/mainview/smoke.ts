@@ -4640,6 +4640,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(q(".conversation-switch")?.hidden && !shell.status?.conversation && page.session === null && page.items.length === 0, `a transcript outside the projects folder was offered (${path})`);
 				await until("back at the prompt", () => shell.status?.agentState === null, 12_000);
 			}
+			// Claude Code runs (a link of that name to `sleep`), but no hook told of a conversation: the switch is
+			// there, and choosing the conversation says what is missing (a smoke run's hooks are not registered).
+			shell.send(`ln -sf "$(command -v sleep)" "$VERTERM_SMOKE_TRANSCRIPTS/claude"; "$VERTERM_SMOKE_TRANSCRIPTS/claude" 40\r`);
+			await until("the switch appears without a conversation", () => shell.status?.agent === "claude" && q(".conversation-switch")?.hidden === false, 15_000);
+			q<HTMLButtonElement>('.conversation-switch [data-value="talk"]')!.click();
+			await until("the reason is told", () => [...document.querySelectorAll(".toast")].some((el) => el.textContent?.includes("Claude Code の状態を登録してください")));
+			expect(q(".conversation")?.hidden, "an unknown conversation was shown");
+			shell.send("\x03");
+			await until("the switch goes with Claude Code", () => q(".conversation-switch")?.hidden === true, 15_000);
 			// A session opened or resumed ("start", nothing sent yet) already offers its conversation, and says nothing of the agent's state.
 			shell.send(`${report("start", "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl")}; sleep 5\r`);
 			await until("the switch appears for a session just resumed", () => q(".conversation-switch")?.hidden === false && shell.status?.conversation);
