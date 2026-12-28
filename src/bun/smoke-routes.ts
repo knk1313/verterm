@@ -7,7 +7,7 @@
 import { appendFile, mkdir, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { addClaudeHooks, codexHooksRegistered, enableCodexHooks, enableOpencodePlugin, hooksRegisteredIn, installAgentHook, opencodePluginRegistered } from "./agent-hooks";
+import { addClaudeHooks, codexHooksRegistered, enableCodexHooks, enableOpencodePlugin, hooksRegisteredIn, installAgentHook, opencodePluginRegistered, reportsTurns } from "./agent-hooks";
 import { parseToml } from "./codex-config";
 import { bundleIcon, dockIconRequested } from "./dock-icon";
 import { gitDiff, gitStatus, runGit } from "./git";
@@ -92,14 +92,18 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 				hooks: { UserPromptSubmit: [stale("running")], Stop: [{ hooks: [{ type: "command", command: "echo user-hook" }, stale("done").hooks[0]] }] },
 			};
 			const hooksBefore = hooksRegisteredIn(hooks);
+			const reportsBefore = reportsTurns(hooks);
 			addClaudeHooks(hooks);
+			// As an earlier version registered them: without SessionStart.
+			const { SessionStart: _, ...earlier } = hooks.hooks as Record<string, unknown>;
+			const earlierHooks = { hooks: earlier };
 			const statusLine = { statusLine: { type: "command", command: "~/.old/claude-statusline.sh ~/.claude/my-line.sh" } };
 			const statusBefore = statusLineRegisteredIn(statusLine);
 			addStatusLine(statusLine);
 			// A status line written as a line of shell, not as a program and its arguments.
 			const shellLine = { statusLine: { type: "command", command: "input=$(cat); echo \"$input\" | jq -r '.model.id' -" } };
 			addStatusLine(shellLine);
-			return json({ hooksBefore, hooksAfter: hooksRegisteredIn(hooks), hooks, statusBefore, statusAfter: statusLineRegisteredIn(statusLine), statusLine, shellLine });
+			return json({ reportsBefore, earlierRegistered: hooksRegisteredIn(earlierHooks), earlierReports: reportsTurns(earlierHooks), hooksBefore, hooksAfter: hooksRegisteredIn(hooks), hooks, statusBefore, statusAfter: statusLineRegisteredIn(statusLine), statusLine, shellLine });
 		}
 
 		case "/api/smoke/scrollback": {

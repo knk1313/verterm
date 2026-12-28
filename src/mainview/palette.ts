@@ -200,7 +200,7 @@ export function quickOpen(files: RootApi, onPick: (path: string) => void, outsid
 				run: () => onPick(path),
 			})),
 		// Outside a repository the listing stops at nearby files (see files.ts), so "none" may be wrong.
-		outsideRepo ? "一致するファイルがありません（git リポジトリの外では、近くのファイルだけを探します）" : "一致するファイルがありません",
+		outsideRepo ? "近くのファイルには見つかりません" : "見つかりません",
 	);
 }
 
@@ -224,11 +224,11 @@ export function commandPalette(commands: Command[]) {
 				search: `${command.title} ${command.keywords ?? ""}`,
 				run: command.run,
 			})),
-		"一致するコマンドがありません",
+		"見つかりません",
 	);
 }
 
 /** Jump anywhere: every group and tab of every workspace (the items: jump.ts). */
 export function jumpPalette(items: PickerItem[]) {
-	openPicker("移動先を検索", async () => items, "一致する移動先がありません");
+	openPicker("移動先を検索", async () => items, "見つかりません");
 }

@@ -143,7 +143,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 
 	const list = h("div.conversation-list");
 	const older = textButton("以前のやりとりを表示", () => showOlder(), { className: "conversation-older", attrs: { hidden: true } });
-	const cutNote = h("p.conversation-note", { hidden: true }, "長い会話のため、最初のほうは表示していません");
+	const cutNote = h("p.conversation-note", { hidden: true }, "これより前は表示していません");
 	const scroll = h("div.conversation-scroll", null, h("div.conversation-column", null, cutNote, older, list));
 	const latest = iconButton(icons.arrowDown, "最新へ", () => toEnd(), { className: "conversation-latest", attrs: { hidden: true } });
 	const askText = h("span.conversation-ask-text");
@@ -482,10 +482,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const sendMessage = async () => {
 		const text = sanitizePaste(composer.value.replace(/\r\n?/g, "\n"));
 		if (!text.trim() || sending) return;
-		if (!host.connected()) return toast("ターミナルにつながっていないため送れません", "error");
-		if (atShell()) return toast("Claude Code が動いていないため送れません。ターミナルで確かめてください", "error");
-		if (overAt && Date.now() - overAt < PROCESS_LOOK_MS) return toast("会話が切り替わるところです。少し待ってから送ってください");
-		if (asking(status?.agentState)) return toast("Claude Code が確認を待っています。ターミナルで答えてから送ってください");
+		if (!host.connected()) return toast("ターミナルにつながっていません", "error");
+		if (atShell()) return toast("Claude Code が動いていません", "error");
+		if (overAt && Date.now() - overAt < PROCESS_LOOK_MS) return toast("会話を切り替えています。少し待ってください");
+		if (asking(status?.agentState)) return toast("先にターミナルで確認に答えてください");
 		// What is on screen may be a second old: look again, so that a tool that started meanwhile is seen.
 		// The box is emptied first: what is typed while waiting is the next message.
 		sending = true;
@@ -500,7 +500,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (disposed) return;
 		if (!host.connected() || overAt || atShell() || asking(status?.agentState)) {
 			giveBack();
-			return toast("送る直前に状態が変わったので、止めました。もう一度送ってください");
+			return toast("送れませんでした。もう一度送ってください");
 		}
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
@@ -520,11 +520,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (disposed) return;
 		if (asking(status?.agentState)) {
 			// A prompt came up in between: this Enter would answer it.
-			toast("送る直前に確認が出たので、止めました。ターミナルで続けてください");
+			toast("確認が出ました。文字はターミナルに残っています");
 			return choose(false);
 		}
 		if (overAt || atShell()) {
-			toast("Claude Code が終わったので、Enter を押していません。文字はターミナルに残っています");
+			toast("Claude Code が終わりました。文字はターミナルに残っています");
 			return choose(false);
 		}
 		host.send("\r");
@@ -564,7 +564,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 			offered = true;
 			chosen ||= host.auto();
 		}
-		switcher.hidden = !known;
+		// Also while the conversation is not known yet: choosing it says what is missing (see explain).
+		switcher.hidden = !known && !claudeInFront();
 		const view = chosen ? "talk" : "terminal";
 		// Redrawn only when it changed: a status comes with every line the agent prints, and a button
 		// replaced between the press and the release of a click never gets the click.
@@ -596,7 +597,20 @@ export function createConversationView(host: ConversationHost): ConversationView
 		}
 	};
 
+	const claudeInFront = () => status?.agent === "claude" && status.process !== null;
+	/** Claude Code runs, but nothing said which conversation it is. */
+	const explain = async () => {
+		const hooked = await api.agentHooks().then((hooks) => hooks.claude, () => true);
+		toast(
+			hooked
+				? "メッセージを1つ送ると、会話を表示できます"
+				: "設定の「エージェント」で、Claude Code の状態を登録してください",
+		);
+	};
+
 	const choose = (talk: boolean) => {
+		if (talk && shown) return composer.focus();
+		if (talk && !status?.conversation) return void explain();
 		chosen = talk;
 		draw();
 		if (shown) composer.focus();
@@ -612,7 +626,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 	return {
 		visible: () => shown,
 		toggle() {
-			if (shown || status?.conversation) choose(!chosen);
+			if (shown || status?.conversation || claudeInFront()) choose(!chosen);
 			else toast("このタブには Claude Code の会話がありません");
 		},
 		update(next) {

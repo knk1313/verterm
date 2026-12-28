@@ -13,7 +13,7 @@
 // (see agent-hooks.ts), and osc.ts drops paths that do not start with "/".
 
 import { constants } from "node:fs";
-import { type FileHandle, open, realpath, stat } from "node:fs/promises";
+import { type FileHandle, open, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, sep } from "node:path";
 import { CLAUDE_HOME } from "./claude-code";
 import { folderFromShell } from "./path-env";
@@ -50,6 +50,19 @@ export async function trustedTranscript(path: string): Promise<string | null> {
 		if (realRoot && real.startsWith(realRoot + sep)) return real;
 	}
 	return null;
+}
+
+/** The transcript of Claude Code's session `id` (a checked AGENT_SESSION_ID), wherever its project's folder is; the last written if copied. */
+export async function transcriptOf(id: string): Promise<string | null> {
+	const found: { path: string; at: number }[] = [];
+	for (const root of await projectRoots()) {
+		for (const folder of await readdir(root).catch(() => [])) {
+			const path = join(root, folder, `${id}.jsonl`);
+			const at = await stat(path).then((info) => info.mtimeMs, () => null);
+			if (at !== null) found.push({ path, at });
+		}
+	}
+	return found.sort((a, b) => b.at - a.at)[0]?.path ?? null;
 }
 
 /** Open the transcript at `path` to read it; null if it is not the regular file `path` named a moment ago. The caller closes it. */

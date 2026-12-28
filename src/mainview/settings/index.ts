@@ -26,8 +26,7 @@ function fieldsPage(editor: SettingsEditor, page: Page): HTMLElement[] {
 			for (const field of values) write(editor, field.at, structuredClone(read(defaults, field.at)));
 			editor.draw();
 		}),
-		...(page.note ? [h("p.settings-note", null, page.note)] : []),
-		...page.fields.map((field) => (field.kind === "theme" ? themeCards(editor) : row(field.label, field.hint, fieldControls(editor, field), rowLayout(field)))),
+		...page.fields.map((field) => (field.kind === "theme" ? themeCards(editor) : row(field.label, field.kind === "hooks" ? undefined : field.hint, fieldControls(editor, field), rowLayout(field), field.kind === "hooks" ? undefined : field.title))),
 	];
 }
 
@@ -41,7 +40,6 @@ function keysPage(editor: SettingsEditor): HTMLElement[] {
 			editor.changed();
 			editor.draw();
 		}),
-		h("p.settings-note", null, "キーをクリックして、新しい組み合わせを押します。Esc で取り消し、Delete で割り当てなしにします。"),
 		...actions.map((action) => keyRow(editor, action)),
 	];
 }

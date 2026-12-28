@@ -135,7 +135,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?
 					},
 				},
 				withIcons ? h("span.menu-icon", { html: item.icon ?? "" }) : null,
-				h("span.menu-label", null, item.label),
+				h("span.menu-label", { title: item.label }, item.label),
 			),
 		);
 	}

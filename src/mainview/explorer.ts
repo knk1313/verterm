@@ -526,7 +526,7 @@ export class Explorer {
 		this.visible = visible;
 		this.rows = byPath;
 		if (rows.length === 0) {
-			const empty = this.rootFailed ? "フォルダーを読み込めません。再読み込みを押してください" : "ファイルがありません";
+			const empty = this.rootFailed ? "フォルダーを読み込めません" : "ファイルがありません";
 			rows.push(h("div.tree-empty", null, empty));
 		}
 		const scroll = this.el.scrollTop;

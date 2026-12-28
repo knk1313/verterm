@@ -265,6 +265,7 @@ export function createTerminalTab(
 	const resume = () => {
 		if (!pendingResume || exited) return;
 		send({ type: "input", data: `${resumeCommand(pendingResume)}\r` });
+		if (pendingResume.agent === "claude") send({ type: "resuming", id: pendingResume.id });
 		dropResume();
 		view.focus?.();
 	};

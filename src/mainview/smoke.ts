@@ -1852,11 +1852,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await sleep(500);
 			expect(!barOf(other), "a second copy of the layout offers the same conversation again");
 			// Stand in for Claude Code (a shell function shadows the command), then resume.
-			view.send("claude() { echo \"RESUMED[$*]\"; }\r");
+			// It then runs as a process named claude, without a report of its hook: verTerm knows the session it resumed.
+			view.send(`cp "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl" "$VERTERM_SMOKE_TRANSCRIPTS/${id}.jsonl"; ln -sf "$(command -v sleep)" "$VERTERM_SMOKE_TRANSCRIPTS/claude"; claude() { echo "RESUMED[$*]"; "$VERTERM_SMOKE_TRANSCRIPTS/claude" 40; }\r`);
 			await sleep(500);
 			bar.querySelector<HTMLButtonElement>(".banner > .link")!.click();
 			await until("the resume command ran", () => (view.output().includes(`RESUMED[--resume ${id}]`) ? true : null));
 			expect(!barOf(view) && !savedTab(view).resume, "the bar or the saved session stayed after resuming");
+			await until("Claude Code runs", () => view.status?.agent === "claude", 15_000);
+			expect(view.el.querySelector<HTMLElement>(".conversation-switch")?.hidden === false, "no switch while Claude Code runs");
+			await until("the resumed conversation is known", () => view.status?.conversation, 15_000);
 
 			// Dismissed: gone, and not kept. A session id that is more than a word, or another agent: no bar.
 			const dismissed = open(restoredWith({ agent: "codex", id: "11111111-2222-4333-8444-555555555555" }));
@@ -1880,7 +1884,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			for (const workspace of opened) workspaces.close(workspace);
 			workspaces.switchTo(first);
 		}
-		return "the hook's session is kept while the agent runs and dropped at the prompt; a restored tab offers it once (bar, resume command typed), can be dismissed, and ignores bad ids and other agents; a folder's layout drops it";
+		return "the hook's session is kept while the agent runs and dropped at the prompt; a restored tab offers it once (bar, resume command typed, its conversation known before anything is sent), can be dismissed, and ignores bad ids and other agents; a folder's layout drops it";
 	});
 
 	await check("scrollback", async () => {
@@ -2969,28 +2973,28 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(browserTab, "settings have no ブラウザー page");
 		browserTab.click();
 		expect(
-			panel.querySelector<HTMLInputElement>('input[aria-label="ショートカット"]')?.value === boot.config.browser.shortcuts.join(", "),
+			panel.querySelector<HTMLInputElement>('input[aria-label="ショートカット（3つまで）"]')?.value === boot.config.browser.shortcuts.join(", "),
 			"the ブラウザー page does not show the shortcuts",
 		);
 		await shot("settings-browser");
 		// What is typed there reaches the live configuration the start page reads
 		// (the "browser" check shows the cards follow it).
 		const shortcutsBefore = boot.config.browser.shortcuts.join(", ");
-		type("ショートカット", "example.com/docs, localhost:5173");
+		type("ショートカット（3つまで）", "example.com/docs, localhost:5173");
 		expect(
 			JSON.stringify(boot.config.browser.shortcuts) === '["example.com/docs","localhost:5173"]',
 			`shortcuts typed in the settings did not reach the configuration: ${JSON.stringify(boot.config.browser.shortcuts)}`,
 		);
 		// The start page shows three cards: a fourth is cut off here, and the user is told.
 		// Added to three already there, so the kept value equals the old one and the box must still be redrawn.
-		type("ショートカット", "a.example, b.example, c.example");
-		type("ショートカット", "a.example, b.example, c.example, d.example");
+		type("ショートカット（3つまで）", "a.example, b.example, c.example");
+		type("ショートカット（3つまで）", "a.example, b.example, c.example, d.example");
 		expect(
-			JSON.stringify(boot.config.browser.shortcuts) === '["a.example","b.example","c.example"]' && field("ショートカット").value === "a.example, b.example, c.example",
+			JSON.stringify(boot.config.browser.shortcuts) === '["a.example","b.example","c.example"]' && field("ショートカット（3つまで）").value === "a.example, b.example, c.example",
 			`four shortcuts were kept as ${JSON.stringify(boot.config.browser.shortcuts)}`,
 		);
 		expect([...document.querySelectorAll(".toast")].some((el) => el.textContent?.includes("3 つまで")), "cutting the shortcuts to three gave no toast");
-		type("ショートカット", shortcutsBefore);
+		type("ショートカット（3つまで）", shortcutsBefore);
 		panel.querySelector<HTMLElement>(".settings-tab")?.click();
 		// Switching the theme changes the app and the terminal's 16 colours together.
 		const cards = () => [...panel.querySelectorAll<HTMLElement>(".theme-card")];
@@ -3307,6 +3311,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const total = workspaces.list.reduce((sum, workspace) => sum + workspaces.views(workspace).length + workspace.groups.filter((each) => each.name).length, 0);
 		expect(names().length === Math.min(total, 60), `${names().length} entries for ${total} tabs and named groups`);
 		await shot("jump-anywhere");
+		const box = () => {
+			const { left, top, width, height } = palette()!.getBoundingClientRect();
+			return [left, top, width, height].map(Math.round).join(" ");
+		};
+		const full = box();
+		input().value = "nothing is called this";
+		input().dispatchEvent(new Event("input", { bubbles: true }));
+		await until("no entries", () => names().length === 0);
+		expect(box() === full, `the picker moved or changed its size with no entries: ${full} -> ${box()}`);
 		press("Escape");
 		expect(!palette(), "Esc did not close the picker");
 
@@ -3635,7 +3648,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 					const box = el.getBoundingClientRect();
 					const at = el.matches("svg, .workspace-state, .tree-git-dot, .tab-dot, .badge:not(:empty)") ? (box.top + box.bottom) / 2 : wordMiddle(el);
 					if (at !== null) middles.push([el.getAttribute("class") ?? el.tagName, at]);
-					if (el.matches(".badge:not(:empty)")) middles.push([`words of ${el.className}`, wordMiddle(el)!]);
+					// A badge laid out as a row has its words in spans, measured themselves.
+					if (el.matches(".badge:not(:empty)") && getComputedStyle(el).display !== "flex") middles.push([`words of ${el.className}`, wordMiddle(el)!]);
 				}
 				if (middles.length < 2) continue;
 				measured++;
@@ -4084,10 +4098,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				return shell.status?.ports.includes(39411) ? shell.status.ports : null;
 			});
 			const row = rowOf(shell)?.textContent ?? "";
-			expect(row.includes("sleep") && row.includes("Running"), `the terminal's row shows "${row}"`);
+			expect(row.includes("sleep") && row.includes("実行中"), `the terminal's row shows "${row}"`);
 			expect(row.includes(":39411"), "port is not listed in the sidebar");
 			expect(row.includes(second.workspace.root.branch ?? "\0"), "branch is not listed in the sidebar");
-			return `row shows "sleep" and "Running", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
+			return `row shows "sleep" and "実行中", branch ${second.workspace.root.branch}, ports ${ports.map((port) => `:${port}`).join(" ")}`;
 		} finally {
 			shell.send("\x03");
 			await sleep(300);
@@ -4626,6 +4640,20 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				expect(q(".conversation-switch")?.hidden && !shell.status?.conversation && page.session === null && page.items.length === 0, `a transcript outside the projects folder was offered (${path})`);
 				await until("back at the prompt", () => shell.status?.agentState === null, 12_000);
 			}
+			// Claude Code runs (a link of that name to `sleep`), but no hook told of a conversation: the switch is
+			// there, and choosing the conversation says what is missing (a smoke run's hooks are not registered).
+			shell.send(`ln -sf "$(command -v sleep)" "$VERTERM_SMOKE_TRANSCRIPTS/claude"; "$VERTERM_SMOKE_TRANSCRIPTS/claude" 40\r`);
+			await until("the switch appears without a conversation", () => shell.status?.agent === "claude" && q(".conversation-switch")?.hidden === false, 15_000);
+			q<HTMLButtonElement>('.conversation-switch [data-value="talk"]')!.click();
+			await until("the reason is told", () => [...document.querySelectorAll(".toast")].some((el) => el.textContent?.includes("Claude Code の状態を登録してください")));
+			expect(q(".conversation")?.hidden, "an unknown conversation was shown");
+			shell.send("\x03");
+			await until("the switch goes with Claude Code", () => q(".conversation-switch")?.hidden === true, 15_000);
+			// A session opened or resumed ("start", nothing sent yet) already offers its conversation, and says nothing of the agent's state.
+			shell.send(`${report("start", "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl")}; sleep 5\r`);
+			await until("the switch appears for a session just resumed", () => q(".conversation-switch")?.hidden === false && shell.status?.conversation);
+			expect(shell.status?.agentState === null, `opening a session set the state ${JSON.stringify(shell.status?.agentState)}`);
+			await until("the switch goes with the session", () => q(".conversation-switch")?.hidden === true, 15_000);
 			// `cat` stands in for the agent: what the composer sends is added to the transcript.
 			shell.send(`cp "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl" "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"; ${report("done", "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl")}; cat >> "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"\r`);
 			await until("the switch appears", () => q(".conversation-switch")?.hidden === false);
@@ -4718,8 +4746,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const stale = await api.smokeStaleRegistrations();
 		const staleHooks = JSON.stringify(stale.hooks);
 		expect(!stale.hooksBefore && stale.hooksAfter && !staleHooks.includes("/.old/") && staleHooks.includes("echo user-hook"), `Claude Code hooks over stale copies: ${staleHooks}`);
+		expect(!stale.reportsBefore && !stale.earlierRegistered && stale.earlierReports, "hooks registered by an earlier version must ask to be registered again, and still count as reporting");
 		// Every way a turn of Claude Code goes on or ends is reported: left out, the row kept the state before it (running, waiting).
-		for (const [event, state] of [["UserPromptSubmit", "running"], ["PostToolUse", "running"], ["PostToolBatch", "running"], ["Notification", "waiting"], ["Stop", "done"], ["Interrupt", "done"], ["StopFailure", "done"], ["SessionEnd", "exit"]] as const) {
+		for (const [event, state] of [["SessionStart", "start"], ["UserPromptSubmit", "running"], ["PostToolUse", "running"], ["PostToolBatch", "running"], ["Notification", "waiting"], ["Stop", "done"], ["Interrupt", "done"], ["StopFailure", "done"], ["SessionEnd", "exit"]] as const) {
 			expect(stale.hooks.hooks[event]?.some((entry) => entry.hooks?.some((hook) => hook.command === `~/.verterm/agent-hook.sh claude ${state}`)), `Claude Code's ${event} is not registered as ${state}: ${staleHooks}`);
 		}
 		expect(
@@ -5948,14 +5977,26 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				branch.value = value;
 				branch.dispatchEvent(new Event("input"));
 			};
+			// The dialog, its parts, and its buttons stay the size they are, whatever is typed or loaded.
+			const sizes = () =>
+				[dialog, ...dialog.querySelectorAll<HTMLElement>(".task-issues, .task-prompt, .task-actions, .task-actions > .btn")]
+					.map((el) => el.getBoundingClientRect())
+					.map((box) => [box.left, box.top, box.width, box.height].map(Math.round).join(" "))
+					.join(", ");
+			const empty = sizes();
+			const same = (when: string) => expect(sizes() === empty, `the dialog moved or changed its size ${when}: ${empty} -> ${sizes()}`);
 			fill("bad..name");
+			same("with a bad branch name");
 			expect(field<HTMLButtonElement>(".task-create").disabled, "a bad branch name can be submitted");
 			const agent = field<HTMLSelectElement>(".task-agent");
 			agent.value = "none";
 			agent.dispatchEvent(new Event("change"));
+			fill(`smoke/${"long-".repeat(40)}name`);
+			same("with a long branch name");
 			fill("smoke/task");
 			expect(field(".task-folder").textContent?.includes("repo-worktrees/smoke-task"), `the folder line is "${field(".task-folder").textContent}"`);
 			await until("the issue list answered", () => !field(".task-issues").textContent?.includes("読み込み中"), 20_000);
+			same("when the issues were there");
 			await shot("new-task");
 			field<HTMLButtonElement>(".task-create").click();
 			expect(!document.querySelector(".task-dialog"), "the dialog stayed open");
@@ -5969,7 +6010,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			shell.send(`printf 'quoted[%s]\\n' ${shellQuote(awkward)}\r`);
 			await until("the quoted text unchanged", () => shell.screenText().includes(`quoted[${awkward}]`), TERMINAL_WAIT_MS);
 		} finally {
-			document.querySelector<HTMLButtonElement>(".task-actions .settings-action")?.click();
+			document.querySelector<HTMLButtonElement>(".task-cancel")?.click();
 			if (workspace) workspaces.close(workspace);
 			workspaces.switchTo(before);
 			await api.smokeTaskRepo(root.path);

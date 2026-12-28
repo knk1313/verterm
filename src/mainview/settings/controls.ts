@@ -62,11 +62,11 @@ const resetButton = (label: string, focusKey: string, visible: boolean, run: () 
 /** Where a reset button would be, on a row with nothing to reset: keeps the controls' right edges in line. */
 const resetSlot = () => h("span.settings-reset-slot", { "aria-hidden": "true" });
 
-export const row = (label: string, hint: string | undefined, controls: HTMLElement[], layout: "inline" | "stack" = "inline") =>
+export const row = (label: string, hint: string | undefined, controls: HTMLElement[], layout: "inline" | "stack" = "inline", title?: string) =>
 	h(
 		`div.settings-row.${layout}`,
 		null,
-		h("div.settings-label", null, h("span", null, label), hint ? h("small", null, hint) : null),
+		h("div.settings-label", title ? { title } : null, h("span", null, label), hint ? h("small", null, hint) : null),
 		h("div.settings-control", null, ...controls),
 	);
 
@@ -78,9 +78,16 @@ function toggleControl(field: ValueField, value: unknown, set: (next: unknown) =
 }
 
 const HOOKS_REGISTERED: Record<HookAgent, string> = {
-	claude: "登録しました。次に開く Claude Code から反映されます",
-	codex: "登録しました。次に開く Codex の /hooks で、verTerm のフックを許可してください",
-	opencode: "登録しました。次に開く OpenCode（lca）から反映されます",
+	claude: "登録しました。次に開く Claude Code から効きます",
+	codex: "登録しました。次に開く Codex の /hooks で許可してください",
+	opencode: "登録しました。次に開く OpenCode から効きます",
+};
+
+/** What the button changes outside verTerm, in its tooltip. */
+const HOOKS_TITLES: Record<HookAgent, string> = {
+	claude: "~/.claude/settings.json にフックを追加します",
+	codex: "Codex の hooks.json と config.toml に追加します。登録したあと、Codex の /hooks で許可してください",
+	opencode: "~/.config/opencode/plugins に verterm.js を置きます",
 };
 
 /** Not a setting of verTerm's: a one-time registration in the agent's own settings. */
@@ -98,7 +105,7 @@ function hooksButton(editor: SettingsEditor, field: HooksField): HTMLElement {
 	};
 	return textButton(registered === null ? "確認中…" : registered ? "登録済み" : "登録する", register, {
 		className: "settings-action",
-		attrs: { "aria-label": field.label, "data-focus-key": `hooks:${field.agent}`, disabled: registered !== false },
+		attrs: { title: HOOKS_TITLES[field.agent], "aria-label": field.label, "data-focus-key": `hooks:${field.agent}`, disabled: registered !== false },
 	});
 }
 
@@ -271,7 +278,7 @@ export function keyRow(editor: SettingsEditor, action: KeyAction): HTMLElement {
 	const shown = chords[0] ? formatChord(chords[0], host.isMac) : "なし";
 	const button = h(
 		"button.settings-key",
-		{ title: "クリックして、新しいキーを押す", "aria-label": `${host.actionTitles[action]}のショートカット: ${shown}`, "data-focus-key": `key:${action}` },
+		{ title: `${shown}\nクリックして新しいキーを押す（Esc で取り消し、Delete でなしにする）`, "aria-label": `${host.actionTitles[action]}のショートカット: ${shown}`, "data-focus-key": `key:${action}` },
 		shown,
 	);
 	button.addEventListener("click", () => {

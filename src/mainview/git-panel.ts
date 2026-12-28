@@ -407,7 +407,7 @@ export class GitPanel {
 
 	private drawChanges(status: GitStatus | null, failed: boolean) {
 		if (!status) {
-			this.emptyEl.textContent = failed ? "変更を読み込めませんでした。しばらくすると読み直します" : "読み込み中…";
+			this.emptyEl.textContent = failed ? "変更を読み込めません" : "読み込み中…";
 			this.emptyEl.hidden = false;
 			this.changesSection.hidden = true;
 			this.graphSection.hidden = true;

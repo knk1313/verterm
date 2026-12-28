@@ -30,7 +30,7 @@ import { keepAwake } from "./keep-awake";
 import { resourceUsage } from "./resources";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
-import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, opencodePluginRegistered } from "./agent-hooks";
+import { claudeHooksRegistered, claudeReports, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, opencodePluginRegistered } from "./agent-hooks";
 import { codexHome } from "./codex-config";
 import { isDirectory } from "./settings";
 import { enableClaudeLimits, usageReport } from "./usage";
@@ -687,7 +687,7 @@ export function startServer(options: ServerOptions) {
 				...(pane ? { VERTERM_PANE_ID: pane } : {}),
 				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
 			};
-		}, options.pets, shells, conversations),
+		}, options.pets, shells, conversations, async () => options.demo || (await claudeReports())),
 	});
 
 	controlPort = server.port ?? 0;

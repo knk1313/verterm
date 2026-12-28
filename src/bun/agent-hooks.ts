@@ -28,7 +28,7 @@ const HOOK = join(VERTERM_HOME, "agent-hook.sh");
 const HOOK_COMMAND = "~/.verterm/agent-hook.sh";
 
 const HOOK_SCRIPT = `#!/bin/sh
-# Written by verTerm. Usage: agent-hook.sh <agent> <running|waiting|done|exit>
+# Written by verTerm. Usage: agent-hook.sh <agent> <start|running|waiting|done|exit>
 #   or, as Codex's notify command: agent-hook.sh codex notify [command...] <json>
 # Tells the verTerm terminal this agent runs in what the agent is doing.
 # Never fails, and prints nothing to stdout (hooks treat output as data).
@@ -66,6 +66,8 @@ elif { [ "$agent" = claude ] || [ "$agent" = codex ]; } && [ ! -t 0 ]; then
 	# A subagent's hook (it names an agent_id) speaks for the subagent, not the conversation to resume.
 	# Whatever its value looks like: the key is enough.
 	printf '%s\\n' "$input" | tr ',{}' '\\n\\n\\n' | grep -q '^[[:space:]]*"agent_id"[[:space:]]*:' 2>/dev/null || session=$(first_id session_id "$input")
+	# Opened, but nothing said yet: it has no record, and could not be resumed.
+	[ "$state" = start ] && [ ! -s "$transcript" ] && session=
 fi
 tty=/dev/tty
 if ! (: > /dev/tty) 2>/dev/null; then
@@ -104,6 +106,7 @@ exit 0
  * nor on an API error (StopFailure). Claude Code ignores an event it does not know.
  */
 const CLAUDE_EVENTS: [event: string, state: string][] = [
+	["SessionStart", "start"], // opened, resumed, or cleared: which conversation it is; the agent's state stays as it was
 	["UserPromptSubmit", "running"],
 	["PostToolUse", "running"], // back to work after a permission prompt
 	["PostToolBatch", "running"], // the same when the allowed tool failed (no PostToolUse then): it runs before each next request to the model
@@ -157,6 +160,14 @@ const isStale = (command: unknown, script: string) =>
 /** True if Claude Code's settings already call the hook for every event. */
 export async function claudeHooksRegistered(): Promise<boolean> {
 	return hooksRegisteredIn(await readClaudeSettings());
+}
+
+/** claudeReports, for `settings` as read. */
+export const reportsTurns = (settings: Record<string, unknown> | null) => hooksRegisteredIn(settings, ["UserPromptSubmit", "Notification", "Stop", "SessionEnd"]);
+
+/** True if Claude Code's settings call the hook when a turn starts and ends and when it asks (registered, if perhaps by a version with fewer events). */
+export async function claudeReports(): Promise<boolean> {
+	return reportsTurns(await readClaudeSettings());
 }
 
 /** True if `settings` (Claude Code's, or Codex's hooks.json, as read) call the hook for every event. */

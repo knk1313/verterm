@@ -175,7 +175,7 @@ function fieldOf(kind: keyof typeof FIELD_KINDS): Field {
 	if (!field) throw new Error(`settings has no "${kind}" field any more`);
 	return field;
 }
-const fieldRow = (field: Field) => (state: SettingsEditor) => row(field.label, field.hint, fieldControls(state, field), rowLayout(field));
+const fieldRow = (field: Field) => (state: SettingsEditor) => row(field.label, field.kind === "hooks" ? undefined : field.hint, fieldControls(state, field), rowLayout(field), field.kind === "hooks" ? undefined : field.title);
 
 const settingsFields: Group = {
 	id: "settings-field",
