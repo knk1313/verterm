@@ -65,10 +65,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 
 /** Where a glyph's ink starts (left and top, in pixels) in an RGBA area, against its background colour. */
 function inkBox(data: Uint8ClampedArray, width: number, height: number, background: number[]): { left: number; top: number } | null {
-	const inked = (x: number, y: number) => {
+	const contrast = (x: number, y: number) => {
 		const at = (y * width + x) * 4;
-		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90;
+		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!);
 	};
+	// Against the strongest ink here, not a fixed amount: how faint a glyph's smoothed fringe
+	// (Windows) is depends on the theme's background.
+	let strongest = 0;
+	for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) strongest = Math.max(strongest, contrast(x, y));
+	const least = Math.max(90, strongest / 4);
+	const inked = (x: number, y: number) => contrast(x, y) > least;
 	let left = -1;
 	for (let x = 0; x < width && left < 0; x++) for (let y = 0; y < height; y++) if (inked(x, y)) { left = x; break; }
 	if (left < 0) return null;
