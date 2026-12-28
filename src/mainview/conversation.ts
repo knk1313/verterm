@@ -208,7 +208,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (!anchor) return;
 		event.preventDefault();
 		const href = anchor.getAttribute("href") ?? "";
-		if (/^https?:/i.test(href)) window.open(href);
+		if (/^https?:/i.test(href)) window.open(href); // the built-in browser (see index.ts)
 		else if (href.startsWith("#")) findAnchor(article, decodePath(href.slice(1)))?.scrollIntoView();
 		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(decodePath(href.split(/[?#]/)[0]!));
 	};

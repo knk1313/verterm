@@ -183,7 +183,7 @@ export interface UsagePanel {
 export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage"], save: () => void): UsagePanel {
 	let report: UsageReport | null = null;
 	/** A window too short for the open panel and the group list above it. */
-	const short = matchMedia("(max-height: 700px)");
+	const short = matchMedia("(max-height: 640px)");
 	let openedShort = false;
 	const reload = iconButton(icons.refresh, "使用量を更新", () => void refresh(true));
 	const chevron = h("span.usage-chevron", { html: icons.chevron, "aria-hidden": "true" });

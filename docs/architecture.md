@@ -133,7 +133,7 @@ samples/                 確認用のファイル
 
 | 種類 | 変数 | 値 |
 | --- | --- | --- |
-| 文字の大きさ | `--font-xs`、`--font-sm`、`--font-md`、`--font-lg` | 11、12、13、14px |
+| 文字の大きさ | `--font-2xs`、`--font-xs`、`--font-sm`、`--font-md`、`--font-lg`、`--font-code`、`--font-doc`、`--font-clock` | 10、11、12、13、14px と、コード（12.5px）、Markdown の本文（14.5px）、新しいタブの時計（64px） |
 | 角の丸み | `--radius-xs`〜`--radius-xl`、`--radius-pill` | 4、6、8、10、14px と、両端が丸い形 |
 | 余白 | `--space-1`〜`--space-6` | 2、4、8、12、16、24px |
 | ボタン・入力欄・切り替えの高さ | `--control-height` | 24px（どの画面でも同じ） |
@@ -142,6 +142,6 @@ samples/                 確認用のファイル
 
 - テーマで変わる色（`--accent`、`--bg`、`--text` など）は、`src/mainview/theme.ts` が起動時と設定の変更時に上書きします。意味ごとの色は、テーマでは変わりません。
 - 半透明の薄い重ねも `--hover`、`--selected`、`--hairline`、`--backdrop` などの変数を使います。直接書いた色は `scripts/check-style.mjs` がエラーにします。タブの列の端をぼかすマスクの `#000` は、色ではなく透明度の指定です。
-- Markdown、差分、PDF の本文は、拡大・縮小に合わせて大きさが変わるため、文字の大きさの変数を使いません。
+- Markdown と差分の本文は、`--font-doc` と `--font-code` に、拡大・縮小の倍率（`--zoom`）を掛けた大きさです。
 - 余白は、段階と同じ値だけを変数に置き換えてあります。段階にない値（6px、10px など）は、見た目を変えないよう、そのまま残しています。
 - 文字のボタンは `textButton()`、選択肢は `segments()`、状態の印は `badge()`、アイコンだけのボタンは `iconButton()` で作ります（`src/mainview/dom.ts`）。大きさの違う種類（タブやワークスペースの閉じるボタン、設定の既定に戻すボタン）は、`className` で足します。

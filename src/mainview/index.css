@@ -186,10 +186,11 @@ input, input::placeholder { text-overflow: ellipsis; }
 #rail .icon-btn[aria-pressed="true"] { background: var(--selected); color: var(--text-strong); }
 #columns { flex: 1; min-height: 0; min-width: 0; display: flex; position: relative; }
 /* The side columns give way before the panes do. */
-#sidebar { container: sidebar / inline-size; width: 268px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
+/* Until an edge is dragged, the side columns give way in a smaller window: the terminal needs its columns. */
+#sidebar { container: sidebar / inline-size; width: min(268px, round(down, 24vw, 1px)); flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--sidebar-min); overflow: clip; }
 body.sidebar-hidden #sidebar, body.sidebar-hidden #sidebar-resizer { display: none; }
 /* Right column: files / search / changes. */
-#filepanel { width: 280px; flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--filepanel-min); overflow: clip; }
+#filepanel { width: min(280px, round(down, 23vw, 1px)); flex: 0 1 auto; display: flex; flex-direction: column; background: var(--surface); min-width: var(--filepanel-min); overflow: clip; }
 body.filepanel-hidden #filepanel, body.filepanel-hidden #panel-resizer { display: none; }
 /* A side column opened in a window too narrow for it (src/mainview/columns.ts): over the panes, not beside them. */
 body.sidebar-overlay #sidebar, body.filepanel-overlay #filepanel { position: absolute; top: 0; bottom: 0; z-index: 20; max-width: calc(100% - 40px); box-shadow: var(--float); }
@@ -950,6 +951,9 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 	.pane-more { display: grid; }
 	.pane-actions { padding-left: 0; }
 }
+/* Seven pies do not fit side by side in less: two lines of four. In a very narrow one the labels stay in the tooltips. */
+@container sidebar (max-width: 262px) { .usage-compact-pies-row { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; row-gap: var(--space-3); } }
+@container sidebar (max-width: 210px) { .usage-compact-pies-row .usage-compact-label { display: none; } }
 /* A narrow sidebar: a row's badge says the state only, and the usage keeps its numbers without the bars. */
 @container sidebar (max-width: 210px) {
 	.group-row-program, .usage-compact-bars .usage-track { display: none; }

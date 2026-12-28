@@ -11,9 +11,9 @@ export function columnMin(name: "sidebar" | "filepanel" | "stage"): number {
 	return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--${name}-min`)) || 0;
 }
 
-/** A side column's width as set by dragging its edge (or restored), else as laid out; null if unknown. */
+/** A side column's width as set by dragging its edge (or restored); null: never set, so it goes on following the window. */
 export function columnWidth(column: HTMLElement): number | null {
-	return Number.parseFloat(column.style.width) || column.offsetWidth || null;
+	return Number.parseFloat(column.style.width) || null;
 }
 
 /** The 1px resizer beside each side column. */

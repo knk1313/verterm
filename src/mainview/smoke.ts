@@ -1008,9 +1008,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				send(press("KeyA", "\u00e5", { altKey: true }));
 				boot.config.terminal.optionAsAlt = true;
 				send(press("KeyB", "\u222b", { altKey: true }));
-				// Cmd+J is no shortcut of verTerm's: nothing is typed, and the key is
+				// Cmd+Y is no shortcut of verTerm's: nothing is typed, and the key is
 				// left uncancelled (for the menu).
-				cmdLeft = !send(press("KeyJ", "j", { metaKey: true })).defaultPrevented;
+				cmdLeft = !send(press("KeyY", "y", { metaKey: true })).defaultPrevented;
 				typed += "^[^A\u00e5^[b";
 			}
 			terminal.send("=end\r");
@@ -1018,7 +1018,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const line = terminal.output().split("keys=").at(-1)?.split("\n")[0] ?? "";
 				throw new Error(`${error instanceof Error ? error.message : error}: got "keys=${line.trim()}"`);
 			});
-			expect(cmdLeft, "the terminal cancelled Cmd+J, so the menu never gets it");
+			expect(cmdLeft, "the terminal cancelled Cmd+Y, so the menu never gets it");
 		} finally {
 			boot.config.terminal.optionAsAlt = optionAsAlt;
 			terminal.send("\x03");
@@ -2210,7 +2210,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("output after the gap", () => terminal.output().includes("tbafter42"), 30_000);
 		// The notice is in the terminal's buffer (read by the terminal's find, scrollback included).
 		// Find matches within one row, so the words looked for are short enough not to wrap in a narrow pane.
-		const noticed = await terminal.finder.search("表示が追いつかず");
+		const noticed = await terminal.finder.search("表示が");
 		terminal.finder.close();
 		const onScreen = terminal.screenText().split("\n").filter((line) => line.includes("[verTerm]")).join(" | ");
 		const reports = terminal.droppedReports().slice(before);
@@ -3197,7 +3197,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 		pieDigits.textContent = pieShown;
 		const row = panel.querySelector<HTMLElement>(".usage-compact-pies-row")!;
-		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "the pies do not fit in the sidebar");
+		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, `the pies do not fit in the sidebar (${sidebarEl.offsetWidth}px): ${row.scrollWidth} in ${row.clientWidth}px, cells ${widthsBefore}, ends at ${Math.round(panel.getBoundingClientRect().bottom)} of ${Math.round(sidebarEl.getBoundingClientRect().bottom)}`);
 		// Back as it was.
 		boot.config.usage.compact = compactBefore;
 		if (boot.config.usage.collapsed !== collapsedBefore) toggle().click();
@@ -4649,7 +4649,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(composer.value !== "", "the Enter that confirms a conversion sent the message");
 			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
 			await until("the sent text reaches the shell and is read back", () => [...shell.el.querySelectorAll(".conversation-assistant")].some((each) => each.textContent?.trim() === "composer-smoke"));
-			expect(composer.value === "" && shell.screenText().includes("composer-smoke"), "the composer's text did not go to the terminal");
+			// (The echo may wrap in the middle of the word in a narrow pane.)
+			expect(composer.value === "" && shell.screenText().replaceAll("\n", "").includes("composer-smoke"), "the composer's text did not go to the terminal");
 			// Text for the agent goes into the box while the conversation covers the terminal, which is out of Tab's reach.
 			const composed = shell.compose("メモ");
 			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");
@@ -5713,7 +5714,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const middle = fitsAll - Math.round(columnMin("sidebar") / 2) - 1;
 			// [width, sidebar shown, file panel shown]
 			for (const [width, sidebar, panel] of [[Math.max(760, fitsAll + 6), true, true], [middle, true, false], [440, false, false]] as const) {
-				await resize(width, 420);
+				await resize(width + border.width, 420);
 				await shot(`window-${width}`);
 				const problems = outside();
 				expect(problems.length === 0, `at ${width}px: ${problems.join(", ")}`);
@@ -5806,6 +5807,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 		const command = boot.config.tex.command;
 		const opened: TabView[] = [];
+		const hidden = ["sidebar-hidden", "filepanel-hidden"].filter((name) => !document.body.classList.contains(name));
 		try {
 			boot.config.tex.command = "sh fake-tex.sh";
 			await api.saveConfig(boot.config);
@@ -5820,6 +5822,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await files.writeText("smoke-tex/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n");
 			const good = "%!TEX root = main.tex\nSee \\ref{smoke}.\nText.\n";
 			await files.writeText("smoke-tex/chapter.tex", good);
+			// Room for the PDF beside the editor (in a pane too narrow for two it becomes a tab behind it).
+			for (const name of hidden) document.body.classList.add(name);
 			const tex = (await open("smoke-tex/chapter.tex")) as TextTab;
 			opened.push(tex);
 			expect(tex.tex, "a .tex tab has no build");
@@ -5907,6 +5911,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			boot.config.tex.command = command;
 			await api.saveConfig(boot.config);
 			for (const view of opened) layout.closeView(view);
+			for (const name of hidden) document.body.classList.remove(name);
 		}
 	});
 
