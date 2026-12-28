@@ -19,7 +19,7 @@
 |---|---|---|
 | 依存のインストール | `npm install` | |
 | SDKの展開 | `npm run prepare:devkit` | `.hutch/devkit`を作る。型の検査の前に一度必要 |
-| 型の検査 | `npm run typecheck` | 未使用のコードもエラーになる |
+| 型の検査 | `npm run typecheck` | 未使用のコードもエラーになる。色や文字の大きさを、トークンを通さず直接書いたときもエラーになる |
 | テスト | `npm run smoke` | ビルドして実アプリを起動し、WebViewの中で全機能を確かめる。ウィンドウが開く |
 | 起動 | `npm run dev` | `VERTERM_WORKSPACE=<フォルダー>`で開く場所を指定できる |
 | 部品のキャンバス | `npm run canvas` | 画面の部品を試験用のデータで並べたページを`http://127.0.0.1:4174/`で開く。Bunが要る。[docs/testing.md](docs/testing.md#部品のキャンバス) |
@@ -62,4 +62,5 @@ PRを出す前に、差分を新しい文脈でレビューする（Claude Code�
 - **コミットメッセージ**：日本語。1行目に`feat:`などの種別prefixを付ける（`feat`、`fix`、`refactor`、`perf`、`chore`、`docs`、`test`、`ci`）。
 - **Issue**：タイトルに種別prefixを付ける。本文は`.github/ISSUE_TEMPLATE/`のテンプレート（`機能追加.md`か`バグ修正.md`）を選び、その見出し構成のまま全項目を埋める。調査タスクは`機能追加.md`を使う。
 - **PR**：`.github/pull_request_template.md`の見出し構成のまま全項目を埋める。
+- **見た目**：色・文字の大きさ・角の丸みは`src/mainview/index.css`の`:root`のトークンを使う。文字のボタン・アイコンのボタン・バッジ・切り替えは`src/mainview/dom.ts`の部品を使い、同じ役割のものを新しく作らない。
 - **コードのコメント**：既存のコードに合わせて英語で書く。画面に出る文言と、`README.md`・`docs/`のドキュメントは日本語で書く。

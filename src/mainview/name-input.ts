@@ -21,7 +21,7 @@ export interface NameInputOptions {
  * as typed. Removing the field is up to the caller.
  */
 export function nameInput(initial: string, options: NameInputOptions, finish: (accept: boolean, input: HTMLInputElement) => void): HTMLInputElement {
-	const input = h("input.name-input", { type: "text", value: initial, spellcheck: "false", placeholder: options.placeholder, "aria-label": options.label });
+	const input = h("input.field.name-input", { type: "text", value: initial, spellcheck: "false", placeholder: options.placeholder, "aria-label": options.label });
 	let done = false;
 	const end = (accept: boolean) => {
 		if (done) return;

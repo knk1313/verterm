@@ -2,7 +2,7 @@
 
 import type { SearchResult } from "../shared/config";
 import type { RootApi } from "./api";
-import { h } from "./dom";
+import { badge, h, toggleButton } from "./dom";
 import { iconFor } from "./icons";
 import { composing } from "./ime";
 import { baseName, dirName } from "./paths";
@@ -15,7 +15,7 @@ export interface SearchHost {
 
 export class SearchPanel {
 	readonly el = h("section.side-panel");
-	private input = h("input.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
+	private input = h("input.field.side-input", { type: "text", placeholder: "検索", spellcheck: "false" });
 	private summary = h("div.search-summary", { role: "status", "aria-live": "polite" });
 	private results = h("div.search-results");
 	private caseSensitive = false;
@@ -24,23 +24,18 @@ export class SearchPanel {
 	private timer = 0;
 
 	constructor(private host: SearchHost) {
-		const toggle = (label: string, title: string, get: () => boolean, set: (value: boolean) => void) => {
-			const button = h("button.toggle", { title, "aria-pressed": "false" }, label);
-			button.addEventListener("click", () => {
-				set(!get());
-				button.classList.toggle("on", get());
-				button.setAttribute("aria-pressed", String(get()));
+		const toggle = (label: string, title: string, set: (value: boolean) => void) =>
+			toggleButton(label, title, false, (on) => {
+				set(on);
 				void this.run();
-			});
-			return button;
-		};
+			}).el;
 		this.el.append(
 			h(
 				"div.search-box",
 				null,
 				this.input,
-				toggle("Aa", "大文字と小文字を区別", () => this.caseSensitive, (value) => (this.caseSensitive = value)),
-				toggle(".*", "正規表現", () => this.regex, (value) => (this.regex = value)),
+				toggle("Aa", "大文字と小文字を区別", (value) => (this.caseSensitive = value)),
+				toggle(".*", "正規表現", (value) => (this.regex = value)),
 			),
 			this.summary,
 			this.results,
@@ -120,7 +115,7 @@ export class SearchPanel {
 						h("span.tree-icon", { html: iconFor(file.path) }),
 						h("span.search-file-name", null, baseName(file.path)),
 						h("span.search-file-dir", null, dirName(file.path)),
-						h("span.badge", null, String(file.matches.length)),
+						badge(String(file.matches.length)),
 					),
 				);
 				for (const match of file.matches) {

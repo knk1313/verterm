@@ -21,10 +21,13 @@ import type {
 	SmokeReport,
 	LayoutState,
 } from "../shared/config";
+import { Conversations, readConversation } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
-import { gitCommitDiff, gitCommitFiles, gitDiff, gitLog, gitStatus, pullRequest } from "./git";
-import { expectedBackend } from "./pty";
+import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
+import { defaultShell, expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
+import { keepAwake } from "./keep-awake";
+import { resourceUsage } from "./resources";
 import { RootRegistry } from "./roots";
 import { buildTex, texTarget } from "./tex";
 import { claudeHooksRegistered, codexHooksRegistered, enableClaudeHooks, enableCodexHooks, enableOpencodePlugin, opencodePluginRegistered } from "./agent-hooks";
@@ -180,6 +183,10 @@ export function startServer(options: ServerOptions) {
 	const firstRoot = roots.add(options.root);
 	// Each folder's own layout and commands (smoke runs: the user's own files and approvals stay in memory).
 	const folderLayouts = folderLayoutStore(options.smoke);
+	const conversations = new Conversations();
+
+	const awake = keepAwake(options.demo);
+	const shells = new Set<TerminalSocketData>();
 
 	const bootstrap = (): ClientBootstrap => ({
 		config,
@@ -188,6 +195,7 @@ export function startServer(options: ServerOptions) {
 		root: roots.info(firstRoot)!,
 		home: homedir(),
 		platform: process.platform,
+		defaultShell: defaultShell().shell,
 		ptyBackend: expectedBackend(),
 		smoke: options.smoke,
 	});
@@ -307,6 +315,14 @@ export function startServer(options: ServerOptions) {
 				}
 			}
 
+			case "/api/agent/conversation": {
+				// The terminal is named, never a file: the transcript is the one its own hook reported.
+				const pane = query.get("pane") ?? "";
+				if (!PANE_ID.test(pane)) return fail(400, "bad pane");
+				const after = Number(query.get("after") ?? 0);
+				return json(await readConversation(conversations.path(pane), Number.isSafeInteger(after) && after > 0 ? after : 0, query.get("session")));
+			}
+
 			case "/api/git/status": {
 				const root = roots.path(rootId);
 				return root ? json(await gitStatus(root)) : fail(404, "unknown root");
@@ -343,6 +359,16 @@ export function startServer(options: ServerOptions) {
 			case "/api/git/pr": {
 				const root = roots.path(rootId);
 				return root ? json({ pr: await pullRequest(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/git/worktrees": {
+				const root = roots.path(rootId);
+				return root ? json({ info: await gitWorktreeInfo(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/git/issues": {
+				const root = roots.path(rootId);
+				return root ? json({ issues: await gitIssues(root) }) : fail(404, "unknown root");
 			}
 
 			case "/api/tex/target":
@@ -399,6 +425,19 @@ export function startServer(options: ServerOptions) {
 			case "/api/usage":
 				if (!config.usage.show) return json({ fetchedAt: Date.now(), providers: [] });
 				return json(await usageReport(options.demo, query.get("refresh") === "1"));
+
+			case "/api/keep-awake": {
+				if (!isPost) return json(awake.state());
+				const { on } = await jsonBody(request);
+				try {
+					return json(await awake.set(on === true));
+				} catch (error) {
+					return fail(400, error instanceof Error ? error.message : String(error));
+				}
+			}
+
+			case "/api/resources":
+				return json({ usage: await resourceUsage([...shells].flatMap((data) => (data.session?.pid ? [{ pane: data.pane, pid: data.session.pid }] : []))) });
 
 			case "/api/notify": {
 				if (!isPost) return fail(405, "method not allowed");
@@ -648,7 +687,7 @@ export function startServer(options: ServerOptions) {
 				...(pane ? { VERTERM_PANE_ID: pane } : {}),
 				[pathKey]: env[pathKey] ? `${options.cliDir}${delimiter}${env[pathKey]}` : options.cliDir,
 			};
-		}, options.pets),
+		}, options.pets, shells, conversations),
 	});
 
 	controlPort = server.port ?? 0;

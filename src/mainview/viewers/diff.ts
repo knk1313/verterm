@@ -1,11 +1,12 @@
 // Read-only unified diff of one file: against HEAD, or within a specific commit.
 
-import { h } from "../dom";
+import { h, iconButton } from "../dom";
 import { icons } from "../icons";
 import type { TabView } from "../layout";
 import { createFindBar } from "../findbar";
 import { baseName } from "../paths";
-import { errorBox, type ViewerContext } from "./shared";
+import { createDiffNotes } from "./diff-notes";
+import { errorBox, highlight, type ViewerContext } from "./shared";
 
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
 export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
@@ -17,12 +18,34 @@ export const commitDiffKey = (rootId: string, commit: string, path: string) => `
  */
 export const MAX_DIFF_ROWS = 20_000;
 
-/** The diff as rows (exported for the smoke test). */
-export function renderDiff(diff: string): HTMLElement {
+/**
+ * Only a diff of at most this many lines is coloured as code: each line is parsed on its own, and
+ * a diff longer than this is looked through, not read.
+ */
+const MAX_COLOURED_ROWS = 3000;
+
+/** The highlighter's name for a file's language, from its extension ("" when it has none). */
+export const languageOf = (path: string) => /\.([\w+#-]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+
+/** One line of a diff, its text coloured as code of `language` ("" leaves it plain). A number of 0 is not known. */
+export function diffRow(kind: "add" | "del" | "ctx" | "meta", oldLine: number, newLine: number, text: string, language = ""): HTMLElement {
+	const mark = kind === "add" ? "+" : kind === "del" ? "-" : kind === "ctx" ? " " : "";
+	return h(
+		`div.diff-row.${kind}`,
+		null,
+		h("span.diff-num", null, kind === "add" || kind === "meta" || !oldLine ? "" : String(oldLine)),
+		h("span.diff-num", null, kind === "del" || kind === "meta" || !newLine ? "" : String(newLine)),
+		language ? h("span.diff-text", { html: mark + highlight(text, language) }) : h("span.diff-text", null, mark + text),
+	);
+}
+
+/** The diff as rows; `path` says how to colour them (exported for the smoke test). */
+export function renderDiff(diff: string, path = ""): HTMLElement {
 	const table = h("div.diff");
 	let oldLine = 0;
 	let newLine = 0;
 	const lines = diff.replace(/\n$/, "").split("\n");
+	const language = lines.length <= MAX_COLOURED_ROWS ? languageOf(path) : "";
 	for (const [index, line] of lines.entries()) {
 		if (index >= MAX_DIFF_ROWS) {
 			const left = (lines.length - index).toLocaleString();
@@ -39,15 +62,7 @@ export function renderDiff(diff: string): HTMLElement {
 		// File headers ("diff --git", "index", "---", "+++") before the first hunk.
 		if (oldLine === 0 && newLine === 0) continue;
 		const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : line[0] === "\\" ? "meta" : "ctx";
-		table.append(
-			h(
-				`div.diff-row.${kind}`,
-				null,
-				h("span.diff-num", null, kind === "add" || kind === "meta" ? "" : String(oldLine)),
-				h("span.diff-num", null, kind === "del" || kind === "meta" ? "" : String(newLine)),
-				h("span.diff-text", null, line || " "),
-			),
-		);
+		table.append(diffRow(kind, oldLine, newLine, kind === "meta" ? line : line.slice(1), language));
 		if (kind === "ctx" || kind === "del") oldLine++;
 		if (kind === "ctx" || kind === "add") newLine++;
 	}
@@ -66,16 +81,28 @@ interface DiffTabSpec {
 	empty: string;
 	key: string;
 	immutable: boolean;
+	/** Short hash, for the diff of a commit (notes sent to an agent name it). */
+	commit?: string;
 	load(): Promise<string>;
 }
 
 function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 	const body = h("div.viewer-scroll");
-	const open = h("button.text-btn", { onClick: () => ctx.openFile(spec.path) }, "ファイルを開く");
-	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), open), body);
-	const find = createFindBar(el, () => body);
+	const open = iconButton(icons.file, "ファイルを開く", () => ctx.openFile(spec.path));
 	// The watcher re-reads working-tree diffs every few seconds; redraw only when it changed.
 	let shown: string | null = null;
+	/** What was read last; it waits while a note is being written. */
+	let latest: string | null = null;
+	const draw = () => {
+		if (latest !== shown && latest !== null) {
+			shown = latest;
+			body.replaceChildren(latest.trim() ? renderDiff(latest, spec.path) : h("div.viewer-empty", null, spec.empty));
+		}
+		notes.place();
+	};
+	const notes = createDiffNotes({ path: spec.path, commit: spec.commit, body, closed: draw, deliver: ctx.sendToAgent });
+	const el = h("div.viewer", null, h("div.viewer-bar", null, h("span.viewer-path", null, spec.heading), ...notes.bar, open), body);
+	const find = createFindBar(el, () => body);
 	return {
 		kind: "diff",
 		title: spec.title,
@@ -87,16 +114,17 @@ function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 		// watcher re-reads visible diffs periodically instead.
 		el,
 		find: () => find.open(),
+		closeWarning: () => notes.closeWarning(`${baseName(spec.path)} の差分`),
 		async reload() {
 			if (spec.immutable && shown !== null) return;
 			try {
-				const diff = await spec.load();
-				if (diff === shown) return;
-				shown = diff;
-				body.replaceChildren(diff.trim() ? renderDiff(diff) : h("div.viewer-empty", null, spec.empty));
+				latest = await spec.load();
+				if (!notes.editing() && latest !== shown) draw();
 			} catch (error) {
-				shown = null;
+				if (notes.editing()) return;
+				shown = latest = null;
 				body.replaceChildren(errorBox(error));
+				notes.place();
 			}
 		},
 	};
@@ -121,6 +149,7 @@ export function createCommitDiffTab(commit: string, shortHash: string, path: str
 	return buildDiffTab(
 		{
 			path,
+			commit: shortHash,
 			title: `${baseName(path)} (${shortHash})`,
 			heading: `${path}（${shortHash} の差分）`,
 			empty: "このコミットにテキスト差分はありません",

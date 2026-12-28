@@ -1,6 +1,6 @@
 // Image tab with zoom (buttons, or Ctrl/Cmd + wheel).
 
-import { h, iconButton } from "../dom";
+import { h, iconButton, textButton } from "../dom";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
 import { baseName } from "../paths";
@@ -47,7 +47,7 @@ export function createImageTab(path: string, ctx: ViewerContext): TabView {
 			info,
 			iconButton(icons.minus, "縮小", () => step(1 / 1.25)),
 			iconButton(icons.plus, "拡大", () => step(1.25)),
-			h("button.text-btn", { title: "実寸", onClick: () => ((zoom = 1), apply()) }, "100%"),
+			textButton("100%", () => ((zoom = 1), apply()), { attrs: { title: "実寸" } }),
 			iconButton(icons.fit, "ウィンドウに合わせる", () => ((zoom = "fit"), apply())),
 		),
 		body,

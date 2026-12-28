@@ -191,7 +191,7 @@ export class NotificationCenter<Owner extends object> {
 			h(
 				"div.panel",
 				{ role: "dialog", "aria-modal": "true", "aria-label": "通知" },
-				h("header.panel-head", null, h("span.panel-icon", { html: icons.bell }), "通知", h("span.spacer"), clear),
+				h("header.panel-head", null, h("span.panel-icon", { html: icons.bell }), h("span.panel-title", null, "通知"), h("span.spacer"), clear),
 				rows.length > 0 ? h("div.panel-list", null, ...rows) : h("div.panel-empty", null, "通知はありません"),
 			),
 		);

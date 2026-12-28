@@ -25,7 +25,7 @@ import { approvalBar, specFromLayout } from "./folder-layout";
 import { PaneLayout, type PaneGitInfo, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
-import { toast } from "./overlay";
+import { copyText, menuUnder, toast } from "./overlay";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -107,19 +107,16 @@ export class WorkspaceManager {
 	) {
 		this.notifications = new NotificationCenter<Workspace>({
 			isVisible: (owner, view) => owner === this.active && owner.layout.visibleViews().includes(view),
-			reveal: (owner, view) => {
-				this.switchTo(owner);
-				const group = this.groupOf(owner, view);
-				if (!group) return;
-				this.switchGroup(owner, group);
-				group.layout.revealView(view);
-			},
+			reveal: (owner, view) => this.reveal(owner, view),
 			ownerName: (owner) => owner.root.name,
 			onChange: () => this.notify(),
 		});
 		// Coming back to the window acknowledges what is in front.
 		window.addEventListener("focus", () => this.notify());
 	}
+
+	/** Something is being opened, or brought to the front (set by the page: what lies over the panes steps aside). */
+	onOpen = () => {};
 
 	get current(): Workspace {
 		if (!this.active) throw new Error("no workspace yet");
@@ -216,6 +213,17 @@ export class WorkspaceManager {
 		return workspace.groups.find((group) => group.layout.views().includes(view)) ?? null;
 	}
 
+	/** Bring a tab to the front, wherever it is: its workspace, its group, its pane. */
+	reveal(workspace: Workspace, view: TabView) {
+		if (!this.list.includes(workspace)) return;
+		this.onOpen();
+		this.switchTo(workspace);
+		const group = this.groupOf(workspace, view);
+		if (!group) return;
+		this.switchGroup(workspace, group);
+		group.layout.revealView(view);
+	}
+
 	/** Every tab of the workspace, in all its groups. */
 	views(workspace: Workspace): TabView[] {
 		return workspace.groups.flatMap((group) => group.layout.views());
@@ -223,6 +231,7 @@ export class WorkspaceManager {
 
 	/** Open another group in the workspace, after the one on screen, with one terminal, and show it. */
 	newGroup(workspace: Workspace = this.current): Group {
+		this.onOpen();
 		const group = this.addGroup(workspace, null, workspace.groups.indexOf(workspace.group) + 1);
 		this.switchGroup(workspace, group);
 		group.layout.newTerminal();
@@ -504,6 +513,7 @@ export class WorkspaceManager {
 	 * (a tab opened before the workspace followed a `cd`).
 	 */
 	openFile(workspace: Workspace, path: string, at?: { line: number; column?: number; length?: number }, files = workspace.files): OpenedFile {
+		this.onOpen();
 		const jump = (view: TabView) => {
 			if (at) view.goToLine?.(at.line, at.column, at.length);
 		};
@@ -633,6 +643,7 @@ export class WorkspaceManager {
 
 	/** Show a file's changes against HEAD. */
 	openDiff(workspace: Workspace, path: string): OpenedFile {
+		this.onOpen();
 		const existing = workspace.layout.findByKey(diffKey(workspace.files.id, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
@@ -647,6 +658,7 @@ export class WorkspaceManager {
 
 	/** Show a file's changes within a specific commit. */
 	openCommitDiff(workspace: Workspace, commit: string, shortHash: string, path: string): OpenedFile {
+		this.onOpen();
 		const existing = workspace.layout.findByKey(commitDiffKey(workspace.files.id, commit, path));
 		if (existing) {
 			workspace.layout.revealView(existing);
@@ -661,6 +673,7 @@ export class WorkspaceManager {
 
 	/** Open the built-in browser in a pane to the right (cmux's Cmd+Shift+L). */
 	openBrowser(workspace: Workspace, url = "about:blank") {
+		this.onOpen();
 		const view = createBrowserTab(url, this.viewerContext(workspace, workspace.group));
 		workspace.layout.openBeside(view);
 		return view;
@@ -677,6 +690,41 @@ export class WorkspaceManager {
 		workspace.explorer.setGitStatus(status);
 		for (const group of workspace.groups) group.layout.setGitInfo(gitInfo(status));
 		this.notify();
+	}
+
+	/** See ViewerContext.sendToAgent. With no agent running, the text goes to the clipboard. */
+	sendToAgent(workspace: Workspace, text: string, at: HTMLElement, sent: () => void) {
+		const copy = async (why: string) => {
+			if (await copyText(text)) toast(`${why}、クリップボードにコピーしました（メモは残しています）`);
+			else toast(`${why}、クリップボードへのコピーもできませんでした（メモは残しています）`, "error");
+		};
+		const paste = (terminal: TerminalTab) => {
+			if (!terminal.connected()) return void copy("ターミナルが終了しているので");
+			const show = () => {
+				sent();
+				this.reveal(workspace, terminal);
+				terminal.focus?.();
+			};
+			// Shown as a conversation: into its box, where it can be read before it is sent.
+			if (terminal.compose(text)) return show();
+			// A permission prompt has no field: it would swallow the text.
+			const state = terminal.status?.agentState;
+			if (state?.state === "waiting" && state.asking !== false) return void copy("エージェントが確認を待っているので");
+			// Its line breaks would submit it line by line.
+			if (!terminal.bracketedPaste()) return void copy("エージェントが貼り付けを受け付けない状態なので");
+			terminal.paste(text);
+			show();
+		};
+		const agents = this.terminals(workspace).filter((terminal) => terminal.connected() && (terminal.status?.agent || terminal.status?.agentState));
+		if (agents.length === 0) return void copy("エージェントが動いているターミナルがないので");
+		if (agents.length === 1) return paste(agents[0]!);
+		menuUnder(
+			at,
+			agents.map((terminal) => ({
+				label: `${agentTitle(terminal.status!.agent ?? terminal.status!.agentState!.agent)} · ${terminal.title} · ${this.groupOf(workspace, terminal)?.name ?? ""}`,
+				run: () => paste(terminal),
+			})),
+		);
 	}
 
 	/** The terminals of the workspace, in all its groups. */
@@ -728,6 +776,7 @@ export class WorkspaceManager {
 			openFile: (target, line) => void this.openFile(workspace, target, line ? { line } : undefined, files),
 			changed: (view) => group.layout.refresh(view),
 			findFile: (target) => group.layout.findByKey(fileKey(files.id, target)),
+			sendToAgent: (text, at, sent) => this.sendToAgent(workspace, text, at, sent),
 			openBesideOf: async (target, anchor) => {
 				const { view, loaded } = this.createFileView(workspace, group, target, files);
 				if (this.boot.config.preview.openBeside) group.layout.openBesideOf(view, anchor);

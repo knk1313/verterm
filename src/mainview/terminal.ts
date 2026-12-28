@@ -10,6 +10,7 @@ import { Ghostty, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
 import { api, type RootApi } from "./api";
+import { createConversationView } from "./conversation";
 import { bannerParts, h, iconButton } from "./dom";
 import { terminalKey } from "./keys";
 import { icons } from "./icons";
@@ -94,6 +95,10 @@ export interface TerminalTab extends TabView {
 	connected(): boolean;
 	/** Type text as a paste: bracketed when the program asked for it, so its line breaks do not submit it. */
 	paste(text: string): void;
+	/** Put text into the conversation's box, if the tab shows its conversation; false: it shows the terminal. */
+	compose(text: string): boolean;
+	/** Whether the program asked for bracketed paste: without it, pasted line breaks submit. */
+	bracketedPaste(): boolean;
 	/** The text currently on screen, one line per row (for tests). */
 	screenText(): string;
 	/** ghostty-web's hidden input element (IME target). */
@@ -261,7 +266,7 @@ export function createTerminalTab(
 		if (!pendingResume || exited) return;
 		send({ type: "input", data: `${resumeCommand(pendingResume)}\r` });
 		dropResume();
-		input?.focus();
+		view.focus?.();
 	};
 	/** Output arrived since the text was last kept. */
 	let unsavedOutput = false;
@@ -342,8 +347,13 @@ export function createTerminalTab(
 		if (!shellReady && message.type === "input") early.push(message);
 		else if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 	};
+	/** Something was typed that no Enter has sent yet, or a conversion is open (see ConversationHost.quiet). */
+	let halfTyped = false;
+	let converting = false;
 	/** Input for the program (typed, pasted, sent): like Ghostty, it brings the view back to the bottom. */
 	const typeIn = (data: string) => {
+		// ESC CR is Shift+Enter: a new line in what is being written.
+		halfTyped = !/(^|[^\x1b])\r$|\x03$/.test(data) && (halfTyped || /[^\x00-\x1f\x7f]/.test(data.replace(/\x1b\[[\d;?]*[A-Za-z~]/g, "")));
 		flushOutput();
 		term?.scrollToBottom();
 		send({ type: "input", data });
@@ -422,9 +432,9 @@ export function createTerminalTab(
 		cursorAccent: theme.background,
 		// A neutral grey, not the accent: a large green block was hard on the eyes.
 		// The text keeps its colour (ghostty-web's default draws it dark).
-		selectionBackground: isHexColor(options.foreground ?? theme.text) ? `${options.foreground ?? theme.text}40` : "rgba(128, 128, 128, 0.35)",
+		selectionBackground: isHexColor(options.foreground ?? theme.text) ? `${options.foreground ?? theme.text}40` : "rgba(128, 128, 128, 0.35)", // style-ok: a canvas colour, when the text's cannot be made translucent
 		selectionForeground: options.foreground ?? theme.text,
-		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])),
+		...Object.fromEntries(ANSI_NAMES.map((name, index) => [name, theme.ansi[index] ?? "#808080"])), // style-ok: a theme edited by hand may name fewer
 	});
 
 	// ghostty-web fixes the default colours and the 16 ANSI colours inside the
@@ -551,6 +561,7 @@ export function createTerminalTab(
 				switch (message.type) {
 					case "status":
 						view.status = message.status;
+						conversation.update(message.status);
 						// An agent reports a conversation here (the one offered, resumed by hand, or another): nothing left to offer.
 						if (message.status.agentSession && pendingResume) dropResume();
 						if (boot.smoke) {
@@ -661,7 +672,7 @@ export function createTerminalTab(
 			refit();
 			renderer?.poke();
 		});
-		if (paneFocused) input.focus();
+		if (paneFocused) view.focus?.();
 	};
 
 	const finder = createTerminalFind(
@@ -669,8 +680,35 @@ export function createTerminalTab(
 		() => term,
 		() => written,
 		() => renderer?.redraw(),
-		{ onClose: () => input?.focus() },
+		{ onClose: (quietly) => quietly || input?.focus() },
 	);
+
+	el.addEventListener("compositionstart", () => (converting = true));
+	el.addEventListener("compositionend", () => (converting = false));
+
+	// The agent's conversation, laid over the terminal while chosen; the terminal runs on underneath.
+	const conversation = createConversationView({
+		host: el,
+		pane: scrollbackId,
+		paste: (text) => term?.paste(text),
+		send: (data) => typeIn(data),
+		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
+		auto: () => boot.config.conversation.auto,
+		quiet: () => !halfTyped && !converting,
+		cover(covered) {
+			// Out of reach of Tab and of the find bar's closing: what is typed must not go in unseen.
+			// Quietly: the view may come by itself, while the keyboard is in another place.
+			if (covered) finder.close(true);
+			host.inert = covered;
+		},
+		focused: () => paneFocused,
+		focusTerminal: () => input?.focus(),
+		openFile: async (file) => {
+			const path = await hooks.resolvePath(view, file);
+			if (path) hooks.onOpenPath(view, path);
+			return path !== null;
+		},
+	});
 
 	const view: TerminalTab = {
 		kind: "terminal",
@@ -679,7 +717,9 @@ export function createTerminalTab(
 		el,
 		whenReady,
 		finder,
-		find: () => finder.open(),
+		find: () => (conversation.visible() ? conversation.find() : finder.open()),
+		toggleConversation: () => conversation.toggle(),
+		compose: (text) => conversation.compose(text),
 		status: null,
 		state: () => {
 			if (exited) return null;
@@ -717,6 +757,7 @@ export function createTerminalTab(
 		send: typeIn,
 		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		paste: (text) => term?.paste(text),
+		bracketedPaste: () => !!term?.getMode(2004),
 		inputElement: () => term?.textarea ?? null,
 		compositionEndings: () => [...compositionEndings],
 		viewportY: () => term?.getViewportY() ?? 0,
@@ -773,6 +814,8 @@ export function createTerminalTab(
 		// Ctrl+L makes the shell redraw its prompt on a clean screen; the
 		// scrollback is dropped on our side.
 		clear() {
+			// Not from the conversation view: what is typed there never reaches the terminal unasked.
+			if (conversation.visible()) return;
 			flushOutput();
 			term?.clear();
 			written++;
@@ -788,7 +831,9 @@ export function createTerminalTab(
 				host.replaceChildren(h("div.viewer-error", null, `ターミナルを初期化できません: ${error}`));
 			});
 		},
+		onHide: () => conversation.setOnScreen(false),
 		onShow() {
+			conversation.setOnScreen(true);
 			if (!started) {
 				view.startNow();
 			} else {
@@ -810,10 +855,12 @@ export function createTerminalTab(
 			}
 		},
 		focus() {
-			input?.focus();
+			if (conversation.visible()) conversation.focus();
+			else input?.focus();
 		},
 		dispose() {
 			disposed = true;
+			conversation.dispose();
 			cancelScheduledFlush();
 			pendingChunks = [];
 			pendingBytes = 0;

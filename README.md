@@ -7,7 +7,7 @@ cmux の操作感（縦のワークスペースタブ、ペイン分割、通知
 - プレビュー: Markdown（markdown-it、highlight.js、KaTeX、Mermaid）、PDF（pdf.js）、画像、差分
 - 土台: TypeScript と Electrobun 2（Bun のメインプロセスと OS 標準の WebView）
 
-![verTerm の画面。左にグループ（エージェントの状態、ブランチ、ポート）と AI の使用量、中央にエージェントと開発サーバーのターミナル、右端にファイルツリー](docs/screenshot.png)
+![verTerm の画面。左にグループ（エージェントの状態、ブランチ）と AI の使用量、中央に Claude Code の会話とメモを付けた差分、右端に git の変更の一覧](docs/screenshot.png)
 
 ## 起動
 
@@ -42,6 +42,8 @@ VERTERM_WORKSPACE=~/dev/myproject npm run dev
 - **ワークスペースとペイン**：上のバーにタブで並ぶワークスペース、その中のグループ、上下左右の分割、タブ。タブはドラッグで並べ替え、別のペインへの移動、端に落としての分割ができます
 - **ターミナル**：ghostty-web。日本語入力、パスと URL の ⌘クリック、`cd` へのツリーの追従
 - **ワークスペースのタブとグループ一覧**：上のバーのタブにワークスペースを並べ、入力待ちの数を出します。左の一覧には、ワークスペースの中のグループ（分割とタブを持つ1画面）ごとに、実行中のコマンド、エージェントの状態（実行中・入力待ち・完了）、通知、ブランチ、ポートを出します
+- **会話の表示**：Claude Code の会話を、Markdown と差分で読みやすく描きます。ターミナルとはいつでも切り替えられます
+- **並行作業**：Issue や指示から作業ツリーを作って、エージェントを始められます。差分にメモを付けて、まとめて送り返せます
 - **AI の使用量**：Claude、OpenAI Codex、GitHub Copilot、Antigravity の使用率とリセットまでの時間
 - **ファイル**：ツリー、名前で開く（⌘P）、全文検索、作成・移動・削除、編集と保存
 - **プレビュー**：Markdown（数式、Mermaid、HTML）、PDF、画像、差分。エージェントが書き換えると自動で更新します
@@ -55,6 +57,7 @@ VERTERM_WORKSPACE=~/dev/myproject npm run dev
 | 文書 | 内容 |
 | --- | --- |
 | [できること](docs/features.md) | 機能ごとの詳しい説明 |
+| [エージェントに任せて、見て回る機能](docs/features-tasks.md) | ステータスバー、ジャンプ、作業ツリーのタスク、差分のメモ、会話の表示 |
 | [ショートカット](docs/shortcuts.md) | macOS と Windows のキーの一覧 |
 | [設定](docs/settings.md) | 設定画面の項目と `~/.verterm/config.json` |
 | [動作確認](docs/testing.md) | 自動テストの項目、CI、手動の確認 |

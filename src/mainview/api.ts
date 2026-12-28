@@ -11,7 +11,9 @@ import type {
 	LayoutState,
 	GitCommitFile,
 	GitHistory,
+	GitIssue,
 	GitStatus,
+	GitWorktreeInfo,
 	PullRequest,
 	RestoredSession,
 	RootInfo,
@@ -20,7 +22,10 @@ import type {
 	TreeEntry,
 	UsageReport,
 	UsageProvider,
+	KeepAwake,
+	ResourceUsage,
 } from "../shared/config";
+import type { ConversationPage } from "../shared/conversation";
 import type { TexBuildResult, TexTarget } from "../shared/tex";
 import type { ControlReply, ControlRequest } from "../shared/control";
 import type { CompositionEnding } from "./terminal-input";
@@ -95,6 +100,10 @@ export interface RootApi {
 	gitCommitFiles(commit: string): Promise<GitCommitFile[]>;
 	gitCommitDiff(commit: string, path: string): Promise<string>;
 	pullRequest(): Promise<PullRequest | null>;
+	/** What a new worktree needs to know; null outside a repository. */
+	gitWorktrees(): Promise<{ info: GitWorktreeInfo | null }>;
+	/** Open GitHub issues; null when `gh` cannot list them. */
+	gitIssues(): Promise<{ issues: GitIssue[] | null }>;
 	/** What building this .tex file works on (its `%!TEX root`) and the PDF it makes. */
 	texTarget(path: string): Promise<TexTarget>;
 	/** Build a .tex file with the command in the settings (one build at a time per document). */
@@ -114,6 +123,9 @@ export const api = {
 	config: () => request<ClientBootstrap>("/api/config"),
 	pickFolder: () => request<{ root: RootInfo | null }>("/api/pick-folder", {}, post()),
 	openExternal: (url: string) => request("/api/open-external", {}, post({ url })),
+	/** What was added to the Claude Code conversation of a terminal (its pane id) since `after` of `session`. */
+	conversation: (pane: string, after: number, session: string | null) =>
+		request<ConversationPage>("/api/agent/conversation", { pane, after, ...(session ? { session } : {}) }),
 	smoke: (report: unknown) => request("/api/smoke", {}, post(report)),
 	/** Smoke runs only: the scratch scrollback folder's permissions, after the launch tidy-up for `tidy` if given. */
 	smokeScrollback: (tidy?: SessionState) =>
@@ -126,6 +138,8 @@ export const api = {
 	smokeConfigFile: (onDisk: string, before: unknown, edited: unknown) => request<{ saved: unknown; files: number }>("/api/smoke/config-file", {}, post({ onDisk, before, edited })),
 	/** Smoke runs only: the changes listed, and their diffs, after `git rm gone.txt` in a scratch repository (`never`: of a file it never had). */
 	smokeGitRemoved: () => request<{ files: GitStatus["files"]; diff: string; never: string }>("/api/smoke/git-removed", {}, post()),
+	/** Smoke runs only: a scratch repository with one commit, opened as a root; with `remove`, that folder and its worktrees are deleted. */
+	smokeTaskRepo: (remove?: string) => request<{ root: RootInfo }>("/api/smoke/task-repo", {}, post({ remove })),
 	/** Antigravity's usage parsed from a sample `agy usage --json` payload (src/bun/usage/antigravity.ts). */
 	smokeAntigravityUsage: () => request<{ provider: UsageProvider }>("/api/smoke/antigravity-usage", {}, post()),
 	/** Smoke runs only: a growing session log read in steps (src/bun/usage/logs.ts). */
@@ -163,6 +177,9 @@ export const api = {
 	agentHooks: () => request<Record<HookAgent, boolean>>("/api/agent-hooks"),
 	enableAgentHooks: (agent: HookAgent) => request<Record<HookAgent, boolean>>("/api/agent-hooks", {}, post({ agent })),
 	enableClaudeLimits: () => request("/api/usage/claude-limits", {}, post()),
+	keepAwake: () => request<KeepAwake>("/api/keep-awake"),
+	setKeepAwake: (on: boolean) => request<KeepAwake>("/api/keep-awake", {}, post({ on })),
+	resources: async () => (await request<{ usage: ResourceUsage | null }>("/api/resources")).usage,
 	usage: (refresh = false) => request<UsageReport>("/api/usage", refresh ? { refresh: "1" } : {}),
 	saveConfig: (config: VertermConfig) =>
 		request<{ config: VertermConfig }>("/api/config", {}, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(config) }),
@@ -257,6 +274,8 @@ export const api = {
 			gitCommitFiles: async (commit) => (await request<{ files: GitCommitFile[] }>("/api/git/commit-files", { root, commit })).files,
 			gitCommitDiff: async (commit, path) => (await request<{ diff: string }>("/api/git/commit-diff", { root, commit, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
+			gitWorktrees: () => request<{ info: GitWorktreeInfo | null }>("/api/git/worktrees", { root }),
+			gitIssues: () => request<{ issues: GitIssue[] | null }>("/api/git/issues", { root }),
 			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
 			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),
 			ptySocket(cols, rows, cwd, pane) {

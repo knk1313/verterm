@@ -72,6 +72,7 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	searchFiles: "全文検索",
 	find: "このタブの中を検索",
 	jumpToUnread: "最新の未読通知へ移動",
+	jumpAnywhere: "どこへでもジャンプ",
 	toggleNotifications: "通知の一覧",
 	openBrowser: "ブラウザーを右に開く",
 	focusTerminal: "ターミナルにフォーカス",
@@ -80,7 +81,9 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomOut: "縮小",
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
+	toggleConversation: "会話の表示とターミナルを切り替える",
 	openSettings: "設定",
+	newTask: "作業ツリーで新しいタスク",
 };
 
 /** Files of a made-up project, for quick open. */

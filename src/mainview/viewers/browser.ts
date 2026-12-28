@@ -85,7 +85,7 @@ function navigatedUrl(detail: unknown): string | undefined {
 let counter = 0;
 
 export function createBrowserTab(initialUrl: string, ctx: ViewerContext): BrowserTab {
-	const address = h("input.address", { type: "text", spellcheck: "false", placeholder: "URL または検索語" });
+	const address = h("input.field.address", { type: "text", spellcheck: "false", placeholder: "URL または検索語" });
 	const surface = h("div.browser-surface");
 	const useWebview = customElements.get("electrobun-webview") !== undefined;
 	let current = normalizeUrl(initialUrl);
@@ -226,11 +226,11 @@ export function createBrowserTab(initialUrl: string, ctx: ViewerContext): Browse
 			"div.viewer-bar",
 			null,
 			iconButton(icons.back, "戻る", () => (webview ? webview.goBack() : history.back())),
-			iconButton(icons.forward, "進む", () => (webview ? webview.goForward() : history.forward())),
+			iconButton(icons.forward, "進む", () => (webview ? webview.goForward() : history.forward()), { className: "bar-extra" }),
 			// On the start page this redraws it: reloading would bring back the hidden page.
 			iconButton(icons.refresh, "再読み込み", () => (onStart() ? drawStart() : webview ? webview.reload() : frame && (frame.src = current))),
 			address,
-			iconButton(icons.external, "既定のブラウザーで開く", () => void api.openExternal(current).catch(console.error)),
+			iconButton(icons.external, "既定のブラウザーで開く", () => void api.openExternal(current).catch(console.error), { className: "bar-extra" }),
 		),
 		surface,
 	);

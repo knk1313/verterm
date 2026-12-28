@@ -215,7 +215,7 @@ export interface ShortcutHandlers {
 function selectsText(event: KeyboardEvent, isMac: boolean): boolean {
 	if (isMac || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || !event.code.startsWith("Arrow")) return false;
 	const target = event.target;
-	if (!(target instanceof HTMLElement) || target.closest(".terminal-view")) return false;
+	if (!(target instanceof HTMLElement) || target.closest(".terminal-host")) return false;
 	return target.isContentEditable || target.matches("input, textarea");
 }
 

@@ -42,7 +42,7 @@ function mutedText(text: string, background: string, raised: string): string {
 }
 
 function preset(id: string, name: string, background: string, text: string, accent: string, ansi: string): ThemePreset {
-	const surfaceRaised = mix(background, text, 0.08);
+	const surfaceRaised = mix(background, text, 0.1);
 	return {
 		id,
 		name,
@@ -50,9 +50,10 @@ function preset(id: string, name: string, background: string, text: string, acce
 			preset: id,
 			accent,
 			background,
-			surface: mix(background, "#000000", 0.12),
+			// The chrome around the panes: a step lighter than the panes themselves.
+			surface: mix(background, text, 0.06),
 			surfaceRaised,
-			border: mix(background, text, 0.13),
+			border: mix(background, text, 0.14),
 			text,
 			textMuted: mutedText(text, background, surfaceRaised),
 			ansi: ansi.split(" "),
@@ -67,12 +68,12 @@ const verterm: ThemePreset = {
 	colors: {
 		preset: "verterm",
 		accent: "#39FF14",
-		background: "#1e1e1e",
-		surface: "#1b1b1b",
-		surfaceRaised: "#2a2a2a",
-		border: "#2e2e2e",
+		background: "#161616",
+		surface: "#242424",
+		surfaceRaised: "#2d2d2d",
+		border: "#323232",
 		text: "#d4d4d4",
-		textMuted: "#929292",
+		textMuted: "#9a9a9a",
 		ansi: "#2a2a2a #ff6b6b #2FD411 #e6c452 #5aa9e6 #c58af9 #4dd0c8 #cccccc #6b6b6b #ff8a8a #39FF14 #ffd866 #7cc0ff #d9a9ff #6fe7df #f5f5f5".split(" "),
 	},
 };

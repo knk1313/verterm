@@ -374,9 +374,9 @@ export function createTerminalFind(
 		},
 		{
 			...options,
-			onClose() {
+			onClose(quietly) {
 				kept = null;
-				options.onClose?.();
+				options.onClose?.(quietly);
 			},
 		},
 	);

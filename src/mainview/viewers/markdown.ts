@@ -1,13 +1,12 @@
 // Markdown tab: rendered preview (with outline and find) or the editable source.
 
-import { h, iconButton } from "../dom";
+import { h, iconButton, segments } from "../dom";
 import { createFindBar } from "../findbar";
 import { iconFor, icons } from "../icons";
 import type { TabView } from "../layout";
-import { copyText } from "../overlay";
-import { baseName, dirName, joinPath } from "../paths";
+import { baseName, decodePath, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
-import { findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
+import { addCopyButtons, findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
 import { fileKey, type ViewerContext } from "./shared";
 
 export interface MarkdownTab extends TabView {
@@ -17,14 +16,10 @@ export interface MarkdownTab extends TabView {
 	setText(text: string): void;
 }
 
-/** decodeURIComponent, or the text unchanged when it is not valid percent-encoding ("50%.png"). */
-function decodePath(text: string): string {
-	try {
-		return decodeURIComponent(text);
-	} catch {
-		return text;
-	}
-}
+const MODES = [
+	{ value: "preview", label: "プレビュー" },
+	{ value: "source", label: "編集" },
+] as const;
 
 export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab {
 	const preview = h("div.viewer-scroll");
@@ -95,16 +90,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 			if (target === null) image.removeAttribute("src");
 			else image.src = ctx.files.fileUrl(target);
 		}
-		// Copy button on each code block.
-		for (const block of result.article.querySelectorAll<HTMLElement>("pre.hljs")) {
-			const button = h("button.copy-code", { title: "コードをコピー" }, "コピー");
-			button.addEventListener("click", () => {
-				void copyText(block.querySelector("code")?.textContent ?? "");
-				button.textContent = "コピーしました";
-				setTimeout(() => (button.textContent = "コピー"), 1500);
-			});
-			block.append(button);
-		}
+		addCopyButtons(result.article);
 		result.article.addEventListener("click", onLinkClick);
 		preview.replaceChildren(result.article);
 		// Only now: a render that threw part-way is tried again next time.
@@ -116,15 +102,7 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 
 	const setMode = (next: "preview" | "source") => {
 		mode = next;
-		toggle.replaceChildren(
-			...(["preview", "source"] as const).map((each) =>
-				h(
-					`button${each === mode ? ".active" : ""}`,
-					{ "aria-pressed": String(each === mode), onClick: () => setMode(each) },
-					each === "preview" ? "プレビュー" : "編集",
-				),
-			),
-		);
+		toggle.replaceChildren(...segments(MODES, mode, setMode, (each) => ({ "aria-pressed": String(each === mode) })));
 		el.dataset.mode = mode;
 		outlineButton.hidden = mode !== "preview";
 		if (mode === "preview") drawPreview();

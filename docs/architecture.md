@@ -26,6 +26,8 @@ src/shared/tilde.ts      ホームフォルダーを ~ に短くしたパス
 src/shared/lsof-name.ts  lsof が書くファイル名を元の名前に戻す
 src/shared/tex.ts        TeX の .log の読み取り、%!TEX root の注記、コマンドの引数への分け方
 src/shared/control.ts    verterm コマンドの要求と答えの型、要求の確かめ方
+src/shared/conversation.ts Claude Code の会話の記録の行の読み取り
+src/shared/shell-quote.ts シェルに渡す文字列の引用
 src/shared/watchdog.ts   画面の生存の知らせ（heartbeat）の型と読み方
 src/bun/                 メインプロセス（Bun）
   index.ts               起動。サーバーを立ててウィンドウを開く
@@ -46,6 +48,9 @@ src/bun/                 メインプロセス（Bun）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  agent-conversation.ts  会話の表示のために、Claude Code の会話の記録を、増えた分だけ読む
+  keep-awake.ts          スリープの抑止（caffeinate など）
+  resources.ts           ターミナルから動いているプロセスの CPU とメモリーの集計
   agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる
@@ -76,6 +81,10 @@ src/mainview/            画面（WebView）
   git-panel.ts           変更一覧のパネル
   git-graph.ts           コミット履歴のグラフの列の割り当て
   settings/              設定の画面（ページの定義、入力部品、ウィンドウ）
+  conversation.ts        ターミナルの上に重ねる、Claude Code の会話の表示と入力欄
+  statusbar.ts           ウィンドウの下端のステータスバー
+  jump.ts                すべてのタブとグループから探して移る画面
+  new-task.ts            作業ツリーを作ってエージェントを始めるダイアログ
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   control.ts             verterm コマンドの要求を実行して答える
@@ -106,6 +115,7 @@ canvas/                  部品のキャンバス（npm run canvas。docs/testin
   server.ts              ページの配信と、作り物のデータを返す /api
   groups.ts              並べる部品と、その種類・状態の一覧
   camera.ts              移動と拡大・縮小、表示の位置の保存
+scripts/check-style.mjs  色・文字の大きさ・角の丸みがトークンを通っているかの検査
 scripts/smoke.mjs        ビルドして起動し、自動テストの結果を集める
 scripts/make-samples.mjs samples/sample.pdf の生成
 scripts/bench-render.ts  ターミナルの描画が1フレームに画面を読み出す時間を、ghostty-web のままと差し替え後で比べる（bun で実行）
@@ -123,15 +133,15 @@ samples/                 確認用のファイル
 
 | 種類 | 変数 | 値 |
 | --- | --- | --- |
-| 文字の大きさ | `--font-xs`、`--font-sm`、`--font-md`、`--font-lg` | 11、12、13、14px |
-| 角の丸み | `--radius-sm`、`--radius-md`、`--radius-lg`、`--radius-pill` | 4、6、10px と、両端が丸い形 |
+| 文字の大きさ | `--font-2xs`、`--font-xs`、`--font-sm`、`--font-md`、`--font-lg`、`--font-code`、`--font-doc`、`--font-clock` | 10、11、12、13、14px と、コード（12.5px）、Markdown の本文（14.5px）、新しいタブの時計（64px） |
+| 角の丸み | `--radius-xs`〜`--radius-xl`、`--radius-pill` | 4、6、8、10、14px と、両端が丸い形 |
 | 余白 | `--space-1`〜`--space-6` | 2、4、8、12、16、24px |
-| 設定の部品の高さ | `--control-height` | 26px |
+| ボタン・入力欄・切り替えの高さ | `--control-height` | 24px（どの画面でも同じ） |
 | 意味ごとの色 | `--danger`、`--warning`、`--conflict`、`--success`、`--text-strong`、`--text-soft`（`--text` と `--text-muted` の中間。テーマに追従する）ほか | `#` で書く色は `:root` の定義だけに置く |
 | 影 | `--shadow`、`--shadow-strong`、`--shadow-soft` | メニューやトースト、ダイアログ、検索ボックスの影 |
 
 - テーマで変わる色（`--accent`、`--bg`、`--text` など）は、`src/mainview/theme.ts` が起動時と設定の変更時に上書きします。意味ごとの色は、テーマでは変わりません。
-- 半透明の薄い重ね（ダイアログの後ろの暗幕、ホバー、Markdown の引用や差分の行の色付けなど）は、その場の `rgba()` のまま残しています。タブの列の端をぼかすマスクの `#000` は、色ではなく透明度の指定です。
-- Markdown、差分、PDF の本文は、拡大・縮小に合わせて大きさが変わるため、文字の大きさの変数を使いません。
+- 半透明の薄い重ねも `--hover`、`--selected`、`--hairline`、`--backdrop` などの変数を使います。直接書いた色は `scripts/check-style.mjs` がエラーにします。タブの列の端をぼかすマスクの `#000` は、色ではなく透明度の指定です。
+- Markdown と差分の本文は、`--font-doc` と `--font-code` に、拡大・縮小の倍率（`--zoom`）を掛けた大きさです。
 - 余白は、段階と同じ値だけを変数に置き換えてあります。段階にない値（6px、10px など）は、見た目を変えないよう、そのまま残しています。
-- アイコンだけのボタンは、`src/mainview/dom.ts` の `iconButton()` で作ります。大きさの違う種類（タブやワークスペースの閉じるボタン、設定の既定に戻すボタン）は、`className` で足します。
+- 文字のボタンは `textButton()`、選択肢は `segments()`、状態の印は `badge()`、アイコンだけのボタンは `iconButton()` で作ります（`src/mainview/dom.ts`）。大きさの違う種類（タブやワークスペースの閉じるボタン、設定の既定に戻すボタン）は、`className` で足します。

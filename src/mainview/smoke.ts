@@ -5,6 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
+import { parseConversation } from "../shared/conversation";
 import { readBeat } from "../shared/watchdog";
 import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
@@ -14,6 +15,8 @@ import { THEMES } from "../shared/themes";
 import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
+import { shellQuote } from "../shared/shell-quote";
+import { branchNameError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened, toastDuration } from "./overlay";
@@ -62,10 +65,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<
 
 /** Where a glyph's ink starts (left and top, in pixels) in an RGBA area, against its background colour. */
 function inkBox(data: Uint8ClampedArray, width: number, height: number, background: number[]): { left: number; top: number } | null {
-	const inked = (x: number, y: number) => {
+	const contrast = (x: number, y: number) => {
 		const at = (y * width + x) * 4;
-		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!) > 90;
+		return Math.abs(data[at]! - background[0]!) + Math.abs(data[at + 1]! - background[1]!) + Math.abs(data[at + 2]! - background[2]!);
 	};
+	// Against the strongest ink here, not a fixed amount: how faint a glyph's smoothed fringe
+	// (Windows) is depends on the theme's background.
+	let strongest = 0;
+	for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) strongest = Math.max(strongest, contrast(x, y));
+	const least = Math.max(90, strongest / 4);
+	const inked = (x: number, y: number) => contrast(x, y) > least;
 	let left = -1;
 	for (let x = 0; x < width && left < 0; x++) for (let y = 0; y < height; y++) if (inked(x, y)) { left = x; break; }
 	if (left < 0) return null;
@@ -116,6 +125,8 @@ function pressEscape() {
 
 export async function runSmoke({ boot, workspaces, sidebar, columns, first, terminal, uiReadyMs }: SmokeTargets) {
 	const checks: SmokeReport["checks"] = [];
+	// The terminal checks report made-up agents and type into the terminal: a conversation must not come over it by itself.
+	boot.config.conversation.auto = false;
 	const isWindows = boot.platform === "win32";
 	const isMac = boot.platform === "darwin";
 	// How long to wait for the shell to answer in the terminal checks. Other builds and
@@ -1003,9 +1014,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				send(press("KeyA", "\u00e5", { altKey: true }));
 				boot.config.terminal.optionAsAlt = true;
 				send(press("KeyB", "\u222b", { altKey: true }));
-				// Cmd+J is no shortcut of verTerm's: nothing is typed, and the key is
+				// Cmd+Y is no shortcut of verTerm's: nothing is typed, and the key is
 				// left uncancelled (for the menu).
-				cmdLeft = !send(press("KeyJ", "j", { metaKey: true })).defaultPrevented;
+				cmdLeft = !send(press("KeyY", "y", { metaKey: true })).defaultPrevented;
 				typed += "^[^A\u00e5^[b";
 			}
 			terminal.send("=end\r");
@@ -1013,7 +1024,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const line = terminal.output().split("keys=").at(-1)?.split("\n")[0] ?? "";
 				throw new Error(`${error instanceof Error ? error.message : error}: got "keys=${line.trim()}"`);
 			});
-			expect(cmdLeft, "the terminal cancelled Cmd+J, so the menu never gets it");
+			expect(cmdLeft, "the terminal cancelled Cmd+Y, so the menu never gets it");
 		} finally {
 			boot.config.terminal.optionAsAlt = optionAsAlt;
 			terminal.send("\x03");
@@ -2205,7 +2216,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		await until("output after the gap", () => terminal.output().includes("tbafter42"), 30_000);
 		// The notice is in the terminal's buffer (read by the terminal's find, scrollback included).
 		// Find matches within one row, so the words looked for are short enough not to wrap in a narrow pane.
-		const noticed = await terminal.finder.search("表示が追いつかず");
+		const noticed = await terminal.finder.search("表示が");
 		terminal.finder.close();
 		const onScreen = terminal.screenText().split("\n").filter((line) => line.includes("[verTerm]")).join(" | ");
 		const reports = terminal.droppedReports().slice(before);
@@ -2369,6 +2380,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(!isDirty(), "saving did not clear the unsaved state");
 		const onDisk = new TextDecoder().decode(await files.fileBytes("smoke-edit.md"));
 		expect(onDisk === text, `file on disk differs: ${JSON.stringify(onDisk.slice(0, 80))}`);
+		// The editor's own find bar: counts, matches the case on request, replaces, and goes with Esc.
+		view.find?.();
+		const bar = await until("the editor's find bar", () => view.el.querySelector<HTMLElement>(".editor-find"));
+		const [findBox, replaceBox] = bar.querySelectorAll<HTMLInputElement>(".editor-find-input");
+		expect(document.activeElement === findBox, "the keyboard is not in the find box");
+		const typeInto = (input: HTMLInputElement, value: string) => {
+			input.value = value;
+			input.dispatchEvent(new Event("input"));
+		};
+		const counted = (value: string) => until(`the find bar says ${value}`, () => bar.querySelector(".find-count")?.textContent === value, 3000);
+		typeInto(findBox!, "SMOKE");
+		await counted("2 件");
+		const caseButton = [...bar.querySelectorAll<HTMLButtonElement>(".toggle")][0]!;
+		caseButton.click();
+		await counted("0 件");
+		caseButton.click();
+		await counted("2 件");
+		typeInto(findBox!, "written");
+		typeInto(replaceBox!, "saved");
+		bar.querySelectorAll<HTMLButtonElement>(".btn")[1]!.click();
+		await counted("0 件");
+		expect(view.el.querySelector(".cm-content")?.textContent?.includes("was saved by the editor"), "replacing did not change the text");
+		findBox!.focus();
+		findBox!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
+		await until("Esc closes the find bar", () => !view.el.querySelector(".editor-find"));
+		view.setText(text);
+		await view.save?.();
 		view.setMode("preview");
 		expect(view.el.querySelector(".markdown-body h1")?.textContent === "Smoke edit", "preview did not follow the edit");
 		expect(view.el.querySelector(".front-matter")?.textContent?.includes("title: smoke"), "front matter is not shown as metadata");
@@ -2972,7 +3010,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		);
 		await until("the server takes the theme over", async () => (await api.config()).config.theme.preset === "dracula");
 		choose("verterm");
-		expect(cssVar("--bg") === "#1e1e1e" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
+		expect(cssVar("--bg") === "#161616" && (boot.config.theme.preset as string) === "verterm", "the default theme did not come back");
 		const before = boot.config.theme.accent;
 		type("アクセント", "#ff8800");
 		expect(cssVar("--accent") === "#ff8800", `accent on screen is ${cssVar("--accent")}`);
@@ -3165,12 +3203,126 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 		pieDigits.textContent = pieShown;
 		const row = panel.querySelector<HTMLElement>(".usage-compact-pies-row")!;
-		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, "the pies do not fit in the sidebar");
+		expect(row.scrollWidth <= row.clientWidth + 1 && panel.getBoundingClientRect().bottom <= sidebarEl.getBoundingClientRect().bottom + 1, `the pies do not fit in the sidebar (${sidebarEl.offsetWidth}px): ${row.scrollWidth} in ${row.clientWidth}px, cells ${widthsBefore}, ends at ${Math.round(panel.getBoundingClientRect().bottom)} of ${Math.round(sidebarEl.getBoundingClientRect().bottom)}`);
 		// Back as it was.
 		boot.config.usage.compact = compactBefore;
 		if (boot.config.usage.collapsed !== collapsedBefore) toggle().click();
 		await api.saveConfig(boot.config);
 		return `${names.join(", ")} (sample data in smoke runs); folds to ${lines.length} lines (bar, bars in line whatever the digits) or ${cells.length} equal pies, state saved`;
+	});
+
+	await check("statusbar", async () => {
+		const bar = document.getElementById("statusbar")!;
+		const button = (name: string) => bar.querySelector<HTMLButtonElement>(`.statusbar-item.${name}`)!;
+		expect(!bar.hidden && bar.offsetHeight === 26 && Math.round(bar.getBoundingClientRect().bottom) === window.innerHeight, `the status bar is ${bar.hidden ? "hidden" : `${bar.offsetHeight}px tall`}`);
+
+		// Keep awake: smoke runs flip the state only, and start no program.
+		if (!isWindows) {
+			await until("the keep-awake button", () => !button("awake").hidden);
+			const pressed = () => button("awake").getAttribute("aria-pressed") === "true";
+			expect(!pressed(), "keep awake is on at launch");
+			button("awake").click();
+			await until("keep awake on", async () => pressed() && (await api.keepAwake()).on);
+			await shot("statusbar-awake");
+			button("awake").click();
+			await until("keep awake off", async () => !pressed() && !(await api.keepAwake()).on);
+		}
+
+		// Ports: a status of its own for the terminal (a real listener would need another program).
+		const menu = () => document.querySelector<HTMLElement>(".menu");
+		const statusBefore = terminal.status!;
+		const activeBefore = layout.activeView;
+		terminal.status = { ...statusBefore, ports: [5173] };
+		workspaces.renameGroup(first.group, first.group.name ?? "");
+		await until("the port count", () => button("ports").textContent === "1");
+		button("ports").click();
+		const rows = () => [...(menu()?.querySelectorAll<HTMLButtonElement>(".menu-item") ?? [])];
+		expect(rows().some((row) => row.textContent === `:5173 — ${first.root.name}`), `the ports menu reads ${rows().map((row) => row.textContent).join(" / ")}`);
+		expect(menu()!.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top, "the ports menu does not open above the bar");
+		await shot("statusbar-ports");
+		rows()[0]!.click();
+		await until("the port opened in the built-in browser", () => first.layout.activeView?.kind === "browser");
+		first.layout.closeActive();
+		if (activeBefore) workspaces.reveal(first, activeBefore);
+		terminal.status = { ...statusBefore, ports: [] };
+		workspaces.renameGroup(first.group, first.group.name ?? "");
+		await until("no ports", () => button("ports").textContent === "0");
+		button("ports").click();
+		expect(rows().length === 1 && rows()[0]!.disabled && rows()[0]!.textContent!.includes("ありません"), "the ports menu does not say there are none");
+		pressEscape();
+		await until("the menu closes", () => !menu());
+		terminal.status = statusBefore;
+
+		// CPU and memory, read every 10 s: wait for a reading that has this terminal in it.
+		if (!isWindows) {
+			await until("the resources are measured", () => {
+				if (button("resources").hidden || !/^CPU \d+% · [\d.]+ (MB|GB)$/.test(button("resources").textContent ?? "")) return false;
+				button("resources").click();
+				const found = rows().some((row) => !row.disabled);
+				if (!found) pressEscape();
+				return found;
+			});
+			await shot("statusbar-resources");
+			const listed = rows().length;
+			rows()[0]!.click();
+			await until("a terminal in front", () => !menu() && workspaces.current.layout.activeView?.kind === "terminal");
+			workspaces.switchTo(first);
+			if (activeBefore) workspaces.reveal(first, activeBefore);
+			expect(listed >= 1, "no terminal is listed");
+		}
+
+		// The setting hides it.
+		document.getElementById("btn-settings")!.click();
+		const panel = await until("settings window", () => document.querySelector<HTMLElement>(".settings"));
+		panel.querySelector<HTMLElement>('.settings-tab[data-page="general"]')!.click();
+		const toggle = () => panel.querySelector<HTMLInputElement>('input[aria-label="ステータスバー"]')!;
+		const height = () => bar.getBoundingClientRect().height;
+		toggle().click();
+		expect(bar.hidden && height() === 0 && !boot.config.statusBar.show, "turning the setting off left the status bar");
+		toggle().click();
+		expect(!bar.hidden && boot.config.statusBar.show, "turning the setting on did not bring the status bar back");
+		document.getElementById("btn-settings")!.click();
+		await until("settings close", () => !document.querySelector(".settings"));
+		return `26px bar; keep awake toggles (stubbed); ports listed, opened and counted; ${isWindows ? "no resources on Windows" : "CPU and memory read and listed"}; the setting hides it`;
+	});
+
+	await check("jump-anywhere", async () => {
+		const palette = () => document.querySelector<HTMLElement>(".palette");
+		const names = () => [...(palette()?.querySelectorAll(".palette-row .palette-name") ?? [])].map((el) => el.textContent ?? "");
+		const input = () => palette()!.querySelector<HTMLInputElement>(".palette-input")!;
+		const press = (key: string) => input().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+		const home = workspaces.current;
+		const group = home.group;
+		const front = home.layout.activeView!;
+		const nameBefore = group.name;
+		workspaces.renameGroup(group, "smoke-jump");
+		const other = workspaces.create(home.root);
+		await withTimeout(other.terminal.whenReady, TERMINAL_WAIT_MS, "pty ready");
+
+		// The button at the top of the left column.
+		const jump = document.getElementById("btn-jump")!;
+		expect(jump.textContent!.includes("検索") && jump.getBoundingClientRect().bottom <= document.querySelector(".sidebar-head")!.getBoundingClientRect().top, "no search button above the sidebar's head");
+		jump.click();
+		await until("the picker", () => names().length > 0);
+		const total = workspaces.list.reduce((sum, workspace) => sum + workspaces.views(workspace).length + workspace.groups.filter((each) => each.name).length, 0);
+		expect(names().length === Math.min(total, 60), `${names().length} entries for ${total} tabs and named groups`);
+		await shot("jump-anywhere");
+		press("Escape");
+		expect(!palette(), "Esc did not close the picker");
+
+		// The shortcut, a search by the group's name, and Enter: back to the other workspace's tab.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", metaKey: isMac, ctrlKey: !isMac, shiftKey: !isMac, bubbles: true, cancelable: true }));
+		await until("the picker by its shortcut", () => names().length > 0);
+		input().value = "smoke-jump";
+		input().dispatchEvent(new Event("input", { bubbles: true }));
+		expect(names()[0] === "smoke-jump", `searching the group's name gave ${names().join(" / ")}`);
+		press("Enter");
+		expect(!palette() && workspaces.current === home && home.group === group, "Enter did not go to the group");
+
+		workspaces.close(other.workspace);
+		workspaces.renameGroup(group, nameBefore ?? "");
+		workspaces.reveal(home, front);
+		return `${total} entries; opened by the button and the shortcut; a group found by name is brought to the front`;
 	});
 
 	await check("launch-tidy", async () => {
@@ -3372,6 +3524,75 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `branch=${status.branch}, pane head "${heads[0]?.textContent ?? ""}", ${status.files.length} changes, new file is "${entry.status}", diff has ${added} added lines, panel lists ${rows} files and ${commitRows.length} commits`;
 	});
 
+	await check("diff-notes", async () => {
+		const name = "smoke-notes.txt";
+		const rewrite = async (lines: string[]) => {
+			await files.fs({ op: "trash", path: name }).catch(() => {});
+			await files.writeNew(name, new Blob([`${lines.join("\n")}\n`]));
+		};
+		await rewrite(["alpha", "bravo", "charlie"]);
+		const { view, loaded } = workspaces.openDiff(first, name);
+		let agent = false;
+		try {
+			await withTimeout(loaded, 20_000, "diff");
+			const one = <T extends HTMLElement>(selector: string) => view.el.querySelector<T>(selector);
+			const rowOfText = (text: string) => [...view.el.querySelectorAll<HTMLElement>(".diff-row.add")].find((row) => row.children[2]!.textContent === `+${text}`)!;
+			const add = (text: string) => {
+				rowOfText(text).dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+				const button = rowOfText(text).querySelector<HTMLButtonElement>(".diff-add");
+				expect(button && view.el.querySelectorAll(".diff-add").length === 1, "the + button does not follow the pointer");
+				button.click();
+				return one<HTMLTextAreaElement>(".diff-note textarea")!;
+			};
+			const enter = (target: HTMLElement, init: KeyboardEventInit) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+			const input = add("bravo");
+			input.value = "ここを直してください";
+			enter(input, {});
+			expect(input.isConnected, "Enter alone closed the box");
+			// The file changes under a half-written note: nothing is redrawn until the box is closed.
+			await rewrite(["zero", "alpha", "bravo", "charlie"]);
+			await view.reload!();
+			expect(input.isConnected && input.value === "ここを直してください" && !rowOfText("zero"), "the diff was redrawn under an open note");
+			enter(input, { ctrlKey: true });
+			const under = () => rowOfText("bravo").nextElementSibling?.querySelector(".diff-note-text")?.textContent;
+			expect(rowOfText("zero") && under() === "ここを直してください", `after adding, the note under "bravo" is ${under()}`);
+			const count = () => one(".diff-note-count")!.textContent;
+			expect(count() === "1", `the bar says "${count()}"`);
+			const second = add("charlie");
+			second.value = "消える行";
+			enter(second, { metaKey: true });
+			await rewrite(["zero", "alpha", "bravo", "delta"]);
+			await view.reload!();
+			expect(under() === "ここを直してください", "the note did not survive a redraw");
+			expect(one(".diff-orphans")?.textContent?.includes("行が変わりました") && one(".diff-orphans")!.textContent!.includes("消える行"), "the note of a changed line is not listed above the diff");
+			add("delta").value = "書きかけ";
+			await shot("diff-notes");
+			one(".diff-note.editing textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			expect(!one(".diff-note.editing") && count() === "2", "Esc did not cancel the box");
+			closeFront();
+			expect(layout.views().includes(view), "a tab with unsent notes closed without asking");
+			if (isWindows) return "notes survive redraws and an open box; sending is not checked on Windows";
+			// A stand-in for an agent: it asks for bracketed paste, reports itself and reads.
+			agent = true;
+			terminal.send("printf '\\033[?2004h\\033]7777;verterm-agent;claude;done;\\007'; cat >/dev/null\r");
+			await until("the agent reports", () => terminal.status?.agentState && terminal.status.process, 20_000);
+			layout.revealView(view);
+			one<HTMLButtonElement>(".diff-send")!.click();
+			await until("the notes reach the terminal", () => terminal.output().includes(`${name}:3`) && terminal.output().includes("消える行"), 10_000);
+			expect(layout.activeView === terminal, "the terminal is not in front after sending");
+			expect(one(".diff-send")!.hidden && !one(".diff-note"), "the notes stayed after sending");
+			return "a note on a line survives redraws and a box being written, is listed when its line changes, warns on close, and is pasted into the agent's terminal";
+		} finally {
+			if (agent) terminal.send("\x03");
+			// Closing twice gets past the warning, if a failure left notes behind.
+			for (let tries = 0; tries < 2 && layout.views().includes(view); tries++) {
+				layout.revealView(view);
+				closeFront();
+			}
+			await files.fs({ op: "trash", path: name }).catch(() => {});
+		}
+	});
+
 	await check("git-removed", async () => {
 		// A file taken away with `git rm` is listed as deleted, and its diff shows the lines it had
 		// (it said there was no difference: the file is in neither the index nor the folder).
@@ -3382,6 +3603,84 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(removed === 2, `the diff of a removed file of 2 lines shows ${removed} removed lines: ${JSON.stringify(diff.slice(0, 200))}`);
 		expect(never === "", `a file the repository never had has a diff: ${JSON.stringify(never.slice(0, 200))}`);
 		return "the diff of a file removed with git rm shows its lines";
+	});
+
+	await check("line-middles", async () => {
+		// The words, icons, dots and badges of a line share one middle. Words count by the middle of their
+		// capitals (measured from the baseline): the line box says nothing about where the letters are.
+		workspaces.switchTo(first);
+		sidebar.show("files");
+		const ruler = h("canvas").getContext("2d")!;
+		const wordMiddle = (el: HTMLElement) => {
+			const node = [...el.childNodes].find((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+			if (!node) return null;
+			const probe = h("span", { style: "display: inline-block; width: 0; height: 0" });
+			el.insertBefore(probe, node);
+			const baseline = probe.getBoundingClientRect().bottom;
+			probe.remove();
+			const { fontWeight, fontSize, fontFamily } = getComputedStyle(el);
+			ruler.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+			return baseline - ruler.measureText("H").actualBoundingBoxAscent / 2;
+		};
+		// A web view without text-box (before Safari 18.2 and Chromium 133) centres the line boxes, as before.
+		if (!CSS.supports("text-box", "trim-both cap alphabetic")) return "skipped: this web view has no text-box";
+		const uneven: string[] = [];
+		let measured = 0;
+		const inspect = (root: ParentNode, selector: string) => {
+			for (const line of [...root.querySelectorAll<HTMLElement>(selector)].slice(0, 8)) {
+				if (line.getClientRects().length === 0) continue;
+				const middles: [string, number][] = [];
+				for (const el of line.querySelectorAll<HTMLElement>("svg, span, button")) {
+					if (el.matches(".offscreen, svg *") || el.getClientRects().length === 0 || getComputedStyle(el).visibility === "hidden") continue;
+					const box = el.getBoundingClientRect();
+					const at = el.matches("svg, .workspace-state, .tree-git-dot, .tab-dot, .badge:not(:empty)") ? (box.top + box.bottom) / 2 : wordMiddle(el);
+					if (at !== null) middles.push([el.getAttribute("class") ?? el.tagName, at]);
+					if (el.matches(".badge:not(:empty)")) middles.push([`words of ${el.className}`, wordMiddle(el)!]);
+				}
+				if (middles.length < 2) continue;
+				measured++;
+				const values = middles.map(([, at]) => at);
+				const spread = Math.max(...values) - Math.min(...values);
+				// Icons sit on whole pixels, letters where their font puts them: up to a pixel apart.
+				if (spread > 1.1) uneven.push(`${selector}: ${spread.toFixed(1)}px (${middles.map(([name, at]) => `${name} ${(at - values[0]!).toFixed(1)}`).join(", ")})`);
+			}
+		};
+		for (const selector of [".workspace", ".sidebar-head", ".group-row-title", ".group-row-line", ".usage-head", ".pane-head", ".files-head", ".tree-row"]) inspect(document, selector);
+		sidebar.show("git");
+		await until("the changes are listed", () => document.querySelector("#panel-host .git-section-head")?.getClientRects().length, 5000);
+		for (const selector of [".git-section-head", ".git-row"]) inspect(document, selector);
+		sidebar.show("files");
+		expect(measured >= 8, `only ${measured} lines were measured`);
+		expect(uneven.length === 0, `not on one middle: ${[...new Set(uneven)].join("; ")}`);
+		return `${measured} lines: words, icons, dots and badges within 1.1px of one middle`;
+	});
+
+	await check("narrow-pane", async () => {
+		// In a narrow pane the header keeps "+" and folds the rest into a menu; nothing sticks out of the pane.
+		workspaces.switchTo(first);
+		const pane = first.layout.el.querySelector<HTMLElement>(".pane")!;
+		const shown = (selector: string) => [...pane.querySelectorAll<HTMLElement>(selector)].filter((el) => el.getClientRects().length > 0).length;
+		const before = pane.getAttribute("style");
+		try {
+			Object.assign(pane.style, { flex: "none", width: "560px" });
+			await sleep(100);
+			expect(shown(".pane-wide") === 3 && shown(".pane-more") === 0, `a wide pane shows ${shown(".pane-wide")} buttons and ${shown(".pane-more")} menus`);
+			Object.assign(pane.style, { width: "240px" });
+			await sleep(100);
+			expect(shown(".pane-wide") === 0 && shown(".pane-more") === 1, `a narrow pane shows ${shown(".pane-wide")} buttons and ${shown(".pane-more")} menus`);
+			const more = pane.querySelector<HTMLButtonElement>(".pane-more")!;
+			expect(more.getBoundingClientRect().right <= pane.getBoundingClientRect().right + 1, "the menu's button is cut off");
+			more.click();
+			const items = [...document.querySelectorAll(".menu .menu-item")].map((item) => item.textContent);
+			expect(items.length === 3, `the menu lists ${JSON.stringify(items)}`);
+			document.querySelector<HTMLElement>(".menu-backdrop")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+			await until("the menu closes", () => !document.querySelector(".menu"));
+			return "buttons in a wide pane, a menu of three in a narrow one";
+		} finally {
+			document.querySelector(".menu-backdrop")?.remove();
+			if (before === null) pane.removeAttribute("style");
+			else pane.setAttribute("style", before);
+		}
 	});
 
 	await check("accessibility", async () => {
@@ -3412,7 +3711,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The refresh started by show() redraws the list: wait for a row that is laid out.
 		await until("changes panel", () => (gitRowNow()?.getBoundingClientRect().height ?? 0) > 0, 5000);
 		const gitRow = gitRowNow()!;
-		expect(gitRow.tagName === "BUTTON" && Math.round(gitRow.getBoundingClientRect().height) === 24, `change row is a ${gitRow.tagName}, ${gitRow.getBoundingClientRect().height}px tall`);
+		expect(gitRow.tagName === "BUTTON" && Math.round(gitRow.getBoundingClientRect().height) === 26, `change row is a ${gitRow.tagName}, ${gitRow.getBoundingClientRect().height}px tall`);
 		gitRow.focus();
 		sidebar.render();
 		await workspaces.refreshGit(first);
@@ -3546,22 +3845,33 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			})
 			.map(({ id }) => id);
 		expect(weakAccents.length === 0, `text on or in the accent is below 4.5:1 for ${weakAccents.join(", ")}`);
-		// The row of the group on screen is drawn in the full text-on-accent colour, nothing thinned out.
+		// Every text of the group on screen reads at 4.5:1 or more on the row's own (translucent) fill, nothing thinned out.
 		// (Read after the redraw that follows: a row taken before it is no longer in the page, and has no colours.)
 		sidebar.render();
+		// The fill as it ends up, not on its way there. (The wait comes first: a status meanwhile draws the rows anew.)
+		await sleep(200);
 		const activeRow = document.querySelector<HTMLElement>(".group-row.active");
 		expect(activeRow, "the group on screen has no selected row");
-		const onAccent = getComputedStyle(document.documentElement).getPropertyValue("--on-accent").trim();
+		const pixel = h("canvas", { width: "1", height: "1" }).getContext("2d", { willReadFrequently: true })!;
+		/** The colours laid over each other, as "#rrggbb" (color-mix() is not reported as rgb). */
+		const over = (...colors: string[]) => {
+			for (const color of colors) {
+				pixel.fillStyle = color;
+				pixel.fillRect(0, 0, 1, 1);
+			}
+			return `#${[...pixel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+		};
+		const rowFill = [boot.config.theme.surface, getComputedStyle(activeRow!).backgroundColor];
 		const thinned = [activeRow!, ...activeRow!.querySelectorAll<HTMLElement>("*")]
 			.filter((el) => [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()))
 			.filter((el) => {
 				let opacity = 1;
 				for (let at: HTMLElement | null = el; at && at !== activeRow!.parentElement; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
-				const [r, g, b, a = 1] = (getComputedStyle(el).color.match(/[\d.]+/g) ?? []).map(Number);
-				return opacity < 1 || a < 1 || `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}` !== onAccent.toLowerCase();
+				const under = el === activeRow ? rowFill : [...rowFill, getComputedStyle(el).backgroundColor];
+				return opacity < 1 || contrast(over(...under, getComputedStyle(el).color), over(...under)) < 4.5;
 			})
 			.map((el) => `"${el.textContent?.trim().slice(0, 20)}"`);
-		expect(thinned.length === 0, `text in the selected group row is not full ${onAccent}: ${thinned.join(", ")}`);
+		expect(thinned.length === 0, `text in the selected group row reads below 4.5:1: ${thinned.join(", ")}`);
 		// What is on screen, not only the formula: a link is drawn in the readable accent.
 		const accentText = getComputedStyle(document.documentElement).getPropertyValue("--accent-text").trim().toLowerCase();
 		const probe = document.body.appendChild(document.createElement("button"));
@@ -4271,6 +4581,116 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		return `waiting: "${asking}"; done: "${said}"; idle waiting is not a request; a .jsonl outside the projects folder, and a link to one, are not read`;
 	});
 
+	await check("conversation", async () => {
+		expect(second, "no second workspace");
+		// The reading of transcript lines, on made-up ones.
+		const line = (entry: unknown) => JSON.stringify(entry);
+		const user = (content: unknown, extra: object = {}) => line({ type: "user", message: { content }, ...extra });
+		const items = parseConversation([
+			user("こんにちは<system-reminder>x</system-reminder>"),
+			user([{ type: "text", text: "<command-name>/clear</command-name> <command-message>clear</command-message> <command-args></command-args>" }]),
+			user("meta", { isMeta: true }),
+			user("subagent", { isSidechain: true }),
+			"{broken",
+			"null",
+			line({ type: "assistant", message: { content: [{ type: "thinking", thinking: "x" }, { type: "text", text: "はい" }, { type: "tool_use", id: "w", name: "Write", input: { file_path: "/a/b.md", content: "one\ntwo\n" } }] } }),
+			user([{ type: "tool_result", tool_use_id: "w", content: [{ type: "text", text: "y".repeat(30_000) }], is_error: true }]),
+			line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "e", content: "ok" }] }, toolUseResult: { structuredPatch: [{ oldStart: 3, newStart: 3, lines: ["-a", "+b"] }] } }),
+			line({ type: "system", content: "noise" }),
+		]);
+		const kinds = items.map((item) => item.kind).join(" ");
+		expect(kinds === "user user assistant tool result result", `parsed as ${kinds}`);
+		const [hello, command, , write, failed, patched] = items;
+		expect(hello?.kind === "user" && hello.text === "こんにちは" && command?.kind === "user" && command.text === "/clear", `the person's words: ${JSON.stringify([hello, command])}`);
+		expect(write?.kind === "tool" && write.summary === "b.md" && write.edit?.hunks[0]?.lines.join() === "+one,+two", `a Write: ${JSON.stringify(write)}`);
+		expect(failed?.kind === "result" && !failed.ok && failed.text.length < 21_000, "a long failed result was not marked and cut");
+		expect(patched?.kind === "result" && patched.hunks?.[0]?.oldStart === 3, `structuredPatch: ${JSON.stringify(patched)}`);
+		// The hook script is POSIX only (see src/bun/agent-hooks.ts).
+		if (isWindows) return "parser only on Windows (the agent hook is a shell script)";
+
+		const { workspace } = second;
+		workspaces.switchTo(workspace);
+		const before = workspace.layout.activeView;
+		workspace.layout.newTerminal();
+		const shell = workspace.layout.activeView as TerminalTab;
+		const q = <T extends HTMLElement = HTMLElement>(selector: string) => shell.el.querySelector<T>(selector);
+		try {
+			await withTimeout(shell.whenReady, 30_000, "pty ready");
+			const report = (state: string, path: string) => `printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "${path}"`;
+			// Outside the projects folder, directly and through a link: nothing to show.
+			for (const path of ["$VERTERM_SMOKE_OUTSIDE", "$VERTERM_SMOKE_TRANSCRIPTS/link.jsonl"]) {
+				shell.send(`${report("done", path)}; sleep 4\r`);
+				await until("the state arrives", () => (shell.status?.agentState?.state === "done" ? true : null));
+				await sleep(1500);
+				const page = await api.conversation(shell.scrollbackId, 0, null);
+				expect(q(".conversation-switch")?.hidden && !shell.status?.conversation && page.session === null && page.items.length === 0, `a transcript outside the projects folder was offered (${path})`);
+				await until("back at the prompt", () => shell.status?.agentState === null, 12_000);
+			}
+			// `cat` stands in for the agent: what the composer sends is added to the transcript.
+			shell.send(`cp "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl" "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"; ${report("done", "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl")}; cat >> "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl"\r`);
+			await until("the switch appears", () => q(".conversation-switch")?.hidden === false);
+			expect(q(".conversation")?.hidden, "the conversation is shown without being chosen");
+			shell.toggleConversation?.();
+			const prose = await until("the reply is drawn", () => q(".conversation-assistant h2"));
+			expect(prose.textContent === "調べます" && q(".conversation-bubble")?.textContent === "テストを流して", "the prompt and the reply are not shown");
+			expect(!q(".conversation-assistant img") && q(".conversation-assistant a")?.textContent === "画像: 図", "a remote image was not turned into a link");
+			const group = q<HTMLDetailsElement>(".conversation-tools");
+			expect(group && !group.open && group.querySelector("summary")?.textContent === "2件の操作", `the two calls are not folded: ${group?.textContent}`);
+			group.open = true;
+			const bash = q<HTMLDetailsElement>(".conversation-tool")!;
+			bash.open = true;
+			await until("the output shows", () => bash.querySelector(".conversation-io.output")?.textContent === "conversation-smoke-output");
+			group.open = false;
+			bash.open = false;
+			const edit = q(".conversation-edit");
+			expect(edit?.querySelector(".conversation-added")?.textContent === "+1" && edit.querySelector(".diff-row.add .diff-num:nth-child(2)")?.textContent === "7" && edit.querySelector(".diff-row.del .hljs-keyword"), `the edit is not a highlighted diff: ${edit?.innerHTML.slice(0, 300)}`);
+			await shot("conversation");
+			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
+			expect(document.activeElement === composer, "the keyboard is not in the composer");
+			// Not into the shell's prompt: until a command is seen in front, nothing is sent.
+			await until("the program is noticed", () => shell.status?.process);
+			composer.value = line({ type: "assistant", message: { content: [{ type: "text", text: "composer-smoke" }] } });
+			// The Enter of an IME conversion sends nothing.
+			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+			expect(composer.value !== "", "the Enter that confirms a conversion sent the message");
+			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+			await until("the sent text reaches the shell and is read back", () => [...shell.el.querySelectorAll(".conversation-assistant")].some((each) => each.textContent?.trim() === "composer-smoke"));
+			// (The echo may wrap in the middle of the word in a narrow pane.)
+			expect(composer.value === "" && shell.screenText().replaceAll("\n", "").includes("composer-smoke"), "the composer's text did not go to the terminal");
+			// Text for the agent goes into the box while the conversation covers the terminal, which is out of Tab's reach.
+			const composed = shell.compose("メモ");
+			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");
+			composer.value = "";
+			// A permission request: a card, and nothing is typed for the person.
+			shell.send("\x04");
+			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
+			// With the setting on it comes by itself, and leaves the keyboard where the person has it.
+			const elsewhere = document.getElementById("btn-settings")!;
+			elsewhere.focus();
+			boot.config.conversation.auto = true;
+			shell.send(`${report("waiting", "$VERTERM_SMOKE_TRANSCRIPTS/waiting.jsonl")}; sleep 8\r`);
+			await until("the conversation comes by itself", () => q(".conversation-switch")?.hidden === false && !q(".conversation")?.hidden);
+			expect(document.activeElement === elsewhere, "the conversation took the keyboard as it came");
+			boot.config.conversation.auto = false;
+			await until("the request is read", () => shell.status?.agentState?.asking);
+			const ask = await until("the card shows", () => (q(".conversation-ask")?.hidden === false ? q(".conversation-ask") : null));
+			expect(ask.textContent?.includes("Bash(npm test)"), `the card says "${ask.textContent}"`);
+			composer.value = "yes";
+			q<HTMLButtonElement>(".conversation-send")!.click();
+			expect(composer.value === "yes", "a message was sent into a permission request");
+			composer.value = "";
+			ask.querySelector("button")!.click();
+			expect(q(".conversation")?.hidden, "the card's button did not show the terminal");
+			shell.send("\x03");
+			return "transcript lines parsed; outside the projects folder nothing is offered; prose, folded calls and a highlighted diff shown; the composer's text reached the shell and the file was read on; a permission request shows a card and takes no message";
+		} finally {
+			boot.config.conversation.auto = false;
+			shell.send("\x03");
+			workspace.layout.closeView(shell);
+			if (before) workspace.layout.revealView(before);
+		}
+	});
+
 	await check("codex-state", async () => {
 		expect(second, "no second workspace");
 		// The hook script is POSIX only, and nothing is registered on Windows (see src/bun/agent-hooks.ts).
@@ -4402,7 +4822,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			});
 			petChecked = `the pet got no file for Claude Code, done${python === "yes" ? " and perm, each pane in its own file," : " (perm and a second pane not checked: no python3)"} then end`;
 		} finally {
-			paneB.send("\x03exit\r");
+			// Apart: bash throws away what was typed in one go with Ctrl+C (zsh does not), and the pane would stay.
+			paneB.send("\x03");
+			await sleep(300);
+			paneB.send("exit\r");
 			await until("the extra pane closes", () => workspaces.terminals(workspace).length === 1, 8000);
 		}
 		return `registration kept config.toml's comments, tables and own notify (now called through the script), and hooks.json's own hook; copies of the scripts left elsewhere replaced (Codex hooks, Claude Code hooks and status line); notify report -> only pane A ("${row}", notice, attention), a second turn notifies again, the user's notify still ran; ${setsidChecked}; ${petChecked}`;
@@ -4528,7 +4951,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// Computed, so the echo of the typed line does not count as the output.
 		shell.send(isWindows ? 'Write-Host ("smoke-last-" + (6*7)); exit\r' : "echo smoke-last-$((6*7)); exit\r");
 		await sleep(1500);
-		expect(workspaces.terminals(workspace).length === 1, "the tab closed while the shell's last output was still held back");
+		const open = workspaces.terminals(workspace).length;
+		expect(open > 0, "the tab closed while the shell's last output was still held back");
+		expect(open === 1, `${open} terminals are open: an earlier check left one behind`);
 		// ...but the tab already knows the shell is gone: `verterm send` must not say its keys went anywhere.
 		expect(!shell.connected(), "a terminal whose shell has exited still counts as connected");
 		shell.holdOutput(false);
@@ -5189,7 +5614,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const barBox = document.getElementById("workspace-bar")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#workspace-bar > *")) inside(el, barBox, `top bar ${el.className || el.id}`);
 			const sidebarBox = document.getElementById("sidebar")!.getBoundingClientRect();
-			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .group-row, #sidebar .usage, #sidebar .usage-meter > *")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			for (const el of document.querySelectorAll("#sidebar .workspace-info, #sidebar .group-row, #sidebar .usage")) inside(el, sidebarBox, `sidebar ${el.className}`);
+			// In a short window the usage panel scrolls: its rows are then judged sideways only.
+			const usagePanel = document.getElementById("usage")!;
+			const usageBox = usagePanel.scrollHeight > usagePanel.clientHeight + 1 ? new DOMRect(sidebarBox.x, -10_000, sidebarBox.width, 20_000) : sidebarBox;
+			for (const el of usagePanel.querySelectorAll(".usage-meter > *")) inside(el, usageBox, `sidebar ${el.className}`);
 			const panelBox = document.getElementById("filepanel")!.getBoundingClientRect();
 			for (const el of document.querySelectorAll("#filepanel .files-head, #filepanel .files-head > *")) inside(el, panelBox, `file panel ${el.className || el.id}`);
 			for (const pane of first.layout.el.querySelectorAll<HTMLElement>(".pane")) {
@@ -5279,7 +5708,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const sidebarStyle = sidebarEl.style.width;
 		try {
 			// Right at the edge of what fits (the widths come from the stylesheet): 2px either side.
-			const fitsAll = columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columnMin("stage");
+			const fitsAll = document.getElementById("rail")!.offsetWidth + columnMin("sidebar") + 1 + columnMin("filepanel") + 1 + columns.stageMin();
 			await resize(fitsAll + border.width + 2, 420);
 			expect(visible("filepanel") && outside().length === 0, `at ${window.innerWidth}px (all three need ${fitsAll}px) the file panel is ${visible("filepanel") ? "shown" : "hidden"}: ${outside().join(", ")}`);
 			await resize(fitsAll + border.width - 2, 420);
@@ -5287,9 +5716,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			results.push(`edge of ${fitsAll}px respected`);
 			// A width the person gave the sidebar outlives its being hidden for want of room.
 			sidebarEl.style.width = "300px";
+			// Room for either side column, not for both.
+			const middle = fitsAll - Math.round(columnMin("sidebar") / 2) - 1;
 			// [width, sidebar shown, file panel shown]
-			for (const [width, sidebar, panel] of [[720, true, true], [560, true, false], [440, false, false]] as const) {
-				await resize(width, 420);
+			for (const [width, sidebar, panel] of [[Math.max(760, fitsAll + 6), true, true], [middle, true, false], [440, false, false]] as const) {
+				await resize(width + border.width, 420);
 				await shot(`window-${width}`);
 				const problems = outside();
 				expect(problems.length === 0, `at ${width}px: ${problems.join(", ")}`);
@@ -5297,14 +5728,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const panes = first.layout.el.getBoundingClientRect().width;
 				expect(panes >= 290, `at ${width}px the panes are only ${Math.round(panes)}px wide`);
 				results.push(`${width}px: ${[sidebar && "sidebar", panel && "file panel", `panes ${Math.round(panes)}px`].filter(Boolean).join(", ")}`);
-				if (width !== 560) continue;
+				if (width !== middle) continue;
 				// Closing the sidebar by hand makes room for the file panel; opening it again takes that back.
 				body.classList.add("sidebar-hidden");
 				await until("the file panel comes back when the sidebar is closed", () => visible("filepanel"), 3000);
 				body.classList.remove("sidebar-hidden");
 				await until("the file panel steps aside when the sidebar is opened", () => !visible("filepanel") && visible("sidebar"), 3000);
 				const squeezed = outside();
-				expect(squeezed.length === 0, `after closing and opening the sidebar at 560px: ${squeezed.join(", ")}`);
+				expect(squeezed.length === 0, `after closing and opening the sidebar at ${middle}px: ${squeezed.join(", ")}`);
 			}
 			// Hidden for want of room is not hidden by the person: the session remembers them shown, at their width.
 			expect(!columns.hiddenByUser("sidebar") && !columns.hiddenByUser("filepanel"), "columns hidden for want of room would be saved as closed");
@@ -5316,6 +5747,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(visible("filepanel") && overlay.right <= window.innerWidth + 1 && overlay.left >= 0, `the file panel opened at 440px spans ${Math.round(overlay.left)}..${Math.round(overlay.right)}`);
 			expect(first.layout.el.getBoundingClientRect().width >= 290, "opening the file panel squeezed the panes");
 			await shot("window-overlay");
+			// A click on the panes puts it away for now; it is still the person's to have.
+			document.getElementById("stage")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			await until("the file panel steps aside when the panes are clicked", () => !visible("filepanel"), 3000);
+			expect(!columns.hiddenByUser("filepanel"), "the file panel put away by a click would be saved as closed");
+			body.classList.remove("filepanel-hidden");
+			await sleep(100);
 			body.classList.add("filepanel-hidden");
 			expect(columns.hiddenByUser("filepanel"), "the file panel the person closed would be saved as shown");
 			// Wide again: what stepped aside comes back; what the person closed stays closed.
@@ -5376,6 +5813,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 		const command = boot.config.tex.command;
 		const opened: TabView[] = [];
+		const hidden = ["sidebar-hidden", "filepanel-hidden"].filter((name) => !document.body.classList.contains(name));
 		try {
 			boot.config.tex.command = "sh fake-tex.sh";
 			await api.saveConfig(boot.config);
@@ -5390,6 +5828,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await files.writeText("smoke-tex/main.tex", "\\documentclass{article}\n\\begin{document}\n\\input{chapter}\n\\end{document}\n");
 			const good = "%!TEX root = main.tex\nSee \\ref{smoke}.\nText.\n";
 			await files.writeText("smoke-tex/chapter.tex", good);
+			// Room for the PDF beside the editor (in a pane too narrow for two it becomes a tab behind it).
+			for (const name of hidden) document.body.classList.add(name);
 			const tex = (await open("smoke-tex/chapter.tex")) as TextTab;
 			opened.push(tex);
 			expect(tex.tex, "a .tex tab has no build");
@@ -5477,7 +5917,64 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			boot.config.tex.command = command;
 			await api.saveConfig(boot.config);
 			for (const view of opened) layout.closeView(view);
+			for (const name of hidden) document.body.classList.remove(name);
 		}
+	});
+
+	await check("new-task", async () => {
+		const button = document.querySelector<HTMLButtonElement>("#btn-new-task")!;
+		if (isWindows) {
+			expect(button.hidden, "the new task button shows on Windows");
+			return "hidden on Windows (the command is for a POSIX shell)";
+		}
+		const refused = ["", "a b", "a..b", "-a", "/a", "a/", "a.lock", "a~1", "a:b", "a\\b", ".a", "a/.b", "a@{1}"].filter((name) => !branchNameError(name));
+		expect(refused.length === 0, `taken as branch names: ${JSON.stringify(refused)}`);
+		expect(!branchNameError("feat/issue-12"), "feat/issue-12 was refused");
+		const typed = taskCommand({ main: "/r", branch: "a/b", base: "main", exists: false, agent: "claude", prompt: "- fix it's\n\tnow" });
+		const wanted = "git -C '/r' worktree add -b 'a/b' '/r-worktrees/a-b' 'main' && cd '/r-worktrees/a-b' && claude -- '- fix it'\\''s now'";
+		expect(typed === wanted, `the command is ${typed}`);
+
+		const before = workspaces.current;
+		const { root } = await api.smokeTaskRepo();
+		let workspace: Workspace | null = null;
+		try {
+			workspace = workspaces.create(root).workspace;
+			const made = `${root.path}-worktrees/smoke-task`;
+			button.click();
+			const dialog = await until("the dialog", () => document.querySelector<HTMLElement>(".task-dialog"), 5000);
+			const field = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector)!;
+			const branch = field<HTMLInputElement>(".task-branch");
+			const fill = (value: string) => {
+				branch.value = value;
+				branch.dispatchEvent(new Event("input"));
+			};
+			fill("bad..name");
+			expect(field<HTMLButtonElement>(".task-create").disabled, "a bad branch name can be submitted");
+			const agent = field<HTMLSelectElement>(".task-agent");
+			agent.value = "none";
+			agent.dispatchEvent(new Event("change"));
+			fill("smoke/task");
+			expect(field(".task-folder").textContent?.includes("repo-worktrees/smoke-task"), `the folder line is "${field(".task-folder").textContent}"`);
+			await until("the issue list answered", () => !field(".task-issues").textContent?.includes("読み込み中"), 20_000);
+			await shot("new-task");
+			field<HTMLButtonElement>(".task-create").click();
+			expect(!document.querySelector(".task-dialog"), "the dialog stayed open");
+			const group = workspace.group;
+			expect(group.name === "smoke/task", `the new group is named "${group.name}"`);
+			const shell = workspaces.primaryTerminal(group)!;
+			await until("the terminal is in the new worktree", () => shell.status?.cwdPath === made, 30_000);
+			await until("on the new branch", () => workspace!.root.path === made && workspace!.root.branch === "smoke/task", 30_000);
+			// What the quoting gives the shell is what was written.
+			const awkward = "a'b\\c $(x) `y` !z";
+			shell.send(`printf 'quoted[%s]\\n' ${shellQuote(awkward)}\r`);
+			await until("the quoted text unchanged", () => shell.screenText().includes(`quoted[${awkward}]`), TERMINAL_WAIT_MS);
+		} finally {
+			document.querySelector<HTMLButtonElement>(".task-actions .settings-action")?.click();
+			if (workspace) workspaces.close(workspace);
+			workspaces.switchTo(before);
+			await api.smokeTaskRepo(root.path);
+		}
+		return "bad names refused; the dialog made a group, whose terminal ran git worktree add and is in the new folder on the new branch";
 	});
 
 	await check("cleanup", async () => {

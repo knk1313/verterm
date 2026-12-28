@@ -3,7 +3,8 @@
 
 import katex from "katex";
 import MarkdownIt from "markdown-it";
-import { h } from "../dom";
+import { h, textButton } from "../dom";
+import { copyText } from "../overlay";
 import { escapeHtml, highlight } from "./shared";
 
 function renderMath(tex: string, displayMode: boolean): string {
@@ -221,7 +222,7 @@ function safeUrl(value: string, image: boolean): boolean {
  * No ids or names survive (they could shadow the app's own elements and the
  * document's properties); what in-page links may point to gets a data attribute instead.
  */
-function sanitize(html: string): DocumentFragment {
+function sanitize(html: string, remoteImages: boolean): DocumentFragment {
 	const template = document.createElement("template");
 	template.innerHTML = html;
 	const content = template.content;
@@ -259,6 +260,15 @@ function sanitize(html: string): DocumentFragment {
 		}
 		// Loading a remote image must not tell its server which app page asked.
 		if (el instanceof HTMLImageElement) el.referrerPolicy = "no-referrer";
+		// Still in the inert template: an image taken out here is never asked for.
+		if (!remoteImages && el instanceof HTMLImageElement) {
+			const src = el.getAttribute("src") ?? "";
+			if (/^data:/i.test(src.trim())) continue;
+			const link = el.ownerDocument.createElement(src && !el.closest("a") ? "a" : "span");
+			if (link.localName === "a") link.setAttribute("href", src);
+			link.textContent = `画像: ${el.alt || src}`;
+			el.replaceWith(link);
+		}
 	}
 	return content;
 }
@@ -276,10 +286,27 @@ export function findAnchor(root: ParentNode, name: string): Element | null {
 	return root.querySelector(`[data-anchor="${quoted}"]`) ?? root.querySelector(`[data-target="${quoted}"]`);
 }
 
-export function renderMarkdown(source: string): RenderedMarkdown {
+/** A "コピー" button on each code block. */
+export function addCopyButtons(article: HTMLElement) {
+	for (const block of article.querySelectorAll<HTMLElement>("pre.hljs")) {
+		const button = textButton(
+			"コピー",
+			() => {
+				void copyText(block.querySelector("code")?.textContent ?? "");
+				button.textContent = "コピーしました";
+				setTimeout(() => (button.textContent = "コピー"), 1500);
+			},
+			{ className: "copy-code", attrs: { title: "コードをコピー" } },
+		);
+		block.append(button);
+	}
+}
+
+/** `remoteImages: false`: pictures (other than data: ones) are shown as links, and nothing is fetched. */
+export function renderMarkdown(source: string, { remoteImages = true } = {}): RenderedMarkdown {
 	const { meta, body } = splitFrontMatter(source);
 	const article = h("article.markdown-body");
-	article.append(sanitize(markdown.render(body)));
+	article.append(sanitize(markdown.render(body), remoteImages));
 	for (const math of article.querySelectorAll<HTMLElement>(".math-inline, .math-block")) {
 		math.innerHTML = renderMath(math.textContent ?? "", math.classList.contains("math-block"));
 	}

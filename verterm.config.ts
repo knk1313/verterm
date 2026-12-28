@@ -60,6 +60,13 @@ export default defineConfig({
 		// 畳んだときの形: "bar"（1行のバー）か "pie"（円グラフ）
 		compact: "bar",
 	},
+	conversation: {
+		// Claude Code を動かすと、ターミナルの上に会話を読みやすく描く。オフなら、切り替えたときだけ
+		auto: true,
+	},
+	statusBar: {
+		show: true,
+	},
 	// タブ・ペイン・グループ・ワークスペースの順（内側から外側）。Windows/Linux での読み替えは src/shared/config.ts を参照。
 	// 切り替えは ⌃⌘＋矢印、並べ替えは ⌃⌘⇧＋矢印で、向きは画面での並び（グループは縦、ワークスペースは横）に合わせる。
 	// 同じキーに読み替わる割り当ては先に書いたほうが効くので、この順番を変えない（docs/platforms.md）。
@@ -85,6 +92,8 @@ export default defineConfig({
 		moveGroupDown: ["ctrl+cmd+shift+down"],
 		// ワークスペース（上のタブ）。新しいフォルダーは openFolder（⌘O）で開く。
 		newWorkspace: ["cmd+shift+n"],
+		// macOS だけのキー。Windows/Linux では Ctrl+Shift+Alt+N になり、先の newWorkspace が使う。
+		newTask: ["ctrl+cmd+shift+n"],
 		closeWorkspace: ["cmd+shift+w"],
 		nextWorkspace: ["ctrl+cmd+right"],
 		prevWorkspace: ["ctrl+cmd+left"],
@@ -97,6 +106,7 @@ export default defineConfig({
 		searchFiles: ["cmd+shift+f"],
 		find: ["cmd+f"],
 		jumpToUnread: ["cmd+shift+u"],
+		jumpAnywhere: ["cmd+j"],
 		toggleNotifications: ["cmd+i"],
 		openBrowser: ["cmd+shift+l"],
 		focusTerminal: ["ctrl+`"],
@@ -105,6 +115,7 @@ export default defineConfig({
 		zoomOut: ["cmd+-"],
 		zoomReset: ["cmd+0"],
 		clearTerminal: ["cmd+k"],
+		toggleConversation: ["cmd+shift+j"],
 		openSettings: ["cmd+,"],
 	},
 });

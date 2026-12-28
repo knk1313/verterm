@@ -3,7 +3,7 @@
 
 import type { UsageCompactStyle, UsageMeter, UsageProvider, UsageReport, VertermConfig } from "../shared/config";
 import { api } from "./api";
-import { h, iconButton } from "./dom";
+import { h, iconButton, textButton } from "./dom";
 import { icons } from "./icons";
 import { toast } from "./overlay";
 
@@ -160,11 +160,10 @@ function providerBlock(provider: UsageProvider, now: number, enableLimits: () =>
 		),
 		...(provider.meters.length > 0 ? provider.meters.map((meter) => meterRow(meter, now)) : [h("div.usage-note", null, provider.note ?? "情報がありません")]),
 		provider.canEnableLimits
-			? h(
-					"button.usage-enable",
-					{ title: "Claude Code のステータスライン（~/.claude/settings.json）に verTerm のスクリプトを登録します。今のステータスラインの表示は残ります", onClick: enableLimits },
-					"使用率を表示する",
-				)
+			? textButton("使用率を表示する", enableLimits, {
+					className: "usage-enable",
+					attrs: { title: "Claude Code のステータスライン（~/.claude/settings.json）に verTerm のスクリプトを登録します。今のステータスラインの表示は残ります" },
+				})
 			: null,
 	);
 }
@@ -183,16 +182,26 @@ export interface UsagePanel {
  */
 export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage"], save: () => void): UsagePanel {
 	let report: UsageReport | null = null;
+	/** A window too short for the open panel and the group list above it. */
+	const short = matchMedia("(max-height: 640px)");
+	let openedShort = false;
 	const reload = iconButton(icons.refresh, "使用量を更新", () => void refresh(true));
 	const chevron = h("span.usage-chevron", { html: icons.chevron, "aria-hidden": "true" });
 	const toggle = h("button.usage-toggle", { "aria-controls": "usage", onClick: () => {
+		if (short.matches) {
+			// Folded for want of room, not by choice: opened (or folded again) for now, and not remembered.
+			openedShort = !openedShort;
+			draw();
+			return;
+		}
 		settings().collapsed = !settings().collapsed;
 		draw();
 		save();
-	} }, chevron, h("span", null, "使用量"));
+	} }, chevron, h("span.usage-title", null, "使用量"));
 	const head = h("div.usage-head", null, toggle, reload);
 	const draw = () => {
-		const { show, collapsed } = settings();
+		const { show } = settings();
+		const collapsed = short.matches ? !openedShort : settings().collapsed;
 		el.hidden = !show || !report || report.providers.length === 0;
 		if (el.hidden || !report) return;
 		const now = Date.now();
@@ -237,6 +246,10 @@ export function setupUsage(el: HTMLElement, settings: () => VertermConfig["usage
 		reload.classList.remove("busy");
 		draw();
 	};
+	short.addEventListener("change", () => {
+		openedShort = false;
+		draw();
+	});
 	setInterval(() => {
 		if (!document.hidden) void refresh();
 	}, REFRESH_MS);

@@ -6,13 +6,14 @@
 //
 // The path arrives in terminal output, which any program can print, so it is
 // only followed into Claude Code's own projects folder, and only to a regular
-// .jsonl file there. Nothing but a short line of text leaves this module.
+// .jsonl file there. From here only a short line of text leaves; the conversation
+// view (agent-conversation.ts) reads the same trusted files in full.
 //
 // POSIX only: the hook script that sends the path is not installed on Windows
 // (see agent-hooks.ts), and osc.ts drops paths that do not start with "/".
 
 import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
+import { type FileHandle, open, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, sep } from "node:path";
 import { CLAUDE_HOME } from "./claude-code";
 import { folderFromShell } from "./path-env";
@@ -40,7 +41,7 @@ async function projectRoots(): Promise<string[]> {
 }
 
 /** The real path of `path` if it is a transcript inside a projects folder, else null. */
-async function trustedTranscript(path: string): Promise<string | null> {
+export async function trustedTranscript(path: string): Promise<string | null> {
 	if (!isAbsolute(path) || !path.endsWith(".jsonl")) return null;
 	const real = await realpath(path).catch(() => null);
 	if (!real?.endsWith(".jsonl")) return null;
@@ -51,17 +52,27 @@ async function trustedTranscript(path: string): Promise<string | null> {
 	return null;
 }
 
-/** The last `TAIL_BYTES` of the file, split into whole lines; null if it is not the regular file `path` named a moment ago. */
-async function tailLines(path: string): Promise<string[] | null> {
+/** Open the transcript at `path` to read it; null if it is not the regular file `path` named a moment ago. The caller closes it. */
+export async function openRegular(path: string): Promise<{ file: FileHandle; size: number } | null> {
 	const before = await stat(path);
 	if (!before.isFile()) return null; // a pipe or a device would block or never end
 	// O_NONBLOCK: should a pipe be swapped in meanwhile, opening it does not wait for a writer.
 	const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+	const opened = await file.stat().catch(() => null);
+	// What was opened is what was checked (not something swapped in after the check).
+	if (!opened?.isFile() || opened.ino !== before.ino || opened.dev !== before.dev) {
+		await file.close();
+		return null;
+	}
+	return { file, size: opened.size };
+}
+
+/** The last `TAIL_BYTES` of the file, split into whole lines; null if it cannot be opened as above. */
+async function tailLines(path: string): Promise<string[] | null> {
+	const found = await openRegular(path);
+	if (!found) return null;
+	const { file, size } = found;
 	try {
-		const opened = await file.stat();
-		// What was opened is what was checked (not something swapped in after the check).
-		if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev) return null;
-		const { size } = opened;
 		const length = Math.min(size, TAIL_BYTES);
 		const buffer = Buffer.alloc(length);
 		await file.read(buffer, 0, length, size - length);
@@ -168,12 +179,27 @@ export function summarize(lines: string[], state: "waiting" | "done"): AgentDeta
 	return pending ?? said;
 }
 
-/** One line for the sidebar from the transcript at `path`, or null (not a transcript we read, or nothing to say). */
-export async function transcriptDetail(path: string, state: "waiting" | "done"): Promise<AgentDetail | null> {
+/** A line that starts a turn: the person's own message. (None in the lines read: the turn began before them.) */
+function isPrompt(line: string): boolean {
+	try {
+		const entry = JSON.parse(line) as Entry;
+		return entry.type === "user" && entry.isSidechain !== true && entry.isMeta !== true && !blocksOf(entry).some((block) => block.type === "tool_result");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * One line for the sidebar from the transcript at `path`, or null (not a transcript we read, or nothing to say).
+ * `last`: no later look follows. A turn that then holds no call to allow and no words is one the agent merely
+ * sits idle after (interrupted, a command of its own); sooner, the call may only not have been written yet.
+ */
+export async function transcriptDetail(path: string, state: "waiting" | "done", last = false): Promise<AgentDetail | null> {
 	try {
 		const trusted = await trustedTranscript(path);
 		const lines = trusted ? await tailLines(trusted) : null;
-		return lines ? summarize(lines, state) : null;
+		const detail = lines ? summarize(lines, state) : null;
+		return detail ?? (last && lines && state === "waiting" && lines.some(isPrompt) ? { text: "", asking: false } : null);
 	} catch {
 		return null; // gone, unreadable: the state alone still shows
 	}

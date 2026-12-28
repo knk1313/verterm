@@ -15,42 +15,53 @@
 		<button id="workspace-overflow" class="workspace-overflow electrobun-webkit-app-region-no-drag" hidden></button>
 		<button id="btn-new-workspace" class="icon-btn electrobun-webkit-app-region-no-drag" title="新しいワークスペース"></button>
 		<span class="spacer electrobun-webkit-app-region-drag"></span>
-		<button id="btn-notifications" class="icon-btn electrobun-webkit-app-region-no-drag"></button>
-		<button id="btn-settings" class="icon-btn electrobun-webkit-app-region-no-drag" title="設定"></button>
 	</header>
-	<div id="columns">
-		<aside id="sidebar">
-			<!-- The workspace in front: its folder, then one row per group (a screen of split panes and tabs). -->
-			<div class="sidebar-head">
-				<div id="workspace-info" class="workspace-info"></div>
-				<button id="btn-new-group" class="icon-btn" title="新しいグループ"></button>
-			</div>
-			<div id="groups" class="group-list"></div>
-			<section id="usage" class="usage" hidden></section>
-		</aside>
-		<div id="sidebar-resizer" class="resizer vertical" aria-label="サイドバーの幅"></div>
-		<main id="stage"></main>
-		<!-- Right column: file tree / search / git changes for the active workspace. -->
-		<div id="panel-resizer" class="resizer vertical" aria-label="ファイルパネルの幅"></div>
-		<aside id="filepanel">
-			<section class="files">
-				<header class="files-head">
-					<button id="tab-files" class="icon-btn panel-tab"></button>
-					<button id="tab-search" class="icon-btn panel-tab"></button>
-					<button id="tab-git" class="icon-btn panel-tab"></button>
-					<span id="files-actions" class="files-actions">
-						<button id="btn-new-file" class="icon-btn" title="新しいファイル"></button>
-						<button id="btn-new-folder" class="icon-btn" title="新しいフォルダー"></button>
-						<button id="btn-open-folder" class="icon-btn" title="フォルダーを開く（新しいワークスペース）"></button>
-						<button id="btn-refresh" class="icon-btn" title="再読み込み"></button>
-					</span>
-				</header>
-				<div id="panel-host" class="panel-host">
-					<div id="tree-host" class="tree-host"></div>
+	<div id="main">
+		<!-- The app's own places, always in sight: the group list, notifications, commands; the settings at the bottom. -->
+		<nav id="rail" aria-label="アプリ">
+			<button id="btn-groups" class="icon-btn"></button>
+			<button id="btn-notifications" class="icon-btn"></button>
+			<button id="btn-commands" class="icon-btn"></button>
+			<span class="spacer"></span>
+			<button id="btn-settings" class="icon-btn" title="設定"></button>
+		</nav>
+		<div id="columns">
+			<aside id="sidebar">
+				<button id="btn-jump" class="jump-button"></button>
+				<!-- The workspace in front: its folder, then one row per group (a screen of split panes and tabs). -->
+				<div class="sidebar-head">
+					<div id="workspace-info" class="workspace-info"></div>
+					<button id="btn-new-group" class="icon-btn" title="新しいグループ"></button>
+					<button id="btn-new-task" class="icon-btn" title="作業ツリーで新しいタスク" aria-label="作業ツリーで新しいタスク"></button>
 				</div>
-			</section>
-		</aside>
+				<div id="groups" class="group-list"></div>
+				<section id="usage" class="usage" hidden></section>
+			</aside>
+			<div id="sidebar-resizer" class="resizer vertical" aria-label="サイドバーの幅"></div>
+			<main id="stage"></main>
+			<!-- Right column: file tree / search / git changes for the active workspace. -->
+			<div id="panel-resizer" class="resizer vertical" aria-label="ファイルパネルの幅"></div>
+			<aside id="filepanel">
+				<section class="files">
+					<header class="files-head">
+						<button id="tab-files" class="icon-btn panel-tab"></button>
+						<button id="tab-search" class="icon-btn panel-tab"></button>
+						<button id="tab-git" class="icon-btn panel-tab"></button>
+						<span id="files-actions" class="files-actions">
+							<button id="btn-new-file" class="icon-btn" title="新しいファイル"></button>
+							<button id="btn-new-folder" class="icon-btn" title="新しいフォルダー"></button>
+							<button id="btn-open-folder" class="icon-btn" title="フォルダーを開く（新しいワークスペース）"></button>
+							<button id="btn-refresh" class="icon-btn" title="再読み込み"></button>
+						</span>
+					</header>
+					<div id="panel-host" class="panel-host">
+						<div id="tree-host" class="tree-host"></div>
+					</div>
+				</section>
+			</aside>
+		</div>
 	</div>
+	<footer id="statusbar" hidden></footer>
 	<script type="module" src="index.js"></script>
 </body>
 </html>

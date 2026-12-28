@@ -281,8 +281,8 @@ export class Explorer {
 	private menu(event: MouseEvent, entry: TreeEntry | null) {
 		const parent = entry ? (entry.dir ? entry.path : dirName(entry.path)) : "";
 		const items: (MenuItem | "-")[] = [
-			{ label: "新しいファイル", run: () => this.beginCreate("create-file", parent) },
-			{ label: "新しいフォルダー", run: () => this.beginCreate("create-dir", parent) },
+			{ label: "新しいファイル", icon: icons.newFile, run: () => this.beginCreate("create-file", parent) },
+			{ label: "新しいフォルダー", icon: icons.newFolder, run: () => this.beginCreate("create-dir", parent) },
 		];
 		if (entry) {
 			const absolute = `${this.rootPath}/${entry.path}`;
@@ -290,16 +290,17 @@ export class Explorer {
 				"-",
 				{
 					label: "名前の変更",
+					icon: icons.pencil,
 					run: () => {
 						this.editing = { mode: "rename", path: entry.path };
 						this.render();
 					},
 				},
-				{ label: "ファイルマネージャーで表示", run: () => void this.apply({ op: "reveal", path: entry.path }) },
-				{ label: "パスをコピー", run: () => void copyText(absolute) },
-				{ label: "相対パスをコピー", run: () => void copyText(entry.path) },
+				{ label: "ファイルマネージャーで表示", icon: icons.folderOpen, run: () => void this.apply({ op: "reveal", path: entry.path }) },
+				{ label: "パスをコピー", icon: icons.copy, run: () => void copyText(absolute) },
+				{ label: "相対パスをコピー", icon: icons.copy, run: () => void copyText(entry.path) },
 				"-",
-				{ label: "ゴミ箱に入れる", danger: true, run: () => void this.apply({ op: "trash", path: entry.path }) },
+				{ label: "ゴミ箱に入れる", icon: icons.trash, danger: true, run: () => void this.apply({ op: "trash", path: entry.path }) },
 			);
 		}
 		contextMenu(event, items);

@@ -20,6 +20,15 @@ export function kindOf(path: string): FileKind {
 }
 
 
+/** decodeURIComponent, or the text unchanged when it is not valid percent-encoding ("50%.png"). */
+export function decodePath(text: string): string {
+	try {
+		return decodeURIComponent(text);
+	} catch {
+		return text;
+	}
+}
+
 export const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 export const dirName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 

@@ -3,7 +3,8 @@
 
 import { type KeyAction, sameJson } from "../../shared/config";
 import { api } from "../api";
-import { h } from "../dom";
+import { icons } from "../icons";
+import { h, textButton } from "../dom";
 import { focusOwner, keepFocusIn, overlayClosed, overlayOpened, toast } from "../overlay";
 import { fieldControls, keyRow, read, row, type SettingsEditor, type SettingsHost, themeCards, write } from "./controls";
 import { KEYS_PAGE, KEYS_TITLE, type Page, PAGES, rowLayout } from "./pages";
@@ -12,7 +13,7 @@ export type { SettingsHost };
 
 /** A page's title and its "reset everything" button. */
 const pageHead = (title: string, dirty: boolean, reset: () => void) =>
-	h("header.settings-head", null, h("h2", null, title), h("button.text-btn", { "data-focus-key": "page:reset", ...(dirty ? {} : { disabled: true }), onClick: reset }, "すべて既定に戻す"));
+	h("header.settings-head", null, h("h2", null, title), textButton("すべて既定に戻す", reset, { attrs: { "data-focus-key": "page:reset", disabled: !dirty } }));
 
 function fieldsPage(editor: SettingsEditor, page: Page): HTMLElement[] {
 	const { config, defaults } = editor;
@@ -45,6 +46,17 @@ function keysPage(editor: SettingsEditor): HTMLElement[] {
 	];
 }
 
+/** The icon before each page's name in the list at the left. */
+const PAGE_ICONS: Record<string, string> = {
+	appearance: icons.palette,
+	terminal: icons.terminal,
+	files: icons.files,
+	browser: icons.globe,
+	general: icons.sliders,
+	agents: icons.bot,
+	[KEYS_PAGE]: icons.keyboard,
+};
+
 let close: (() => void) | null = null;
 
 /** Open the settings (or close them if they are open). */
@@ -75,7 +87,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		nav.replaceChildren(
 			h("div.settings-title", null, "設定"),
 			...[...PAGES.map((item) => [item.id, item.title] as const), [KEYS_PAGE, KEYS_TITLE] as const].map(([id, title]) =>
-				h(`button.settings-tab${id === page ? ".active" : ""}`, { "data-page": id, "aria-current": id === page ? "page" : undefined, onClick: () => show(id) }, title),
+				h(`button.settings-tab${id === page ? ".active" : ""}`, { "data-page": id, "aria-current": id === page ? "page" : undefined, onClick: () => show(id) }, h("span.settings-tab-icon", { html: PAGE_ICONS[id] ?? "" }), h("span.settings-tab-label", null, title)),
 			),
 		);
 		const current = PAGES.find((item) => item.id === page);

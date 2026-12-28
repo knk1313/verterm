@@ -2,10 +2,10 @@
 // each pane holding a strip of tabs (terminals and file previews).
 
 import { type LayoutState, sameJson, type TabState } from "../shared/config";
-import { h, iconButton } from "./dom";
+import { h, iconButton, textButton } from "./dom";
 import { dragHandle, type DropSide, dropSide, sideBox, trackDrag } from "./drag";
 import { icons } from "./icons";
-import { contextMenu, copyText, type MenuItem, toast } from "./overlay";
+import { contextMenu, copyText, type MenuItem, menuUnder, toast } from "./overlay";
 
 /** Where a dragged tab would land: in a strip, or on a pane (an edge splits it, the middle joins it). */
 type DropTarget =
@@ -50,6 +50,8 @@ export interface TabView {
 	zoom?(direction: 1 | -1 | 0): void;
 	/** Clear the screen (terminals). */
 	clear?(): void;
+	/** Switch between the terminal and the agent's conversation (terminals). */
+	toggleConversation?(): void;
 	/** The settings were edited: pick up what can change while running. */
 	configChanged?(): void;
 	/** Whether this view is the active tab of the focused pane. */
@@ -121,6 +123,8 @@ export interface LayoutHooks {
 }
 
 const MIN_PANE = 90;
+/** The narrowest pane worth opening something beside by itself (a page, a diff): below twice this it becomes a tab. */
+const MIN_BESIDE = 160;
 /** CSS round() (Safari 15.4+, Chromium 125+). */
 const WHOLE_PIXELS = typeof CSS !== "undefined" && CSS.supports("width", "round(1.5px, 1px)");
 
@@ -212,7 +216,7 @@ export class PaneLayout {
 
 	/** Open a view in a new pane to the right of the focused one. */
 	openBeside(view: TabView) {
-		this.splitWith("row", () => this.open(view));
+		this.splitWith("row", () => this.open(view), MIN_BESIDE);
 	}
 
 	/**
@@ -253,7 +257,7 @@ export class PaneLayout {
 			.sort((a, b) => area(b) - area(a))[0];
 		this.focused = other ?? home;
 		if (other) this.open(view);
-		else this.splitWith("row", () => this.open(view));
+		else this.splitWith("row", () => this.open(view), MIN_BESIDE);
 		// Too small to split: it went into `anchor`'s own pane. Keep `anchor` in front.
 		const homeTab = home.tabs.find((tab) => tab.view === anchor);
 		if (homeTab && home.active !== homeTab) this.activate(home, homeTab);
@@ -372,17 +376,17 @@ export class PaneLayout {
 	private tabMenu(event: MouseEvent, pane: Pane, tab: Tab) {
 		const { view } = tab;
 		const items: (MenuItem | "-")[] = [
-			{ label: "閉じる", run: () => this.close(pane, tab) },
+			{ label: "閉じる", icon: icons.close, run: () => this.close(pane, tab) },
 			{ label: "ほかのタブを閉じる", run: () => this.closeOthers(view) },
 		];
 		if (pane.tabs.length > 1) {
 			items.push(
 				"-",
-				{ label: "右に分割して移動", run: () => this.moveToSplit(view, "row") },
-				{ label: "下に分割して移動", run: () => this.moveToSplit(view, "column") },
+				{ label: "右に分割して移動", icon: icons.splitRight, run: () => this.moveToSplit(view, "row") },
+				{ label: "下に分割して移動", icon: icons.splitDown, run: () => this.moveToSplit(view, "column") },
 			);
 		}
-		if (view.path) items.push("-", { label: "相対パスをコピー", run: () => void copyText(view.path!) });
+		if (view.path) items.push("-", { label: "相対パスをコピー", icon: icons.copy, run: () => void copyText(view.path!) });
 		contextMenu(event, items);
 	}
 
@@ -542,11 +546,11 @@ export class PaneLayout {
 		return this.activeView;
 	}
 
-	private splitWith(direction: "row" | "column", fill: () => void) {
+	private splitWith(direction: "row" | "column", fill: () => void, min = MIN_PANE) {
 		const target = this.focused;
 		const rect = target.el.getBoundingClientRect();
 		const size = direction === "row" ? rect.width : rect.height;
-		if (size > 0 && size < MIN_PANE * 2) {
+		if (size > 0 && size < min * 2) {
 			fill(); // too small to halve: use the existing pane
 			return;
 		}
@@ -723,7 +727,7 @@ export class PaneLayout {
 			"div.pane-empty",
 			null,
 			h("p", null, "ファイルを開くか、ターミナルを起動します"),
-			h("button.primary", { onClick: () => this.newTerminal() }, "新しいターミナル"),
+			textButton("新しいターミナル", () => this.newTerminal(), { primary: true }),
 		);
 		bodyEl.append(emptyEl);
 		const tabsObserver = new ResizeObserver(() => this.markOverflow(pane));
@@ -742,13 +746,18 @@ export class PaneLayout {
 			this.focus(pane);
 			run();
 		};
+		const more: MenuItem[] = [
+			{ label: "新しいブラウザーのタブ", icon: icons.globe, run: act(() => this.open(this.hooks.createBrowser())) },
+			{ label: "右に分割", icon: icons.splitRight, run: act(() => this.split("row")) },
+			{ label: "下に分割", icon: icons.splitDown, run: act(() => this.split("column")) },
+		];
 		const actions = h(
 			"div.pane-actions",
 			null,
 			iconButton(icons.plus, "新しいターミナル", act(() => this.newTerminal())),
-			iconButton(icons.globe, "新しいブラウザーのタブ", act(() => this.open(this.hooks.createBrowser()))),
-			iconButton(icons.splitRight, "右に分割", act(() => this.split("row"))),
-			iconButton(icons.splitDown, "下に分割", act(() => this.split("column"))),
+			...more.map(({ label, icon, run }) => iconButton(icon!, label, run, { className: "pane-wide" })),
+			// In a narrow pane (index.css) the three above are in this menu, and the tabs get their room.
+			iconButton(icons.more, "ほかの操作", (event) => menuUnder(event.currentTarget as HTMLElement, more), { className: "pane-more" }),
 		);
 		const info = h("div.pane-git");
 		this.drawGitInfo(info);
@@ -977,6 +986,13 @@ export class PaneLayout {
 				else view?.onShow?.();
 			}
 		}
+	}
+
+	/** How many panes stand side by side at most. */
+	panesAcross(): number {
+		const across = (node: LayoutNode): number =>
+			node.type === "pane" ? 1 : node.direction === "row" ? across(node.a) + across(node.b) : Math.max(across(node.a), across(node.b));
+		return across(this.root);
 	}
 
 	private resizer(split: Split, apply: () => void): HTMLElement {

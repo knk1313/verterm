@@ -5,7 +5,7 @@
 // never modified. Terminals plug their own matcher into createFindUi (see
 // terminal-search.ts). (The code editor uses CodeMirror's own search instead.)
 
-import { h, iconButton } from "./dom";
+import { h, iconButton, keepKeyboard } from "./dom";
 import { icons } from "./icons";
 import { composing } from "./ime";
 
@@ -16,7 +16,8 @@ export const MAX_MATCHES = 5000;
 
 export interface FindBar {
 	open(): void;
-	close(): void;
+	/** `quietly`: without giving the keyboard back to what is searched. */
+	close(quietly?: boolean): void;
 	/** Run a search programmatically; resolves to the number of matches. */
 	search(query: string): Promise<number>;
 	/** Move to the next (1) or previous (-1) match, as Enter and Shift+Enter do. */
@@ -43,8 +44,8 @@ export interface FindEngine {
 }
 
 export interface FindUiOptions {
-	/** The bar was closed (Esc, the close button). */
-	onClose?(): void;
+	/** The bar was closed (Esc, the close button; `quietly`: by the page, which keeps the keyboard where it is). */
+	onClose?(quietly: boolean): void;
 }
 
 function collectRanges(scope: HTMLElement, query: string): Range[] {
@@ -70,7 +71,7 @@ function collectRanges(scope: HTMLElement, query: string): Range[] {
  * @param engine what is searched and how matches are shown
  */
 export function createFindUi(host: HTMLElement, engine: FindEngine, options: FindUiOptions = {}): FindBar {
-	const input = h("input.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
+	const input = h("input.field.find-input", { type: "text", placeholder: "検索", spellcheck: "false" });
 	const count = h("span.find-count", { role: "status", "aria-live": "polite" });
 	let total = 0;
 	let current = -1;
@@ -110,14 +111,14 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		return total;
 	};
 
-	const close = () => {
+	const close = (quietly = false) => {
 		clearTimeout(timer); // a search typed just before closing must not run afterwards
 		generation++;
 		total = 0;
 		query = "";
 		engine.clear();
 		bar.hidden = true;
-		options.onClose?.();
+		options.onClose?.(quietly);
 	};
 
 	input.addEventListener("input", () => {
@@ -143,8 +144,9 @@ export function createFindUi(host: HTMLElement, engine: FindEngine, options: Fin
 		count,
 		iconButton(icons.back, "前へ (Shift+Enter)", () => go(-1)),
 		iconButton(icons.forward, "次へ (Enter)", () => go(1)),
-		iconButton(icons.close, "閉じる (Esc)", close),
+		iconButton(icons.close, "閉じる (Esc)", () => close()),
 	);
+	keepKeyboard(bar);
 	host.append(bar);
 
 	return {

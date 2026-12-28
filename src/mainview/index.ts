@@ -3,13 +3,16 @@
 import { startWatchdog } from "./watchdog";
 import type { FolderLayoutInfo, KeyAction, SessionState } from "../shared/config";
 import { api } from "./api";
-import { columnWidth, fitColumns } from "./columns";
+import { type Columns, columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
+import { jumpAnywhere } from "./jump";
+import { newTask } from "./new-task";
 import { toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
 import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
+import { setupStatusbar, type StatusBar } from "./statusbar";
 import { toggleSettings } from "./settings";
 import { runSmoke } from "./smoke";
 import { serveControl } from "./control";
@@ -50,6 +53,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	searchFiles: "全文検索",
 	find: "このタブの中を検索",
 	jumpToUnread: "最新の未読通知へ移動",
+	jumpAnywhere: "どこへでもジャンプ",
 	toggleNotifications: "通知の一覧",
 	openBrowser: "ブラウザーを右に開く",
 	focusTerminal: "ターミナルにフォーカス",
@@ -58,7 +62,9 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	zoomOut: "縮小",
 	zoomReset: "拡大率を元に戻す",
 	clearTerminal: "ターミナルの画面を消去",
+	toggleConversation: "会話の表示とターミナルを切り替える",
 	openSettings: "設定",
+	newTask: "作業ツリーで新しいタスク",
 };
 
 async function main() {
@@ -69,6 +75,7 @@ async function main() {
 	if (boot.configError) toast(boot.configError, "error");
 
 	let sidebar: Sidebar | null = null;
+	let statusbar: StatusBar | null = null;
 	// The main process asks before quitting while anything is unsaved; keep it told.
 	let reportedUnsaved = "";
 	const reportUnsaved = () => {
@@ -96,14 +103,22 @@ async function main() {
 			reportedTitle = ""; // try again on the next change
 		});
 	};
+	let columns: Columns | null = null;
+	let across = 1;
 	const workspaces = new WorkspaceManager(boot, $("stage"), $("tree-host"), () => {
 		sidebar?.render();
+		statusbar?.update();
+		// Fitting measures the page: only when panes were split or joined, not on every status.
+		const now = workspaces.current?.layout.panesAcross() ?? 1;
+		if (now !== across) columns?.fit();
+		across = now;
 		reportUnsaved();
 		reportWindowTitle();
 	});
 	sidebar = setupSidebar(workspaces, isMac, {
 		openBrowser: (url) => workspaces.openBrowser(workspaces.current, url),
 	});
+	statusbar = setupStatusbar($("statusbar"), workspaces, () => boot.config.statusBar.show, boot.platform === "win32");
 	// The `verterm` command's requests (src/bun/control.ts).
 	serveControl(workspaces);
 	// Tell the main process this page still runs, so a frozen window is noticed (src/bun/watchdog.ts).
@@ -152,6 +167,7 @@ async function main() {
 			if (!workspaces.notifications.jumpToUnread()) toast("未読の通知はありません");
 		},
 		toggleNotifications: () => workspaces.notifications.togglePanel(),
+		jumpAnywhere: () => jumpAnywhere(workspaces),
 		openBrowser: () => void workspaces.openBrowser(current()),
 		focusTerminal: () => layout().focusTerminal(),
 		// With the folder's own commands, read now: the file may have changed since the folder was opened.
@@ -168,7 +184,18 @@ async function main() {
 		zoomReset: () => zoom(0),
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
+		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell ?? boot.defaultShell }),
+		toggleConversation: () => {
+			const view = layout().activeView;
+			if (view?.toggleConversation) view.toggleConversation();
+			else toast("このタブには Claude Code の会話がありません");
+		},
 	};
+	// Hidden on Windows: the command it types is for a POSIX shell (see new-task.ts).
+	const noTask = boot.platform === "win32";
+	$("btn-new-task").hidden = noTask;
+	$("btn-new-task").innerHTML = icons.branchPlus;
+	$("btn-new-task").addEventListener("click", () => actions.newTask());
 	const zoom = (direction: 1 | -1 | 0) => {
 		const view = layout().activeView;
 		if (view?.zoom) view.zoom(direction);
@@ -190,6 +217,8 @@ async function main() {
 					refreshShortcuts();
 					for (const workspace of workspaces.list) for (const view of workspaces.views(workspace)) view.configChanged?.();
 					usage.redraw();
+					statusbar?.redraw();
+					drawJumpButton();
 				},
 				saved() {
 					void usage.refresh();
@@ -198,12 +227,34 @@ async function main() {
 			},
 			page,
 		);
-	$("btn-settings").innerHTML = icons.gear;
-	$("btn-settings").addEventListener("click", () => settings());
+	// The rail: each button does what its shortcut does. (The bell is wired by the sidebar, which knows the unread count.)
+	const railButton = (id: string, icon: string, action: KeyAction) => {
+		const button = $(id);
+		button.innerHTML = icon;
+		const chord = boot.config.keys[action]?.[0];
+		button.title = `${ACTION_TITLES[action]}${chord ? `  (${formatChord(chord, isMac)})` : ""}`;
+		button.addEventListener("click", () => actions[action]());
+		return button;
+	};
+	const groupsButton = railButton("btn-groups", icons.layers, "toggleSidebar");
+	railButton("btn-commands", icons.command, "commandPalette");
+	railButton("btn-settings", icons.gear, "openSettings");
+	const markGroups = () => groupsButton.setAttribute("aria-pressed", String(!document.body.classList.contains("sidebar-hidden")));
+	new MutationObserver(markGroups).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+	markGroups();
+	// The way into "jump anywhere" for the pointer, looking like the search box it opens.
+	const drawJumpButton = () => {
+		const chord = boot.config.keys.jumpAnywhere?.[0];
+		const shortcut = chord ? formatChord(chord, isMac) : "";
+		$("btn-jump").title = `${ACTION_TITLES.jumpAnywhere}${shortcut ? `  (${shortcut})` : ""}`;
+		$("btn-jump").replaceChildren(h("span.jump-icon", { html: icons.search }), h("span.jump-label", null, "検索"), h("span.jump-shortcut", null, shortcut));
+	};
+	drawJumpButton();
+	$("btn-jump").addEventListener("click", () => actions.jumpAnywhere());
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])
-			.filter((action) => action !== "commandPalette")
+			.filter((action) => action !== "commandPalette" && !(noTask && action === "newTask"))
 			.map((action) => ({
 				title: ACTION_TITLES[action],
 				keywords: action,
@@ -261,7 +312,12 @@ async function main() {
 	first ??= boot.config.session.restore ? await workspaces.open(boot.root) : workspaces.create(boot.root);
 	void workspaces.refreshGit(workspaces.current);
 	// After the restore: the columns it hid were hidden by the person, not for want of room.
-	const columns = fitColumns();
+	columns = fitColumns(() => workspaces.current.layout.panesAcross());
+	workspaces.onOpen = () => columns?.stepAside();
+	// A group picked in the list, unless the click turns out to be the first of two (which rename it).
+	$("groups").addEventListener("click", (event) => {
+		if ((event.target as HTMLElement).closest(".group-row")) setTimeout(() => columns?.stepAside(), 400);
+	});
 
 	// Remember the layout whenever it settles, and once more as the window closes.
 	let lastSaved = "";
@@ -277,8 +333,8 @@ async function main() {
 			sidebarWidth: columnWidth($("sidebar")),
 			panelWidth: columnWidth($("filepanel")),
 			// What the person chose, not what a narrow window hid for them.
-			sidebarHidden: columns.hiddenByUser("sidebar"),
-			panelHidden: columns.hiddenByUser("filepanel"),
+			sidebarHidden: columns!.hiddenByUser("sidebar"),
+			panelHidden: columns!.hiddenByUser("filepanel"),
 		};
 		const serialized = JSON.stringify(state);
 		if (serialized === lastSaved) return;

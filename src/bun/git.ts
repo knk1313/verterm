@@ -3,7 +3,7 @@
 
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitStatus, parseGitRefs, type PullRequest } from "../shared/config";
+import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitIssue, type GitStatus, type GitWorktreeInfo, parseGitRefs, type PullRequest } from "../shared/config";
 import { findGitRepo, gitBranch } from "./git-repo";
 import { isInside } from "./roots";
 import { runCommand } from "./run";
@@ -293,4 +293,31 @@ export async function pullRequest(root: string): Promise<PullRequest | null> {
 	}
 	prCache.set(key, { at: Date.now(), pr });
 	return pr;
+}
+
+/** The main worktree's folder and the local branches; null outside a repository. */
+export async function gitWorktreeInfo(root: string): Promise<GitWorktreeInfo | null> {
+	if (!findGitRepo(root)) return null;
+	const [list, refs] = await Promise.all([
+		runGit(root, ["worktree", "list", "--porcelain"]),
+		runGit(root, ["for-each-ref", "--format=%(refname)", "refs/heads"]),
+	]);
+	// The main worktree is listed first.
+	const main = /^worktree (.+?)\r?$/m.exec(list.stdout)?.[1];
+	if (!list.ok || !main) return null;
+	const branches = refs.stdout.split("\n").flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length).trim()] : []));
+	return { main, current: gitBranch(root), branches };
+}
+
+/** Open issues via the GitHub CLI; null if `gh` is missing or fails (not a GitHub repository, signed out). */
+export async function gitIssues(root: string): Promise<GitIssue[] | null> {
+	if (!findGitRepo(root) || !Bun.which("gh", { PATH: process.env.PATH })) return null;
+	const result = await run(["gh", "issue", "list", "--json", "number,title,updatedAt", "--limit", "50"], root, SAFE_CONFIG, 10_000);
+	if (!result.ok) return null;
+	try {
+		const data = JSON.parse(result.stdout) as GitIssue[];
+		return data.filter((issue) => Number.isSafeInteger(issue.number) && typeof issue.title === "string");
+	} catch {
+		return null;
+	}
 }

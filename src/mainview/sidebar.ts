@@ -6,7 +6,7 @@
 import { agentTitle } from "../shared/config";
 import { columnMin } from "./columns";
 import { dragHandle, trackDrag } from "./drag";
-import { $, h, iconButton } from "./dom";
+import { $, badge, h, iconButton } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { nameInput } from "./name-input";
@@ -31,12 +31,13 @@ const stop = (run: () => void) => (event: MouseEvent) => {
 };
 
 /** A row that is not a button (it may hold buttons of its own): Enter and Space on the row itself press it. */
-function pressable(row: HTMLElement, press: () => void) {
+function pressable(row: HTMLElement, press: () => void, afterKey?: () => void) {
 	row.addEventListener("click", press);
 	row.addEventListener("keydown", (event) => {
 		if (event.target !== row || (event.key !== "Enter" && event.key !== " ")) return;
 		event.preventDefault();
 		press();
+		afterKey?.();
 	});
 }
 
@@ -80,7 +81,7 @@ function workspaceTab(workspace: Workspace, index: number, manager: WorkspaceMan
 		h(
 			"span.workspace-slot",
 			null,
-			h("span.workspace-badge", { "aria-hidden": "true" }, waiting > 0 ? `待ち ${waiting > 9 ? "9+" : waiting}` : ""),
+			badge(waiting > 0 ? `待ち ${waiting > 9 ? "9+" : waiting}` : "", "waiting", "workspace-badge", { "aria-hidden": "true" }),
 			iconButton(icons.close, "ワークスペースを閉じる", stop(() => manager.requestClose(workspace)), { className: "workspace-close" }),
 		),
 	);
@@ -117,7 +118,7 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 	const running = reported ? agentTitle(reported.agent) : (activity.agent ?? activity.process);
 	const waiting = terminals.filter((terminal) => terminal.status?.agentState?.state === "waiting").length;
 	const state = reported ? `${REPORTED[reported.state]}${waiting > 1 ? ` ${waiting}` : ""}` : activity.agent ? (activity.busy ? "Running" : unread ? "入力待ち" : "Idle") : "Running";
-	const stateClass = reported ? `.agent-${reported.state}${reported.state === "running" ? ".busy" : ""}` : activity.busy ? ".busy" : "";
+	const tone = reported ? ({ running: "active", waiting: "waiting", done: "neutral" } as const)[reported.state] : activity.busy ? "active" : "neutral";
 
 	// The repository of the terminal the group is in (see TerminalStatus.root); until it reports, or without a terminal, the workspace's.
 	const root = manager.primaryTerminal(group)?.status?.root ?? workspace.root;
@@ -161,7 +162,8 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 			null,
 			unread ? h("span.group-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 			nameBox,
-			h(`span.group-row-state${stateClass}`, null, running ? `${running} · ${state}` : ""),
+			// A narrow list keeps the state and leaves the program to the terminal (index.css).
+			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [h("span.group-row-program", null, `${running} · `), state] : [])),
 		),
 		h(
 			"div.group-row-line",
@@ -181,7 +183,8 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 		),
 		iconButton(icons.close, "グループを閉じる", stop(() => manager.requestCloseGroup(workspace, group)), { className: "group-row-close" }),
 	);
-	pressable(row, () => manager.switchGroup(workspace, group));
+	// By keyboard there is no second press to wait for (a double click renames; see index.ts).
+	pressable(row, () => manager.switchGroup(workspace, group), () => manager.onOpen());
 	return row;
 }
 

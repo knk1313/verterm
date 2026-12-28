@@ -85,6 +85,14 @@ export interface VertermConfig {
 		/** The folded form: one line of short bars per service, or one pie per service in a row. */
 		compact: UsageCompactStyle;
 	};
+	conversation: {
+		/** Show a Claude Code session as a conversation as soon as one is known (off: only when switched to). */
+		auto: boolean;
+	};
+	statusBar: {
+		/** The bar under the window: keep awake, listening ports, CPU and memory of the terminals. */
+		show: boolean;
+	};
 	/**
 	 * Keyboard shortcuts, cmux-compatible by default. Each action takes a list
 	 * of chords such as "cmd+shift+d". Modifiers: cmd, ctrl, alt, shift.
@@ -126,6 +134,7 @@ export type KeyAction =
 	| "searchFiles"
 	| "find"
 	| "jumpToUnread"
+	| "jumpAnywhere"
 	| "toggleNotifications"
 	| "openBrowser"
 	| "focusTerminal"
@@ -134,7 +143,26 @@ export type KeyAction =
 	| "zoomOut"
 	| "zoomReset"
 	| "clearTerminal"
-	| "openSettings";
+	| "toggleConversation"
+	| "openSettings"
+	| "newTask";
+
+/** An open GitHub issue, as `gh issue list` gives it. The title is anyone's text. */
+export interface GitIssue {
+	number: number;
+	title: string;
+	updatedAt: string;
+}
+
+/** What a new worktree needs to know of a repository. */
+export interface GitWorktreeInfo {
+	/** The main worktree's folder, also when asked from another worktree. */
+	main: string;
+	/** The branch checked out where it was asked (a short hash when detached). */
+	current: string | null;
+	/** Local branches. */
+	branches: string[];
+}
 
 export function defineConfig(config: VertermConfig): VertermConfig {
 	return config;
@@ -344,6 +372,8 @@ export interface ClientBootstrap {
 	/** The home folder, to show a path as "~/..." before the server has named it (a restored tab's folder). */
 	home: string;
 	platform: string;
+	/** The shell a terminal starts when the settings name none. */
+	defaultShell: string;
 	ptyBackend: string;
 	smoke: boolean;
 }
@@ -420,6 +450,8 @@ export interface TerminalStatus {
 	agentSession: AgentSession | null;
 	/** TCP ports that processes started from this terminal are listening on. */
 	ports: number[];
+	/** A Claude Code conversation is known here: the view may show it (GET /api/agent/conversation). */
+	conversation?: boolean;
 }
 
 /**
@@ -591,6 +623,24 @@ export interface TreeEntry {
 	/** Path relative to the workspace root, always with forward slashes. */
 	path: string;
 	dir: boolean;
+}
+
+/** Whether the machine is being held awake (src/bun/keep-awake.ts). */
+export interface KeepAwake {
+	supported: boolean;
+	on: boolean;
+}
+
+/** CPU (percent of one core) and resident memory (bytes). */
+export interface Resources {
+	cpu: number;
+	memory: number;
+}
+
+/** What the open terminals cost, in all and by pane id (src/bun/resources.ts). */
+export interface ResourceUsage {
+	total: Resources;
+	panes: Record<string, Resources>;
 }
 
 /** How the folded usage panel shows each service. */

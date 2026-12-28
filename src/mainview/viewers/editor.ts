@@ -13,6 +13,7 @@ import { ConflictError, MissingError } from "../api";
 import { bannerParts, h } from "../dom";
 import { toast } from "../overlay";
 import { baseName } from "../paths";
+import { editorSearch } from "./editor-search";
 import { lineChanges } from "./line-changes";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
 
@@ -42,21 +43,21 @@ export interface FileEditor {
 // One Dark supplies only the syntax colours; the editor chrome uses verTerm's own surfaces.
 const chrome = EditorView.theme(
 	{
-		"&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "calc(12.5px * var(--zoom, 1))" },
+		"&": { height: "100%", backgroundColor: "var(--bg)", color: "var(--text)", fontSize: "calc(var(--font-code) * var(--zoom, 1))" },
 		".cm-scroller": { fontFamily: "var(--mono)", lineHeight: "1.6" },
-		".cm-gutters": { backgroundColor: "var(--bg)", color: "#5a5a5a", borderRight: "1px solid var(--border)" },
-		".cm-activeLine": { backgroundColor: "rgba(255, 255, 255, 0.035)" },
+		".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--text-faint)", borderRight: "1px solid var(--border)" },
+		".cm-activeLine": { backgroundColor: "var(--tint)" },
 		".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text)" },
 		".cm-cursor": { borderLeftColor: "var(--accent)" },
 		"&.cm-focused": { outline: "none" },
 		"&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
 			backgroundColor: "color-mix(in srgb, var(--accent) 30%, transparent) !important",
 		},
-		".cm-panels": { backgroundColor: "var(--surface)", color: "var(--text)", borderColor: "var(--border)" },
-		".cm-searchMatch": { backgroundColor: "rgba(255, 213, 79, 0.28)", outline: "none" },
+		".cm-panels": { backgroundColor: "transparent", color: "var(--text)" },
+		".cm-panels.cm-panels-top": { borderBottom: "0" },
+		".cm-searchMatch": { backgroundColor: "color-mix(in srgb, var(--find-match) 62%, transparent)", outline: "none" },
 		".cm-searchMatch-selected": { backgroundColor: "color-mix(in srgb, var(--accent) 55%, transparent)" },
-		".cm-textfield": { backgroundColor: "var(--surface-raised)", border: "1px solid var(--border)" },
-		".cm-button": { backgroundImage: "none", backgroundColor: "var(--surface-raised)", border: "1px solid var(--border)" },
+		".cm-textfield, .cm-button": { height: "var(--control-height)", border: "1px solid var(--hairline)", borderRadius: "var(--radius-sm)", backgroundImage: "none", backgroundColor: "var(--surface-raised)", color: "var(--text)", fontSize: "var(--font-sm)" },
 	},
 	{ dark: true },
 );
@@ -221,6 +222,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 				language.of([]),
 				syntaxHighlighting(oneDarkHighlightStyle),
 				chrome,
+				editorSearch,
 				// Prose wraps at the pane's edge; code keeps its lines and scrolls sideways.
 				...(/\.(md|markdown|mdx|txt)$/i.test(path) ? [EditorView.lineWrapping] : []),
 				EditorView.updateListener.of((update) => {

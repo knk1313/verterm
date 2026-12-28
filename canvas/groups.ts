@@ -141,7 +141,7 @@ function editor(log: ExampleContext["log"], draw: (editor: SettingsEditor) => HT
 	edit?.(config);
 	const state: SettingsEditor = {
 		host: {
-			boot: { config, defaults: verterm, configError: null, root: { id: "sample", path: "/sample", name: "sample", display: "~/sample", branch: "main" }, home: "/", platform: isMac ? "darwin" : "win32", ptyBackend: "sample", smoke: false },
+			boot: { config, defaults: verterm, configError: null, root: { id: "sample", path: "/sample", name: "sample", display: "~/sample", branch: "main" }, home: "/", platform: isMac ? "darwin" : "win32", defaultShell: "/bin/zsh", ptyBackend: "sample", smoke: false },
 			isMac,
 			actionTitles: ACTION_TITLES,
 			apply: () => {},
@@ -275,6 +275,8 @@ function sampleRoot(id: string): RootApi {
 		gitCommitFiles: async () => structuredClone(GIT_COMMIT_FILES),
 		gitCommitDiff: async () => "",
 		pullRequest: async () => null,
+		gitWorktrees: async () => ({ info: null }),
+		gitIssues: async () => ({ issues: null }),
 		texTarget: refused("TeX"),
 		buildTex: refused("TeX"),
 	};

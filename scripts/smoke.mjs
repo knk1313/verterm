@@ -78,6 +78,25 @@ writeFileSync(
 	),
 );
 
+// A conversation for the rendered view ("conversation" check): prose, a run of
+// tool calls, and an edit with the patch Claude Code records.
+const says = (content) => ({ type: "assistant", message: { role: "assistant", content } });
+const answers = (id, content, extra = {}) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] }, ...extra });
+writeFileSync(
+	join(transcripts, "conversation.jsonl"),
+	jsonl(
+		prompt,
+		says([{ type: "text", text: "## 調べます\n\n**設定**を読みます。![図](https://example.invalid/figure.png)\n\n```ts\nconst answer = 42;\n```" }]),
+		says([{ type: "tool_use", id: "toolu_a", name: "Bash", input: { command: "ls src" } }]),
+		answers("toolu_a", "conversation-smoke-output"),
+		says([{ type: "tool_use", id: "toolu_b", name: "Read", input: { file_path: "/tmp/settings.ts" } }]),
+		answers("toolu_b", [{ type: "text", text: "export {};" }]),
+		says([{ type: "tool_use", id: "toolu_c", name: "Edit", input: { file_path: "/tmp/settings.ts", old_string: "const size = 1;", new_string: "const size = 2;" } }]),
+		answers("toolu_c", "updated", { toolUseResult: { structuredPatch: [{ oldStart: 7, oldLines: 1, newStart: 7, newLines: 1, lines: ["-const size = 1;", "+const size = 2;"] }] } }),
+		says([{ type: "text", text: "直しました。" }]),
+	),
+);
+
 // A transcript outside the projects folder, and a link to it from inside: neither may be read.
 const outside = join(claudeDir, "outside.jsonl");
 writeFileSync(outside, jsonl(prompt, toolUse));
