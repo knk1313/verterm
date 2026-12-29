@@ -5092,12 +5092,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		shell.holdOutput(true);
 		// Computed, so the echo of the typed line does not count as the output.
 		shell.send(isWindows ? 'Write-Host ("smoke-last-" + (6*7)); exit\r' : "echo smoke-last-$((6*7)); exit\r");
-		await sleep(1500);
+		// The tab knows the shell is gone before its last output is in: `verterm send` must not say its keys went
+		// anywhere. (PowerShell can take seconds to end on a busy machine: waited for, not a fixed time.)
+		await until("the tab knows that its shell has exited", () => !shell.connected());
+		await sleep(1500); // time for an "exit" that did not wait to close the tab
 		const open = workspaces.terminals(workspace).length;
 		expect(open > 0, "the tab closed while the shell's last output was still held back");
 		expect(open === 1, `${open} terminals are open: an earlier check left one behind`);
-		// ...but the tab already knows the shell is gone: `verterm send` must not say its keys went anywhere.
-		expect(!shell.connected(), "a terminal whose shell has exited still counts as connected");
 		shell.holdOutput(false);
 		await until("tab closes when the shell exits", () => workspaces.terminals(workspace).length === 0, 8000);
 		expect(shell.output().includes("smoke-last-42"), "the output held back when the shell exited did not reach the view");
