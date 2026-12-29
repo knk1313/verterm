@@ -9,6 +9,7 @@
 import { Ghostty, Terminal } from "ghostty-web";
 import { hexChannels, isHexColor } from "../shared/color";
 import { MAX_SCROLLBACK_LINES, agentSession, resumeCommand, type ClientBootstrap, type TerminalClientMessage, type TerminalServerMessage, type TerminalStatus } from "../shared/config";
+import { type AgentScreen, boxText, readAgentScreen, screenLines } from "./agent-screen";
 import { api, type RootApi } from "./api";
 import { createConversationView } from "./conversation";
 import { bannerParts, h, iconButton } from "./dom";
@@ -16,12 +17,13 @@ import { terminalKey } from "./keys";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
 import { centreWideGlyphs } from "./terminal-glyphs";
-import { attachTerminalInput, type CompositionEnding, type TerminalInput } from "./terminal-input";
+import { afterComposition, attachTerminalInput, type CompositionEnding, type TerminalInput } from "./terminal-input";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
 import { registerPathLinks } from "./terminal-links";
 import { driveRendering, type RenderDriver } from "./terminal-render";
 import { createTerminalFind, type TerminalFind } from "./terminal-search";
 import { readNormalScreen, restoredScrollback } from "./terminal-scrollback";
+import { overlayIsOpen } from "./overlay";
 import { debounce, throttle } from "./settle";
 import { onTextScale, textScale } from "./zoom";
 
@@ -55,6 +57,8 @@ const SCROLLBACK_SAVE_MS = 5000;
 const REFIT_MS = 50;
 /** The PTY is told the new size once it has not changed for this long. */
 export const PTY_RESIZE_MS = 100;
+/** While Claude Code works or asks, its screen is looked at this often at most, after new output (see agent-screen.ts). */
+const LOOK_MS = 250;
 /** Batch incoming WebSocket bursts into one WASM write per frame (timers, not rAF: see settle.ts). */
 const OUTPUT_BATCH_MS = 16;
 /** Flush batched WebSocket output immediately once this many bytes accumulate in one window. */
@@ -319,6 +323,7 @@ export function createTerminalTab(
 		}
 		written++;
 		renderer?.poke();
+		if (watched() || conversation.waitsForBox()) look();
 		unsavedOutput = true;
 		// Only the smoke checks read it: building the string for every chunk cost time while output streamed.
 		if (boot.smoke) log = (log + decoder.decode(bytes, { stream: true })).slice(-20_000);
@@ -347,6 +352,47 @@ export function createTerminalTab(
 	const send = (message: TerminalClientMessage) => {
 		if (!shellReady && message.type === "input") early.push(message);
 		else if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+	};
+	/** The status as the server sent it; what the tab shows (view.status) may correct the agent's state from its screen. */
+	let reported: TerminalStatus | null = null;
+	/** The question seen on Claude Code's screen: since when, and whether it has gone since (null: none in this state). */
+	let question: { since: number; answered: number; halfTyped: boolean } | null = null;
+	/** Claude Code works or asks: when its screen can say more than its last report. */
+	const watched = () => {
+		const state = reported?.agentState;
+		return state?.agent === "claude" && (state.state === "running" || (state.state === "waiting" && state.asking !== false));
+	};
+	const agentScreen = (): AgentScreen => (term && !disposed ? readAgentScreen(screenLines(term)) : null);
+	const look = throttle(() => {
+		if (conversation.waitsForBox()) conversation.lookAgain();
+		if (!watched()) return;
+		const seen = agentScreen();
+		const before = question;
+		if (seen === "question") {
+			if (!question || question.answered) question = { since: Date.now(), answered: 0, halfTyped };
+		} else if (seen === "box" && question && !question.answered) {
+			question = { ...question, answered: Date.now() };
+			halfTyped = question.halfTyped && !!boxText(screenLines(term!))?.trim(); // the answer was a number without Enter; what was in the box before it is there again
+		}
+		if (question !== before) takeStatus();
+	}, LOOK_MS);
+	/** Put the agent's state, corrected from its screen, where everything reads it. */
+	const takeStatus = () => {
+		if (!reported) return;
+		const state = reported.agentState;
+		// Answered, and at work again by its own report: a "waiting" that comes now is about another question.
+		if (!watched() || (question?.answered && state?.state === "running" && state.since > question.answered)) question = null;
+		let corrected = state;
+		if (state && question && !question.answered) {
+			// Asked: from when it was seen, so that the report that comes later is the same question, not another.
+			corrected = state.state === "waiting" ? { ...state, since: question.since } : { agent: state.agent, state: "waiting", since: question.since, asking: true };
+		} else if (state?.state === "waiting" && question?.answered) {
+			corrected = { agent: state.agent, state: "running", since: question.answered };
+		}
+		const status = corrected === state ? reported : { ...reported, agentState: corrected };
+		view.status = status;
+		conversation.update(status);
+		hooks.onStatus(view, status);
 	};
 	/** Something was typed that no Enter has sent yet, or a conversion is open (see ConversationHost.quiet). */
 	let halfTyped = false;
@@ -484,7 +530,14 @@ export function createTerminalTab(
 		// neither an unpatched 80x24 frame nor transient DOM state can flash.
 		host.style.visibility = "hidden";
 		try {
-			term.open(host);
+			// ghostty-web takes the keyboard as it opens, and again a moment later. The end of start() gives it to
+			// this terminal when its pane has it: not otherwise, and not from an overlay opened meanwhile.
+			term.focus = () => {};
+			try {
+				term.open(host);
+			} finally {
+				delete (term as { focus?: unknown }).focus;
+			}
 			// ghostty-web 0.4.0 recycles unzeroed WASM allocator pages from previously
 			// disposed terminals; wipe the screen and scrollback so stale text never
 			// flashes or leaks into a newly opened or split pane.
@@ -561,15 +614,16 @@ export function createTerminalTab(
 				const message = JSON.parse(event.data) as TerminalServerMessage;
 				switch (message.type) {
 					case "status":
-						view.status = message.status;
-						conversation.update(message.status);
+						reported = message.status;
+						// Straight after a report, what is on screen may still be from before it: the next output settles it.
+						if (watched()) look();
+						takeStatus();
 						// An agent reports a conversation here (the one offered, resumed by hand, or another): nothing left to offer.
 						if (message.status.agentSession && pendingResume) dropResume();
 						if (boot.smoke) {
 							statusReports.push(message.status);
 							if (statusReports.length > 200) statusReports.shift();
 						}
-						hooks.onStatus(view, message.status);
 						break;
 					case "notify":
 						hooks.onNotify(view, message.title, message.body);
@@ -615,7 +669,7 @@ export function createTerminalTab(
 						dropResume();
 						// The server leaves the closing to this side, once everything before "exit" has been taken.
 						socket?.close();
-						hooks.onExit(view, message.code);
+						afterComposition(() => hooks.onExit(view, message.code));
 						break;
 					case "dropped": {
 						// The server dropped output this view did not read in time (#83): say where the gap is.
@@ -694,6 +748,14 @@ export function createTerminalTab(
 		paste: (text) => term?.paste(text),
 		send: (data) => typeIn(data),
 		screenText: () => view.screenText(),
+		agentScreen: () => {
+			flushOutput();
+			return agentScreen();
+		},
+		agentBox: () => {
+			flushOutput();
+			return term && !disposed ? boxText(screenLines(term)) : null;
+		},
 		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		auto: () => boot.config.conversation.auto,
 		quiet: () => !halfTyped && !converting,
@@ -705,9 +767,9 @@ export function createTerminalTab(
 		},
 		focused: () => paneFocused,
 		focusTerminal: () => input?.focus(),
-		openFile: async (file) => {
+		openFile: async (file, line, column) => {
 			const path = await hooks.resolvePath(view, file);
-			if (path) hooks.onOpenPath(view, path);
+			if (path) hooks.onOpenPath(view, path, line, column);
 			return path !== null;
 		},
 	});
@@ -836,6 +898,7 @@ export function createTerminalTab(
 		onHide: () => conversation.setOnScreen(false),
 		onShow() {
 			conversation.setOnScreen(true);
+			conversation.relayout();
 			if (!started) {
 				view.startNow();
 			} else {
@@ -845,6 +908,7 @@ export function createTerminalTab(
 			}
 		},
 		onRelayout() {
+			conversation.relayout();
 			// Flush the PTY resize straight away for discrete split/close layout changes
 			// so full-screen programs do not print at the stale width for 100 ms.
 			// When Terminal.resize() is hooked by driveRendering it already paints once
@@ -857,11 +921,14 @@ export function createTerminalTab(
 			}
 		},
 		focus() {
+			// Under an overlay (quick open, the settings): the keyboard is its own, and comes back when it closes.
+			if (overlayIsOpen()) return;
 			if (conversation.visible()) conversation.focus();
 			else input?.focus();
 		},
 		dispose() {
 			disposed = true;
+			look.cancel();
 			conversation.dispose();
 			cancelScheduledFlush();
 			pendingChunks = [];

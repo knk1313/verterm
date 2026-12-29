@@ -4,6 +4,7 @@
 import { KEYS, MAX_STATUSES, type ControlReply, type ControlRequest, type ControlResult } from "../shared/control";
 import { api } from "./api";
 import type { TerminalTab } from "./terminal";
+import { afterComposition } from "./terminal-input";
 import type { Workspace, WorkspaceManager } from "./workspaces";
 
 /** Wait before asking again after the server could not be reached. */
@@ -83,6 +84,7 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 				})),
 			};
 		case "split": {
+			await new Promise<void>((resolve) => afterComposition(resolve));
 			const { workspace, view } = findPane(workspaces, request.pane);
 			// In the group the pane is in, which need not be the one on screen.
 			const added = workspaces.groupOf(workspace, view)?.layout.splitBeside(view, request.direction === "right" ? "row" : "column");

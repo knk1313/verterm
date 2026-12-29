@@ -5,7 +5,7 @@ import { type KeyAction, sameJson } from "../../shared/config";
 import { api } from "../api";
 import { icons } from "../icons";
 import { h, textButton } from "../dom";
-import { focusOwner, keepFocusIn, overlayClosed, overlayOpened, toast } from "../overlay";
+import { closeOverlays, focusOwner, giveBack, keepFocusIn, overlayClosed, overlayOpened, toast } from "../overlay";
 import { fieldControls, keyRow, read, row, type SettingsEditor, type SettingsHost, themeCards, write } from "./controls";
 import { KEYS_PAGE, KEYS_TITLE, type Page, PAGES, rowLayout } from "./pages";
 
@@ -64,6 +64,7 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		return;
 	}
 
+	closeOverlays();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const save = () => {
 		clearTimeout(timer);
@@ -82,12 +83,14 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 	const backdrop = h("div.settings-backdrop", null, panel);
 
 	const draw = () => {
+		const inNav = nav.contains(document.activeElement);
 		nav.replaceChildren(
 			h("div.settings-title", null, "設定"),
 			...[...PAGES.map((item) => [item.id, item.title] as const), [KEYS_PAGE, KEYS_TITLE] as const].map(([id, title]) =>
 				h(`button.settings-tab${id === page ? ".active" : ""}`, { "data-page": id, "aria-current": id === page ? "page" : undefined, onClick: () => show(id) }, h("span.settings-tab-icon", { html: PAGE_ICONS[id] ?? "" }), h("span.settings-tab-label", null, title)),
 			),
 		);
+		if (inNav) nav.querySelector<HTMLElement>(".settings-tab.active")?.focus();
 		const current = PAGES.find((item) => item.id === page);
 		const top = body.scrollTop;
 		// Redrawing replaces the controls: remember which one had the keyboard.
@@ -136,21 +139,21 @@ export function toggleSettings(host: SettingsHost, page = "appearance") {
 		event.stopPropagation();
 		close?.();
 	};
-	close = () => {
+	const closing = (close = () => {
 		editor.recording?.();
 		if (timer !== undefined) save();
 		window.removeEventListener("keydown", onKey, true);
 		backdrop.remove();
-		overlayClosed();
+		overlayClosed(closing);
 		close = null;
-		if (opener?.isConnected) opener.focus();
-	};
+		giveBack(opener);
+	});
 	backdrop.addEventListener("mousedown", (down) => {
 		if (down.target === backdrop) close?.();
 	});
 	window.addEventListener("keydown", onKey, true);
 	document.body.append(backdrop);
-	overlayOpened();
+	overlayOpened(closing);
 	draw();
 	nav.querySelector<HTMLElement>(".settings-tab.active")?.focus();
 }

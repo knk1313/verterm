@@ -22,6 +22,8 @@ export class SearchPanel {
 	private regex = false;
 	private generation = 0;
 	private timer = 0;
+	/** The result opened last: ArrowDown from the box goes on from it. */
+	private opened: HTMLElement | null = null;
 
 	constructor(private host: SearchHost) {
 		const toggle = (label: string, title: string, set: (value: boolean) => void) =>
@@ -51,7 +53,7 @@ export class SearchPanel {
 				void this.run();
 			} else if (event.key === "ArrowDown") {
 				event.preventDefault();
-				this.results.querySelector<HTMLElement>(".search-match")?.focus();
+				(this.opened?.isConnected ? this.opened : this.results.querySelector<HTMLElement>(".search-match"))?.focus();
 			}
 		});
 		// Up and down walk the results; up from the first goes back to the box.
@@ -129,7 +131,12 @@ export class SearchPanel {
 						h("span.search-line", null, String(match.line)),
 						h("span.search-text", null, before.trimStart(), h("mark", null, hit), after),
 					);
-					row.addEventListener("click", () => this.host.open(files, file.path, match.line, match.column, match.length));
+					row.addEventListener("click", () => {
+						this.opened?.removeAttribute("aria-current");
+						this.opened = row;
+						row.setAttribute("aria-current", "true");
+						this.host.open(files, file.path, match.line, match.column, match.length);
+					});
 					group.append(row);
 				}
 				return group;

@@ -179,7 +179,7 @@ export class GitPanel {
 			const focusedPath = this.changesBody.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.path : undefined;
 			this.drawChanges(status, failed);
 			if (focusedPath !== undefined) {
-				[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus();
+				[...this.changesBody.querySelectorAll<HTMLElement>(".git-row")].find((row) => row.dataset.path === focusedPath)?.focus({ preventScroll: true });
 			}
 		}
 		const statusKey = status?.repo ? `${status.branch ?? ""}\0${status.refs ?? ""}\0${status.files.length}\0${status.insertions}\0${status.deletions}` : "";
@@ -591,7 +591,7 @@ export class GitPanel {
 			const target = keepPath
 				? [...this.graphBody.querySelectorAll<HTMLElement>(".git-commit-file")].find((el) => el.dataset.commit === keepCommit && el.dataset.path === keepPath)
 				: [...this.graphBody.querySelectorAll<HTMLElement>(".git-commit")].find((el) => el.dataset.commit === keepCommit);
-			target?.focus();
+			target?.focus({ preventScroll: true });
 		}
 	}
 }

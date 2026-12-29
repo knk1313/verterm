@@ -5,6 +5,7 @@ import { type LayoutState, sameJson, type TabState } from "../shared/config";
 import { h, iconButton, textButton } from "./dom";
 import { dragHandle, type DropSide, dropSide, sideBox, trackDrag } from "./drag";
 import { icons } from "./icons";
+import { restoreScroll, watchScroll } from "./scroll-keeper";
 import { contextMenu, copyText, type MenuItem, menuUnder, toast } from "./overlay";
 
 /** Where a dragged tab would land: in a strip, or on a pane (an edge splits it, the middle joins it). */
@@ -135,8 +136,13 @@ export class PaneLayout {
 	/** Tabs whose close was refused with a warning a moment ago: closing them again goes through. */
 	private closeWarned = new Set<TabView>();
 	private gitInfo: PaneGitInfo | null = null;
+	/** Views moved in the page while not on screen: their place is put back when they are shown. */
+	private moved = new WeakSet<TabView>();
+	/** Each tab's element in its strip, kept while the tab is open (see renderTabs). */
+	private tabEls = new WeakMap<Tab, { el: HTMLElement; update(active: boolean): void }>();
 
 	constructor(private hooks: LayoutHooks) {
+		watchScroll(this.el);
 		this.focused = this.createPane();
 		this.root = this.focused;
 		this.render();
@@ -172,7 +178,7 @@ export class PaneLayout {
 
 	/** Called when this workspace becomes the visible one. */
 	show() {
-		for (const pane of this.panes()) pane.active?.view.onShow?.();
+		for (const pane of this.panes()) if (pane.active) this.reveal(pane.active.view);
 		this.syncFocus();
 		this.focused.active?.view.focus?.();
 	}
@@ -181,6 +187,12 @@ export class PaneLayout {
 	hide() {
 		for (const pane of this.panes()) pane.active?.view.onHide?.();
 		for (const pane of this.panes()) for (const tab of pane.tabs) tab.view.setFocused?.(false);
+	}
+
+	/** The view is on screen now. */
+	private reveal(view: TabView) {
+		if (this.moved.delete(view)) restoreScroll(view.el);
+		view.onShow?.();
 	}
 
 	views(): TabView[] {
@@ -290,6 +302,7 @@ export class PaneLayout {
 		const at = anchor ? target.tabs.findIndex((candidate) => candidate.view === anchor) : -1;
 		target.tabs.splice(at < 0 ? target.tabs.length : at, 0, tab);
 		target.bodyEl.append(view.el);
+		this.moved.add(view);
 		if (this.paneOf(view)) this.focus(target);
 		this.activate(target, tab);
 	}
@@ -364,6 +377,7 @@ export class PaneLayout {
 		const index = pane.tabs.indexOf(tab);
 		pane.tabs.splice(index, 1);
 		tab.view.el.remove();
+		this.moved.add(tab.view);
 		if (pane.active === tab) {
 			pane.active = null;
 			const next = pane.tabs[Math.min(index, pane.tabs.length - 1)];
@@ -541,9 +555,19 @@ export class PaneLayout {
 	splitBeside(view: TabView, direction: "row" | "column"): TabView | null {
 		const pane = this.paneOf(view);
 		if (!pane) return null;
+		const before = this.focused;
+		const keyboard = document.activeElement;
 		this.focused = pane;
 		this.split(direction);
-		return this.activeView;
+		const added = this.activeView;
+		// Asked for from another pane, or while the person types outside the panes: they go on where they are.
+		if (before !== pane || (keyboard && keyboard !== document.body && !this.el.contains(keyboard))) {
+			this.focused = before;
+			this.markFocus();
+			if (keyboard instanceof HTMLElement && keyboard !== document.body && keyboard.isConnected) keyboard.focus({ preventScroll: true });
+			else if (before.active) this.takeKeyboard(before.active.view);
+		}
+		return added;
 	}
 
 	private splitWith(direction: "row" | "column", fill: () => void, min = MIN_PANE) {
@@ -666,7 +690,7 @@ export class PaneLayout {
 		}
 		if (best) {
 			this.focus(best);
-			best.active?.view.focus?.();
+			if (best.active) this.takeKeyboard(best.active.view);
 		}
 	}
 
@@ -810,6 +834,17 @@ export class PaneLayout {
 		}
 	}
 
+	/** Give a view the keyboard; one with no field of its own (preview, diff, PDF) gets it on its scroll box, so that a terminal beside it does not keep it. */
+	takeKeyboard(view: TabView) {
+		view.focus?.();
+		const at = document.activeElement;
+		if (view.el.contains(at) || (at !== document.body && !at?.closest(".pane"))) return;
+		const box = view.el.querySelector<HTMLElement>(".viewer-scroll");
+		if (!box) return;
+		box.tabIndex = -1;
+		box.focus({ preventScroll: true });
+	}
+
 	private activate(pane: Pane, tab: Tab, takeFocus = true) {
 		const previous = pane.active;
 		pane.active = tab;
@@ -819,8 +854,8 @@ export class PaneLayout {
 		pane.emptyEl.hidden = true;
 		this.renderTabs(pane);
 		this.syncFocus();
-		if (this.onScreen) tab.view.onShow?.();
-		if (takeFocus) tab.view.focus?.();
+		if (this.onScreen) this.reveal(tab.view);
+		if (takeFocus) this.takeKeyboard(tab.view);
 		this.hooks.onChange();
 	}
 
@@ -892,39 +927,78 @@ export class PaneLayout {
 		strip.classList.toggle("more-right", strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
 	}
 
-	private renderTabs(pane: Pane) {
-		pane.tabsEl.replaceChildren(
-			...pane.tabs.map((tab) => {
-				const el = h(
-					"div.tab",
-					{ role: "tab", title: tab.view.path ?? tab.view.title, "aria-selected": String(tab === pane.active) },
-					h("span.tab-icon", { html: tab.view.icon }),
-					h("span.tab-title", null, tab.view.title),
-					tab.attention ? h("span.tab-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
-					tab.view.dirty ? h("span.tab-dirty", { title: "未保存" }) : null,
-					iconButton(
-						icons.close,
-						"閉じる",
-						(event) => {
-							event.stopPropagation();
-							this.close(pane, tab);
-						},
-						{ className: "tab-close", attrs: { onMousedown: (event: MouseEvent) => event.stopPropagation() } },
-					),
-				);
-				if (tab === pane.active) el.classList.add("active");
-				// Activation is on click, not mousedown, so that pressing a tab to drag it does not switch to it first.
-				el.addEventListener("click", () => this.activate(pane, tab));
-				el.addEventListener("auxclick", (event) => {
-					if (event.button === 1) this.close(pane, tab);
-				});
-				el.addEventListener("contextmenu", (event) => this.tabMenu(event, pane, tab));
-				el.addEventListener("mousedown", (event) => {
-					if (event.button === 0) this.trackTabDrag(event, tab.view);
-				});
-				return el;
-			}),
+	/**
+	 * A tab's element in the strip. Made once: the strip is redrawn whenever any tab's title, dot or
+	 * state changes, and one replaced between the press and the release of a click never got the click.
+	 */
+	private tabEl(tab: Tab) {
+		const known = this.tabEls.get(tab);
+		if (known) return known;
+		const { view } = tab;
+		const icon = h("span.tab-icon");
+		const title = h("span.tab-title");
+		const dot = h("span.tab-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" });
+		const dirty = h("span.tab-dirty", { title: "未保存" });
+		/** The pane it is in now: a tab moves between panes. */
+		const inPane = (run: (pane: Pane) => void) => {
+			const pane = this.locate(view)?.pane;
+			if (pane) run(pane);
+		};
+		const el = h(
+			"div.tab",
+			{ role: "tab" },
+			icon,
+			title,
+			iconButton(
+				icons.close,
+				"閉じる",
+				(event) => {
+					event.stopPropagation();
+					inPane((pane) => this.close(pane, tab));
+				},
+				{ className: "tab-close", attrs: { onMousedown: (event: MouseEvent) => event.stopPropagation() } },
+			),
 		);
+		// Activation is on click, not mousedown, so that pressing a tab to drag it does not switch to it first.
+		el.addEventListener("click", () => inPane((pane) => this.activate(pane, tab)));
+		el.addEventListener("auxclick", (event) => {
+			if (event.button === 1) inPane((pane) => this.close(pane, tab));
+		});
+		el.addEventListener("contextmenu", (event) => inPane((pane) => this.tabMenu(event, pane, tab)));
+		el.addEventListener("mousedown", (event) => {
+			if (event.button === 0) this.trackTabDrag(event, view);
+		});
+		let drawn = "";
+		let iconDrawn = "";
+		const update = (active: boolean) => {
+			const tip = view.path ?? view.title;
+			const now = JSON.stringify([active, tip, view.title, view.icon, tab.attention, !!view.dirty]);
+			if (now === drawn) return;
+			drawn = now;
+			el.title = tip;
+			el.setAttribute("aria-selected", String(active));
+			el.classList.toggle("active", active);
+			if (iconDrawn !== view.icon) {
+				icon.innerHTML = view.icon;
+				iconDrawn = view.icon;
+			}
+			title.textContent = view.title;
+			dot.remove();
+			dirty.remove();
+			title.after(...(tab.attention ? [dot] : []), ...(view.dirty ? [dirty] : []));
+		};
+		const made = { el, update };
+		this.tabEls.set(tab, made);
+		return made;
+	}
+
+	private renderTabs(pane: Pane) {
+		const els = pane.tabs.map((tab) => {
+			const { el, update } = this.tabEl(tab);
+			update(tab === pane.active);
+			return el;
+		});
+		if (els.length !== pane.tabsEl.children.length || els.some((el, index) => pane.tabsEl.children[index] !== el)) pane.tabsEl.replaceChildren(...els);
 		// Keep the active tab in view (scrolling only the strip, never an ancestor).
 		const strip = pane.tabsEl;
 		const current = strip.querySelector<HTMLElement>(".tab.active");
@@ -975,6 +1049,7 @@ export class PaneLayout {
 		const top = build(this.root);
 		top.style.flex = "1 1 0";
 		this.el.replaceChildren(top);
+		for (const view of this.views()) this.moved.add(view);
 		this.markFocus();
 		// A front tab that was already on screen (a split adds a pane, a closed
 		// pane takes its tabs with it) only refits rather than repainting every
@@ -982,8 +1057,10 @@ export class PaneLayout {
 		if (this.onScreen) {
 			for (const pane of this.panes()) {
 				const view = pane.active?.view;
-				if (view && wasShown.has(view) && view.onRelayout) view.onRelayout();
-				else view?.onShow?.();
+				if (view && wasShown.has(view) && view.onRelayout) {
+					if (this.moved.delete(view)) restoreScroll(view.el);
+					view.onRelayout();
+				} else if (view) this.reveal(view);
 			}
 		}
 	}

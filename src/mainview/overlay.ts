@@ -19,11 +19,31 @@ export function onOverlayChange(listener: (open: boolean) => void): () => void {
 /** Whether an overlay is up now (for a native surface created while one is showing). */
 export const overlayIsOpen = () => openOverlays > 0;
 
-export function overlayOpened() {
+/** What closes each overlay that is up, the newest last. */
+const closers: (() => void)[] = [];
+/** Close whatever lies over the panes (a shortcut is about to act on what is behind). */
+export function closeOverlays() {
+	for (const close of closers.splice(0).reverse()) close();
+}
+let focusHome = () => {};
+/** Where the keyboard goes when an overlay closes and the place it came from cannot take it. */
+export function setFocusHome(run: () => void) {
+	focusHome = run;
+}
+/** After an overlay closed: the keyboard back to where it was; to the panes if that was nothing, or is gone. */
+export function giveBack(opener: HTMLElement | null) {
+	if (opener?.isConnected && opener.getClientRects().length > 0) opener.focus({ preventScroll: true });
+	else if (!overlayIsOpen()) focusHome();
+}
+
+export function overlayOpened(close?: () => void) {
+	if (close) closers.push(close);
 	if (openOverlays++ === 0) for (const listener of overlayListeners) listener(true);
 }
 
-export function overlayClosed() {
+export function overlayClosed(close?: () => void) {
+	const at = close ? closers.lastIndexOf(close) : -1;
+	if (at >= 0) closers.splice(at, 1);
 	openOverlays = Math.max(0, openOverlays - 1);
 	if (openOverlays === 0) for (const listener of overlayListeners) listener(false);
 }
@@ -42,11 +62,30 @@ export function toastDuration(message: string, kind: "info" | "error"): number {
 	return Math.min(TOAST_LONGEST_MS, Math.max(shortest, message.length * TOAST_MS_PER_CHAR));
 }
 
+const shownToasts: { message: string; kind: "info" | "error"; remove(): void; timer: ReturnType<typeof setTimeout> | undefined }[] = [];
+
 export function toast(message: string, kind: "info" | "error" = "info") {
+	// The same words again: one toast that stays longer, not a pile of copies.
+	const same = shownToasts.find((each) => each.message === message && each.kind === kind);
+	if (same) {
+		clearTimeout(same.timer);
+		same.timer = setTimeout(same.remove, toastDuration(message, kind));
+		return;
+	}
 	// Errors interrupt: a screen reader reads them at once.
 	const el = h(`div.toast.${kind}`, kind === "error" ? { role: "alert" } : null, message);
+	const shown = {
+		message,
+		kind,
+		remove: () => {
+			el.remove();
+			shownToasts.splice(shownToasts.indexOf(shown), 1);
+		},
+		timer: undefined as ReturnType<typeof setTimeout> | undefined,
+	};
+	shown.timer = setTimeout(shown.remove, toastDuration(message, kind));
+	shownToasts.push(shown);
 	toastHost.append(el);
-	setTimeout(() => el.remove(), toastDuration(message, kind));
 }
 
 /** Keep Tab and Shift+Tab inside `container` (a modal dialog): wrap at its ends. */
@@ -65,10 +104,19 @@ export function keepFocusIn(container: HTMLElement, event: KeyboardEvent) {
 	}
 }
 
-/** The element that has the keyboard (null when nothing does), to give it back later. */
+/** The button pressed with the pointer last, until a key is pressed. */
+let clicked: Element | null = null;
+window.addEventListener("mousedown", (event) => (clicked = (event.target as Element).closest?.("button") ?? null), true);
+window.addEventListener("keydown", () => (clicked = null), true);
+
+/**
+ * The element that has the keyboard, to give it back later (null when nothing does). A button pressed
+ * with the pointer does not count: whoever clicked it was typing in the panes, and goes on there. One
+ * reached with Tab does.
+ */
 export function focusOwner(): HTMLElement | null {
 	const at = document.activeElement;
-	return at instanceof HTMLElement && at !== document.body ? at : null;
+	return at instanceof HTMLElement && at !== document.body && !(at === clicked && !overlayIsOpen()) ? at : null;
 }
 
 export interface MenuItem {
@@ -94,9 +142,9 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?
 	const close = () => {
 		backdrop.remove();
 		window.removeEventListener("keydown", onKey, true);
-		overlayClosed();
+		overlayClosed(close);
 		// The item runs after this and may move the keyboard elsewhere.
-		if (opener?.isConnected) opener.focus();
+		giveBack(opener);
 	};
 	const onKey = (key: KeyboardEvent) => {
 		if (key.key === "Escape" || key.key === "Tab") {
@@ -149,7 +197,7 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?
 		close();
 	});
 	document.body.append(backdrop);
-	overlayOpened();
+	overlayOpened(close);
 	window.addEventListener("keydown", onKey, true);
 	// Keep the menu inside the window.
 	const anchor = above?.getBoundingClientRect();
@@ -169,8 +217,9 @@ export function showImage(src: string, alt: string) {
 	const close = () => {
 		backdrop.remove();
 		window.removeEventListener("keydown", onKey, true);
-		overlayClosed();
+		overlayClosed(close);
 		if (opener?.isConnected) opener.focus({ preventScroll: true });
+		else giveBack(null);
 	};
 	const button = iconButton(icons.close, "閉じる（Esc）", () => {}, { className: "image-close" });
 	const backdrop = h("div.image-backdrop", { role: "dialog", "aria-modal": "true", "aria-label": alt, onClick: close }, h("img", { src, alt }), button);
@@ -182,7 +231,7 @@ export function showImage(src: string, alt: string) {
 		} else keepFocusIn(backdrop, event);
 	};
 	document.body.append(backdrop);
-	overlayOpened();
+	overlayOpened(close);
 	window.addEventListener("keydown", onKey, true);
 	button.focus();
 }

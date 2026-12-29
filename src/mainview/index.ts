@@ -8,7 +8,7 @@ import { $, h } from "./dom";
 import { icons } from "./icons";
 import { jumpAnywhere } from "./jump";
 import { newTask } from "./new-task";
-import { toast } from "./overlay";
+import { setFocusHome, toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
 import { bindShortcuts, formatChord, refreshShortcuts } from "./shortcuts";
 import { setupSidebar, type Sidebar } from "./sidebar";
@@ -237,6 +237,8 @@ async function main() {
 		return button;
 	};
 	const groupsButton = railButton("btn-groups", icons.layers, "toggleSidebar");
+	// Pressed with the pointer, it does not keep the keyboard.
+	groupsButton.addEventListener("click", (event) => event.detail > 0 && layout().activeView?.focus?.());
 	railButton("btn-commands", icons.command, "commandPalette");
 	railButton("btn-settings", icons.gear, "openSettings");
 	const markGroups = () => groupsButton.setAttribute("aria-pressed", String(!document.body.classList.contains("sidebar-hidden")));
@@ -274,6 +276,10 @@ async function main() {
 		{ title: "今の分割をこのフォルダーのレイアウトとして保存（.verterm/layout.json）", keywords: "layout save repo", run: () => void workspaces.saveFolderLayout(workspace, "repo") },
 		{ title: "今の分割を自分用のレイアウトとして保存（~/.verterm/layouts.json）", keywords: "layout save personal", run: () => void workspaces.saveFolderLayout(workspace, "personal") },
 	];
+	setFocusHome(() => {
+		const view = layout().activeView;
+		if (view) layout().takeKeyboard(view);
+	});
 	bindShortcuts(boot.config.keys, isMac, {
 		run: (action) => actions[action](),
 		selectWorkspace: (index) => workspaces.select(index),

@@ -242,6 +242,11 @@ function sanitize(html: string, remoteImages: boolean): DocumentFragment {
 		for (const { name, value } of [...el.attributes]) {
 			const lower = name.toLowerCase();
 			let keep = ALLOWED_ATTRIBUTES.has(lower);
+			// "note.md:12" is a file and a line, not a URL of the scheme "note.md".
+			if (keep && lower === "href" && tag === "a" && /^[\w-]+(\.[\w-]+)+:\d+(:\d+)?$/.test(value)) {
+				el.setAttribute(name, `./${value}`);
+				continue;
+			}
 			if (keep && lower === "href") keep = tag === "a" && safeUrl(value, false);
 			if (keep && lower === "src") keep = tag === "img" && safeUrl(value, true);
 			if (keep && (lower === "type" || lower === "checked" || lower === "disabled")) keep = tag === "input";

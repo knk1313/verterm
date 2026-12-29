@@ -6,7 +6,7 @@ import { api } from "./api";
 import { h } from "./dom";
 import { icons } from "./icons";
 import type { TabView } from "./layout";
-import { focusOwner, keepFocusIn, overlayClosed, overlayOpened } from "./overlay";
+import { closeOverlays, focusOwner, giveBack, keepFocusIn, overlayClosed, overlayOpened } from "./overlay";
 
 /** `Owner` is the workspace; a type parameter so this file need not import workspaces.ts. */
 export interface Notice<Owner extends object> {
@@ -113,6 +113,7 @@ export class NotificationCenter<Owner extends object> {
 	}
 
 	private openPanel() {
+		closeOverlays();
 		this.opener = focusOwner();
 		const backdrop = h("div.panel-backdrop");
 		backdrop.addEventListener("mousedown", (event) => {
@@ -120,21 +121,23 @@ export class NotificationCenter<Owner extends object> {
 		});
 		this.panel = backdrop;
 		document.body.append(backdrop);
-		overlayOpened();
+		overlayOpened(this.close);
 		window.addEventListener("keydown", this.onKey, true);
 		this.renderPanel();
 		// Take the keyboard, or typing would still go to the terminal behind.
 		this.panel.querySelector<HTMLElement>(".notice, .panel-head button")?.focus();
 	}
 
+	private close = () => this.closePanel();
+
 	private closePanel() {
 		if (!this.panel) return;
 		this.panel.remove();
 		this.panel = null;
-		overlayClosed();
+		overlayClosed(this.close);
 		window.removeEventListener("keydown", this.onKey, true);
 		// Opening a notice reveals its tab afterwards, which takes the keyboard from here.
-		if (this.opener?.isConnected) this.opener.focus();
+		giveBack(this.opener);
 		this.opener = null;
 	}
 
@@ -187,6 +190,7 @@ export class NotificationCenter<Owner extends object> {
 			},
 			"すべて消去",
 		);
+		const scrolled = this.panel.querySelector(".panel-list")?.scrollTop ?? 0;
 		this.panel.replaceChildren(
 			h(
 				"div.panel",
@@ -195,8 +199,10 @@ export class NotificationCenter<Owner extends object> {
 				rows.length > 0 ? h("div.panel-list", null, ...rows) : h("div.panel-empty", null, "通知はありません"),
 			),
 		);
+		const list = this.panel.querySelector(".panel-list");
+		if (list) list.scrollTop = scrolled;
 		if (focusedId === null) return;
 		const again = focusedId === "clear" ? null : this.panel.querySelector<HTMLElement>(`[data-notice="${focusedId}"]`);
-		(again ?? this.panel.querySelector<HTMLElement>(".notice, .panel-head button"))?.focus();
+		(again ?? this.panel.querySelector<HTMLElement>(".notice, .panel-head button"))?.focus({ preventScroll: true });
 	}
 }

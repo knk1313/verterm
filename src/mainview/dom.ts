@@ -86,6 +86,32 @@ export function segments<Value extends string>(options: readonly { value: Value;
 	return options.map(({ value, label }, index) => h(`button.segment${value === chosen ? ".active" : ""}`, { type: "button", "data-value": value, onClick: () => pick(value), ...attrs(value, index) }, label));
 }
 
+/** Where the pointer's button is held down now (a real press, not a made-up event). */
+let pressed: Element | null = null;
+window.addEventListener("mousedown", (event) => event.isTrusted && (pressed = event.target as Element), true);
+for (const end of ["mouseup", "blur"]) window.addEventListener(end, () => (pressed = null), true);
+// Released outside the window, where its mouseup never arrives.
+window.addEventListener("mousemove", (event) => (event.buttons & 1) === 0 && (pressed = null), true);
+
+/**
+ * Whether something in `list` is being pressed. If so, `redraw` runs once it is let go: an item replaced
+ * between the press and the release of a click never gets the click.
+ */
+export function pressedIn(list: HTMLElement, redraw: () => void): boolean {
+	if (!pressed || !list.contains(pressed)) return false;
+	if (!waitingForRelease.has(list)) {
+		waitingForRelease.add(list);
+		const wait = () => {
+			if (pressed) return void setTimeout(wait, 30);
+			waitingForRelease.delete(list);
+			redraw();
+		};
+		setTimeout(wait, 30);
+	}
+	return true;
+}
+const waitingForRelease = new WeakSet<HTMLElement>();
+
 /** Clicking the buttons of a search bar leaves the keyboard in its box (WebKit would take it from there and give it to nothing). */
 export function keepKeyboard(bar: HTMLElement) {
 	bar.addEventListener("mousedown", (event) => {

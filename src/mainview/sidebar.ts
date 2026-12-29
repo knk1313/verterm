@@ -6,7 +6,7 @@
 import { agentTitle } from "../shared/config";
 import { columnMin } from "./columns";
 import { dragHandle, trackDrag } from "./drag";
-import { $, badge, h, iconButton } from "./dom";
+import { $, badge, h, iconButton, pressedIn } from "./dom";
 import { GitPanel } from "./git-panel";
 import { icons } from "./icons";
 import { nameInput } from "./name-input";
@@ -219,10 +219,11 @@ function workspaceInfo(workspace: Workspace, hooks: SidebarHooks): HTMLElement[]
  * is the same when it stands for the same item at the same place and its markup
  * is equal: all a row's handlers are made from is the item and its index.
  */
-function redraw<Item extends object>(list: HTMLElement, selector: string, owners: WeakMap<Element, Item>, items: Item[], build: (item: Item, index: number) => HTMLElement) {
+function redraw<Item extends object>(list: HTMLElement, selector: string, owners: WeakMap<Element, Item>, items: Item[], build: (item: Item, index: number) => HTMLElement, again: () => void) {
 	const rows = items.map((item, index) => build(item, index));
 	const shown = list.children;
 	if (rows.length === shown.length && rows.every((row, index) => owners.get(shown[index]!) === items[index] && row.outerHTML === shown[index]!.outerHTML)) return;
+	if (pressedIn(list, again)) return;
 	const focused = document.activeElement as HTMLElement | null;
 	const oldRow = focused && list.contains(focused) ? focused.closest<HTMLElement>(selector) : null;
 	const focusables = (row: Element) => [row, ...row.querySelectorAll("button")] as HTMLElement[];
@@ -510,7 +511,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 	let shown: Workspace | null = null;
 	const render = () => {
 		const current = manager.current;
-		redraw(list, ".workspace", tabOwners, manager.list, (workspace, index) => workspaceTab(workspace, index, manager, jumpHint));
+		redraw(list, ".workspace", tabOwners, manager.list, (workspace, index) => workspaceTab(workspace, index, manager, jumpHint), () => render());
 		if (shown !== current) {
 			shown = current;
 			const tab = list.children[manager.list.indexOf(current)] as HTMLElement | undefined;
@@ -527,7 +528,7 @@ export function setupSidebar(manager: WorkspaceManager, isMac: boolean, hooks: S
 		// (Its end redraws. A group closed or a workspace switched meanwhile ends it.)
 		if (renaming && !current.groups.includes(renaming.group)) renaming = null;
 		const typing = groupList.querySelector(".name-input");
-		if (!renaming || !typing) redraw(groupList, ".group-row", rowOwners, current.groups, (group, index) => groupRow(current, group, index, manager, hooks, groupHint, renaming));
+		if (!renaming || !typing) redraw(groupList, ".group-row", rowOwners, current.groups, (group, index) => groupRow(current, group, index, manager, hooks, groupHint, renaming), () => render());
 		const unread = manager.notifications.unreadCount;
 		bell.classList.toggle("has-unread", unread > 0);
 		bell.title = unread > 0 ? `通知（未読 ${unread} 件）` : "通知";

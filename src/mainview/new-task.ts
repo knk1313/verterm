@@ -8,7 +8,7 @@ import { shortenHome } from "../shared/tilde";
 import { api } from "./api";
 import { h, textButton } from "./dom";
 import { composing } from "./ime";
-import { focusOwner, keepFocusIn, overlayClosed, overlayOpened, toast } from "./overlay";
+import { closeOverlays, focusOwner, giveBack, keepFocusIn, overlayClosed, overlayOpened, toast } from "./overlay";
 import type { TerminalTab } from "./terminal";
 import type { WorkspaceManager } from "./workspaces";
 
@@ -109,12 +109,16 @@ export async function newTask(manager: WorkspaceManager, host: { platform: strin
 	}
 }
 
+/** What was typed into a dialog that went away without 作成 or キャンセル (a shortcut, a click beside it): there again in the next one. */
+let draft: { main: string; branch: string; prompt: string } | null = null;
+
 function showDialog(
 	info: GitWorktreeInfo,
 	home: string,
 	loadIssues: () => ReturnType<ReturnType<typeof api.forRoot>["gitIssues"]>,
 	create: (command: string, branch: string) => void,
 ) {
+	closeOverlays();
 	const opener = focusOwner();
 	const current = info.current;
 	const bases = current && !info.branches.includes(current) ? [current, ...info.branches] : info.branches;
@@ -125,10 +129,14 @@ function showDialog(
 	const agent = h("select.field.settings-input.task-agent", { "aria-label": "エージェント" }, ...AGENTS.map(([value, label]) => h("option", { value }, label)));
 	agent.value = lastAgent;
 	const prompt = h("textarea.task-prompt", { rows: "3", maxlength: String(MAX_PROMPT), "aria-label": "最初の指示" });
+	if (draft?.main === info.main) {
+		branch.value = draft.branch;
+		prompt.value = draft.prompt;
+	}
 	const folder = h("div.task-folder");
 	const problem = h("div.task-problem", { role: "status" });
 	const submit = textButton("作成", () => run(), { primary: true, className: "task-create" });
-	const cancel = textButton("キャンセル", () => close(), { className: "task-cancel" });
+	const cancel = textButton("キャンセル", () => (close(), (draft = null)), { className: "task-cancel" });
 
 	const update = () => {
 		const name = branch.value;
@@ -191,11 +199,12 @@ function showDialog(
 	const backdrop = h("div.task-backdrop", null, panel);
 
 	const close = () => {
+		draft = { main: info.main, branch: branch.value, prompt: prompt.value };
 		window.removeEventListener("keydown", onKey, true);
 		backdrop.remove();
 		closeDialog = null;
-		overlayClosed();
-		if (opener?.isConnected) opener.focus();
+		overlayClosed(close);
+		giveBack(opener);
 	};
 	const run = () => {
 		const name = branch.value;
@@ -203,6 +212,7 @@ function showDialog(
 		lastAgent = agent.value as TaskAgent;
 		const command = taskCommand({ main: info.main, branch: name, base: base.value || "HEAD", exists: info.branches.includes(name), agent: lastAgent, prompt: prompt.value });
 		close();
+		draft = null;
 		create(command, name);
 	};
 	const onKey = (event: KeyboardEvent) => {
@@ -230,7 +240,7 @@ function showDialog(
 	});
 	window.addEventListener("keydown", onKey, true);
 	document.body.append(backdrop);
-	overlayOpened();
+	overlayOpened(close);
 	closeDialog = close;
 	update();
 	drawIssues();

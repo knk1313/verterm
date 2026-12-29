@@ -387,9 +387,17 @@ export class Explorer {
 		return h("div.tree-row.editing", { style: `padding-left:${8 + depth * 14}px` }, h("span.tree-chevron"), input);
 	}
 
-	private row(entry: TreeEntry, depth: number, id: string): HTMLElement {
+	/** What each drawn row was made from: a row that would come out the same is kept (its click, its drag, and the time to make it). */
+	private readonly made = new WeakMap<HTMLElement, string>();
+	private rowId = 0;
+
+	private row(entry: TreeEntry, depth: number): HTMLElement {
 		const open = entry.dir && this.expanded.has(entry.path);
 		const status = this.git.get(entry.path);
+		const key = JSON.stringify([entry.dir, depth, open, status, !status && entry.dir && this.gitFolders.has(entry.path)]);
+		const drawn = this.rows.get(entry.path);
+		if (drawn && this.made.get(drawn) === key) return drawn;
+		const id = `${this.idPrefix}${this.rowId++}`;
 		const row = h(
 			"div.tree-row",
 			{
@@ -408,6 +416,7 @@ export class Explorer {
 			status ? h("span.tree-git", null, status === "?" ? "U" : status === "U" ? "!" : status) : null,
 			!status && entry.dir && this.gitFolders.has(entry.path) ? h("span.tree-git-dot") : null,
 		);
+		this.made.set(row, key);
 		if (entry.dir) row.classList.add("dir");
 		if (status) row.classList.add(`git-${status === "?" ? "untracked" : status}`);
 
@@ -505,7 +514,7 @@ export class Explorer {
 						}),
 					);
 				} else {
-					const row = this.row(entry, depth, `${this.idPrefix}${visible.length}`);
+					const row = this.row(entry, depth);
 					rows.push(row);
 					byPath.set(entry.path, row);
 					visible.push(entry);
@@ -530,7 +539,13 @@ export class Explorer {
 			rows.push(h("div.tree-empty", null, empty));
 		}
 		const scroll = this.el.scrollTop;
-		this.el.replaceChildren(...rows);
+		const keep = new Set<Node>(rows);
+		for (const old of [...this.el.childNodes]) if (!keep.has(old)) old.remove();
+		let at = this.el.firstChild;
+		for (const row of rows) {
+			if (row === at) at = at.nextSibling;
+			else this.el.insertBefore(row, at);
+		}
 		this.el.scrollTop = scroll;
 	}
 }
