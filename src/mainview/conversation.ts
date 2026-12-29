@@ -6,7 +6,7 @@
 import type { AgentState, TerminalStatus } from "../shared/config";
 import type { ConversationItem, ConversationPage, DiffHunk } from "../shared/conversation";
 import { api } from "./api";
-import { h, iconButton, segments, textButton } from "./dom";
+import { badge, h, iconButton, segments, textButton } from "./dom";
 import { createFindBar } from "./findbar";
 import { iconFor, icons } from "./icons";
 import { composing } from "./ime";
@@ -177,13 +177,16 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "メッセージを入力", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
 	const stop = iconButton(icons.stop, "止める（Esc を送る）", () => host.send("\x1b"), { className: "conversation-stop", attrs: { hidden: true } });
 	const submit = iconButton(icons.arrowUp, "送る（Enter）", () => void sendMessage(), { className: "conversation-send" });
+	/** Shown while the box holds a "!" command: it runs in the shell, rather than being said to the agent. */
+	const shellBadge = badge("コマンド", "active", "conversation-shell-badge", { hidden: true });
+	const field = h("div.conversation-composer", null, composer, shellBadge, stop, submit);
 	const strip = h("div.conversation-images", { hidden: true });
 	const root = h(
 		"div.conversation",
 		{ hidden: true },
 		scroll,
 		latest,
-		h("div.conversation-foot", null, ask, strip, h("div.conversation-composer", null, composer, stop, submit)),
+		h("div.conversation-foot", null, ask, strip, field),
 	);
 	const switcher = h("div.segmented.conversation-switch", { hidden: true, role: "group", "aria-label": "表示の切り替え" });
 	host.host.append(root, switcher);
@@ -327,7 +330,19 @@ export function createConversationView(host: ConversationHost): ConversationView
 			urls.length > 0 && h("div.conversation-pictures", null, ...urls.map((src) => h("button.conversation-picture", { type: "button", title: "拡大", onClick: () => showImage(src, "送った画像") }, h("img", { src, alt: "送った画像" })))),
 			text && h("div.conversation-bubble", null, text),
 		);
-	let pending: { el: HTMLElement; at: number; urls: string[] }[] = [];
+	interface Pending {
+		el: HTMLElement;
+		at: number;
+		urls: string[];
+		text: string;
+	}
+	let pending: Pending[] = [];
+	/** Compared without spaces and the images' names, and by their beginning: Claude Code may wrap a long paste. */
+	const plain = (text: string) => text.replace(/\[Image #\d+\]|\s/g, "");
+	/** The transcript has the message: not just any, as one typed in the terminal may come first. */
+	const arrived = ({ text, urls }: Pending, item: ConversationItem) =>
+		item.kind === "shell" ? text.startsWith("!") && plain(text.slice(1)) === plain(item.command)
+		: item.kind === "user" && (item.images?.length ?? 0) === urls.length && (text ? plain(item.text).includes(plain(text).slice(0, 60)) : !item.text);
 	const dropPending = (gone: typeof pending) => {
 		for (const { el, urls } of gone) {
 			el.remove();
@@ -468,7 +483,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 		session = page.session;
 		cursor = page.cursor;
 		if (page.truncated) cutNote.hidden = false;
-		dropPending(pending.slice(0, page.items.filter(({ kind }) => kind === "user" || kind === "shell").length));
+		for (const item of page.items) {
+			const sent = pending.find((each) => arrived(each, item));
+			if (sent) dropPending([sent]);
+		}
 		if (status?.agentState?.state !== "running") dropPending(pending.filter(({ at }) => Date.now() - at > PENDING_MS));
 		if (page.items.length === 0) return;
 		const before = blocks.length;
@@ -547,6 +565,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 	// ── answering ──────────────────────────────────────
 
 	const resize = () => {
+		const command = composer.value.startsWith("!");
+		field.classList.toggle("shell", command);
+		shellBadge.hidden = !command;
+		submit.title = command ? "コマンドを実行（Enter）" : "送る（Enter）";
 		composer.style.height = "auto";
 		composer.style.height = `${composer.scrollHeight}px`;
 		if (following) toEnd();
@@ -685,7 +707,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const urls = sent.map(({ url }) => url);
 		if (!text.startsWith("/")) { // a command need not get into the transcript
 			const el = message(text.trim(), urls);
-			pending.push({ el, at: Date.now(), urls });
+			pending.push({ el, at: Date.now(), urls, text: text.trim() });
 			pendingList.append(el);
 			toEnd();
 		}

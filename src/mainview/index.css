@@ -976,6 +976,10 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: 6px 6px 6px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--surface); }
 .conversation-composer:focus-within { border-color: var(--field-focus); }
 .conversation-input { flex: 1; min-width: 0; max-height: calc(8 * 1.5em + 10px); padding: 3px 0; border: 0; background: transparent; color: var(--text); font: calc(var(--font-lg) * var(--zoom, 1))/1.5 var(--sans); outline: none; resize: none; overflow-y: auto; user-select: text; -webkit-user-select: text; }
+.conversation-composer.shell, .conversation-composer.shell:focus-within { border-color: var(--accent); }
+.conversation-composer.shell .conversation-input { font-family: var(--mono); }
+.conversation-shell-badge { flex: none; margin-bottom: 4px; /* centred on the buttons beside it */ }
+.conversation-shell-badge[hidden] { display: none; }
 .conversation-input::placeholder { white-space: nowrap; }
 .conversation-stop, .conversation-send { width: 26px; height: 26px; border-radius: var(--radius-pill); background: var(--selected); color: var(--text); }
 .conversation-send { background: var(--text); color: var(--bg); }

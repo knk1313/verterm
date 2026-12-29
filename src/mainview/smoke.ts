@@ -4732,13 +4732,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			q<HTMLButtonElement>(".conversation-image .icon-btn")!.click();
 			expect(shell.el.querySelectorAll(".conversation-image").length === 1, "an image could not be taken out");
 			composer.value = "!ls";
+			composer.dispatchEvent(new Event("input", { bubbles: true }));
+			expect(q(".conversation-composer.shell") && q(".conversation-shell-badge")?.hidden === false, "a ! command is not marked in the box");
+			await shot("conversation-shell-input");
 			q<HTMLButtonElement>(".conversation-send")!.click();
 			expect(composer.value === "!ls" && q(".conversation-image"), "a ! command was sent with an image");
 			composer.value = "see this";
 			q<HTMLButtonElement>(".conversation-send")!.click();
 			await until("the message shows at once", () => q(".conversation-pending .conversation-bubble")?.textContent === "see this" && q(".conversation-pending .conversation-picture img"));
 			await until("the words and the image arrive before the Enter", () => shell.screenText().includes("GOT:both"));
-			expect(composer.value === "" && q(".conversation-images")?.hidden, "the box still holds what was sent");
+			expect(composer.value === "" && q(".conversation-images")?.hidden && q(".conversation-shell-badge")?.hidden, "the box still holds what was sent");
 			shell.send("\x03");
 			await until("the switch goes with the stand-in", () => q(".conversation-switch")?.hidden === true, 12_000);
 			shell.send("stty sane\r");
