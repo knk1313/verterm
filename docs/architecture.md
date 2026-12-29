@@ -51,6 +51,7 @@ src/bun/                 メインプロセス（Bun）
   agent-conversation.ts  会話の表示のために、Claude Code の会話の記録を、増えた分だけ読む
   keep-awake.ts          スリープの抑止（caffeinate など）
   resources.ts           ターミナルから動いているプロセスの CPU とメモリーの集計
+  pasted-images.ts       会話の入力欄に貼り付けた画像を、一時フォルダーに保存する
   agent-transcript.ts    エージェントの会話の記録から、許可を待っている操作や最後の応答を読む
   tex.ts                 .tex のビルド（%!TEX root の解決、設定のコマンドをシェルなしで実行、1文書1本ずつ）と .log の読み取り
   path-env.ts            Finder から起動したときに足りない PATH を補う。シェルの設定ファイルにある環境変数を尋ねる

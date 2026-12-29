@@ -16,10 +16,19 @@ export interface DiffHunk {
 	lines: string[];
 }
 
+/** An image in a message: the transcript's line that begins at byte `at`, and which of its images. */
+export interface ImageRef {
+	at: number;
+	index: number;
+}
+
 export type ConversationItem =
-	| { kind: "user"; text: string }
+	| { kind: "user"; text: string; images?: ImageRef[] }
 	| { kind: "assistant"; text: string }
 	| { kind: "note"; text: string }
+	/** A command the person ran with "!", and what it printed (an entry of its own, once it is done). */
+	| { kind: "shell"; command: string }
+	| { kind: "output"; text: string }
 	/** `edit`: the change as asked for; the result may bring the file's own patch, which wins. */
 	| { kind: "tool"; id: string; name: string; summary: string; input: string; edit?: { file: string; hunks: DiffHunk[] } }
 	| { kind: "result"; id: string; ok: boolean; text: string; hunks?: DiffHunk[] };
@@ -105,6 +114,17 @@ function patchOf(result: unknown): DiffHunk[] | undefined {
 /** Text Claude Code puts into user entries that the person did not write. */
 const NOISE = /<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|task-notification|user-memory-input|user-prompt-submit-hook|bash-stdout|bash-stderr)>[\s\S]*?<\/\1>/g;
 
+/** Terminal colours and the like: the output is shown as plain text. */
+const ESCAPES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
+/** The output of a "!" command, which has an entry of its own; null for any other text. */
+function outputItem(raw: string): ConversationItem | null {
+	const [, out, err] = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>(?:\s*<bash-stderr>([\s\S]*)<\/bash-stderr>)?\s*$/.exec(raw) ?? [];
+	if (out === undefined) return null;
+	const text = [out, err ?? ""].map((part) => part.replace(ESCAPES, "").trimEnd()).filter(Boolean).join("\n");
+	return { kind: "output", text: text ? cut(text) : "（出力なし）" };
+}
+
 /** What the person sent, as they typed it; null when nothing of it is theirs. */
 function userItem(raw: string): ConversationItem | null {
 	const text = raw.replace(NOISE, "").trim();
@@ -117,7 +137,7 @@ function userItem(raw: string): ConversationItem | null {
 		return { kind: "user", text: `/${command}${args ? ` ${args}` : ""}` };
 	}
 	const shell = /^<bash-input>([\s\S]*?)<\/bash-input>$/.exec(text)?.[1];
-	return { kind: "user", text: cut(shell === undefined ? text : `! ${shell}`) };
+	return shell === undefined ? { kind: "user", text: cut(text) } : { kind: "shell", command: cut(shell.trim()) };
 }
 
 function resultText(content: unknown): string {
@@ -126,7 +146,32 @@ function resultText(content: unknown): string {
 	return content.map((block) => (fieldsOf(block).type === "image" ? "[画像]" : textOf(fieldsOf(block).text))).join("\n");
 }
 
-function itemsOf(entry: Entry): ConversationItem[] {
+/** A message sent while Claude Code worked is recorded as an attachment: read as the entry it would have been. */
+function sentMeanwhile(entry: Entry): Entry {
+	const queued = fieldsOf(entry.attachment);
+	if (entry.type !== "attachment" || queued.type !== "queued_command" || queued.commandMode !== "prompt" || queued.isMeta === true) return entry;
+	// Other agents' messages come the same way.
+	if (queued.origin && fieldsOf(queued.origin).kind !== "human") return entry;
+	return { ...entry, type: "user", message: { content: queued.prompt } };
+}
+
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/** The image `index` of the message on a transcript's line, in base64; null if there is none. */
+export function imageOf(line: string, index: number): { type: string; data: string } | null {
+	try {
+		const content = sentMeanwhile(fieldsOf(JSON.parse(line)) as Entry).message?.content;
+		if (!Array.isArray(content)) return null;
+		const source = fieldsOf(content.map(fieldsOf).filter((block) => block.type === "image")[index]?.source);
+		const type = textOf(source.media_type);
+		return source.type === "base64" && IMAGE_TYPES.includes(type) && typeof source.data === "string" ? { type, data: source.data } : null;
+	} catch {
+		return null;
+	}
+}
+
+function itemsOf(raw: Entry, at: number): ConversationItem[] {
+	const entry = sentMeanwhile(raw);
 	// Subagents' lines, bookkeeping, and the summary a compaction leaves.
 	if (entry.isSidechain === true || entry.isMeta === true || entry.isCompactSummary === true || entry.isVisibleInTranscriptOnly === true) return [];
 	if (entry.type !== "user" && entry.type !== "assistant") return [];
@@ -151,17 +196,25 @@ function itemsOf(entry: Entry): ConversationItem[] {
 		const hunks = ok && results.length === 1 ? patchOf(entry.toolUseResult) : undefined;
 		items.push({ kind: "result", id: block.tool_use_id as string, ok, text: cut(resultText(block.content)), ...(hunks ? { hunks } : {}) });
 	}
-	const words = blocks.map((block) => (block.type === "text" ? textOf(block.text) : block.type === "image" ? "[画像]" : "")).filter(Boolean);
-	const said = userItem(words.join("\n"));
-	if (said) items.push(said);
+	const written = blocks.map((block) => (block.type === "text" ? textOf(block.text) : "")).filter(Boolean).join("\n");
+	const images = blocks.filter((block) => block.type === "image").map((_, index) => ({ at, index }));
+	// Claude Code names each image in the text ("[Image #1]"). The names at the ends say nothing the images
+	// shown do not; one within a sentence is part of it.
+	const words = images.length > 0 ? written.replace(/^(?:\s*\[Image #\d+\])+\s*|\s*(?:\[Image #\d+\]\s*)+$/g, "") : written;
+	// A command and its output may share an entry.
+	const [, input, output] = /^\s*(<bash-input>[\s\S]*?<\/bash-input>)\s*(<bash-stdout>[\s\S]*)$/.exec(written) ?? [];
+	if (input && output) return [...items, userItem(input), outputItem(output)].filter((item) => item !== null);
+	const said = outputItem(written) ?? userItem(words);
+	if (images.length > 0 && (!said || said.kind === "user")) items.push({ kind: "user", text: said?.text ?? "", images });
+	else if (said) items.push(said);
 	return items;
 }
 
-/** The transcript's lines as items, oldest first. Lines that are not JSON (a broken one, one half written) are skipped. */
-export function parseConversation(lines: string[]): ConversationItem[] {
-	return lines.flatMap((line) => {
+/** The transcript's lines as items, oldest first. Lines that are not JSON (a broken one, one half written) are skipped. `starts`: the byte each line begins at. */
+export function parseConversation(lines: string[], starts: number[] = []): ConversationItem[] {
+	return lines.flatMap((line, index) => {
 		try {
-			return itemsOf(fieldsOf(JSON.parse(line)) as Entry);
+			return itemsOf(fieldsOf(JSON.parse(line)) as Entry, starts[index] ?? 0);
 		} catch {
 			return [];
 		}

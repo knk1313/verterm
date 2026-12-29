@@ -6,11 +6,11 @@
 import type { AgentState, TerminalStatus } from "../shared/config";
 import type { ConversationItem, ConversationPage, DiffHunk } from "../shared/conversation";
 import { api } from "./api";
-import { h, iconButton, segments, textButton } from "./dom";
+import { badge, h, iconButton, segments, textButton } from "./dom";
 import { createFindBar } from "./findbar";
 import { iconFor, icons } from "./icons";
 import { composing } from "./ime";
-import { toast } from "./overlay";
+import { showImage, toast } from "./overlay";
 import { decodePath } from "./paths";
 import { sanitizePaste } from "./terminal-input";
 import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
@@ -29,7 +29,7 @@ const MAX_SEARCHED = 400;
 /** A longer diff is cut until asked for. */
 const MAX_EDIT_ROWS = 80;
 /** How often to look for more while the agent works, and otherwise. */
-const RUNNING_POLL_MS = 1000;
+const RUNNING_POLL_MS = 500;
 const IDLE_POLL_MS = 5000;
 /** A slash command that has not set the agent to work by then is one of Claude Code's own (a menu, a setting). */
 const COMMAND_MS = 1500;
@@ -37,6 +37,10 @@ const COMMAND_MS = 1500;
 const PROCESS_LOOK_MS = 3000;
 /** The Enter that submits goes this long after the pasted text, so it is not taken for part of the paste. */
 const SUBMIT_MS = 80;
+/** Claude Code reads a pasted image before it names it in its prompt: 0.1 s, 0.8 s for one of 10 MB. */
+const ATTACH_MS = 8000;
+/** A message sent is shown at once, until the transcript has it. One taken back (Esc) never gets there: gone after this, once the agent rests. */
+const PENDING_MS = 5000;
 
 const VIEWS = [
 	{ value: "talk", label: "会話" },
@@ -45,9 +49,20 @@ const VIEWS = [
 
 type ToolItem = Extract<ConversationItem, { kind: "tool" }>;
 type ResultItem = Extract<ConversationItem, { kind: "result" }>;
+/** An image to go with the next message. */
+interface Picture {
+	el: HTMLElement;
+	url: string;
+	/** Where it was saved; null when that failed. */
+	path: Promise<string | null>;
+}
 interface Block {
 	item: Exclude<ConversationItem, ResultItem>;
 	result?: ResultItem;
+	/** What a "!" command printed; undefined while it runs. */
+	output?: string;
+	/** The conversation went on without its output (interrupted): it does not run any more. */
+	settled?: boolean;
 	/** Null once taken out of the page. */
 	el: HTMLElement | null;
 }
@@ -58,6 +73,8 @@ export interface ConversationHost {
 	pane: string;
 	paste(text: string): void;
 	send(data: string): void;
+	/** What the terminal underneath shows. */
+	screenText(): string;
 	connected(): boolean;
 	/** Whether a conversation comes to the front by itself (the setting). */
 	auto(): boolean;
@@ -142,9 +159,12 @@ export function createConversationView(host: ConversationHost): ConversationView
 	let cursor = 0;
 
 	const list = h("div.conversation-list");
+	/** Messages sent that the transcript does not have yet, and whether the agent works. */
+	const pendingList = h("div.conversation-pending");
+	const working = h("p.conversation-working", { hidden: true }, "作業中…");
 	const older = textButton("以前のやりとりを表示", () => showOlder(), { className: "conversation-older", attrs: { hidden: true } });
 	const cutNote = h("p.conversation-note", { hidden: true }, "これより前は表示していません");
-	const scroll = h("div.conversation-scroll", null, h("div.conversation-column", null, cutNote, older, list));
+	const scroll = h("div.conversation-scroll", null, h("div.conversation-column", null, cutNote, older, list, working, pendingList));
 	const latest = iconButton(icons.arrowDown, "最新へ", () => toEnd(), { className: "conversation-latest", attrs: { hidden: true } });
 	const askText = h("span.conversation-ask-text");
 	const ask = h(
@@ -157,12 +177,16 @@ export function createConversationView(host: ConversationHost): ConversationView
 	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "メッセージを入力", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
 	const stop = iconButton(icons.stop, "止める（Esc を送る）", () => host.send("\x1b"), { className: "conversation-stop", attrs: { hidden: true } });
 	const submit = iconButton(icons.arrowUp, "送る（Enter）", () => void sendMessage(), { className: "conversation-send" });
+	/** Shown while the box holds a "!" command: it runs in the shell, rather than being said to the agent. */
+	const shellBadge = badge("コマンド", "active", "conversation-shell-badge", { hidden: true });
+	const field = h("div.conversation-composer", null, composer, shellBadge, stop, submit);
+	const strip = h("div.conversation-images", { hidden: true });
 	const root = h(
 		"div.conversation",
 		{ hidden: true },
 		scroll,
 		latest,
-		h("div.conversation-foot", null, ask, h("div.conversation-composer", null, composer, stop, submit)),
+		h("div.conversation-foot", null, ask, strip, field),
 	);
 	const switcher = h("div.segmented.conversation-switch", { hidden: true, role: "group", "aria-label": "表示の切り替え" });
 	host.host.append(root, switcher);
@@ -279,6 +303,13 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (block.result?.text) body.append(h("pre.conversation-io.output", null, block.result.text));
 	};
 
+	/** A "!" command's output, under it in the same card. */
+	const paintShell = (block: Block) => {
+		if (!block.el || !(block.settled || block.output !== undefined)) return;
+		block.el.querySelector(".conversation-tool-state")!.textContent = "";
+		if (block.output !== undefined) block.el.append(h("pre.conversation-io.output", null, block.output));
+	};
+
 	/** A run of tool calls folds into "N件の操作"; a single one is shown as it is. */
 	const paintGroup = (group: HTMLDetailsElement) => {
 		const rows = [...group.querySelectorAll<HTMLElement>(".conversation-tool")];
@@ -291,11 +322,54 @@ export function createConversationView(host: ConversationHost): ConversationView
 		group.querySelector("summary")!.textContent = `${rows.length}件の操作${running ? "（実行中）" : ""}${failed ? `・${failed}件失敗` : ""}`;
 	};
 
+	/** What the person sent, with its images as thumbnails: pressed, one opens over the app. */
+	const message = (text: string, urls: string[]): HTMLElement =>
+		h(
+			"div.conversation-user",
+			null,
+			urls.length > 0 && h("div.conversation-pictures", null, ...urls.map((src) => h("button.conversation-picture", { type: "button", title: "拡大", onClick: () => showImage(src, "送った画像") }, h("img", { src, alt: "送った画像" })))),
+			text && h("div.conversation-bubble", null, text),
+		);
+	interface Pending {
+		el: HTMLElement;
+		at: number;
+		urls: string[];
+		text: string;
+	}
+	let pending: Pending[] = [];
+	/** Compared without spaces and the images' names, and by their beginning: Claude Code may wrap a long paste. */
+	const plain = (text: string) => text.replace(/\[Image #\d+\]|\s/g, "");
+	/** The transcript has the message: not just any, as one typed in the terminal may come first. */
+	const arrived = ({ text, urls }: Pending, item: ConversationItem) =>
+		item.kind === "shell" ? text.startsWith("!") && plain(text.slice(1)) === plain(item.command)
+		: item.kind === "user" && (item.images?.length ?? 0) === urls.length && (text ? plain(item.text).includes(plain(text).slice(0, 60)) : !item.text);
+	const dropPending = (gone: typeof pending) => {
+		for (const { el, urls } of gone) {
+			el.remove();
+			for (const url of urls) URL.revokeObjectURL(url);
+		}
+		pending = pending.filter((each) => !gone.includes(each));
+	};
+
 	const append = (block: Block, container: HTMLElement) => {
 		const { item } = block;
-		if (item.kind === "user") block.el = h("div.conversation-user", null, h("div.conversation-bubble", null, item.text));
+		if (item.kind === "user") block.el = message(item.text, (item.images ?? []).map((image) => api.conversationImageUrl(host.pane, session!, image)));
 		else if (item.kind === "note") block.el = h("p.conversation-note", null, item.text);
-		else if (item.kind === "assistant") block.el = prose(item.text);
+		else if (item.kind === "output") block.el = h("pre.conversation-io.output", null, item.text);
+		else if (item.kind === "shell") {
+			block.el = h(
+				"section.conversation-shell",
+				null,
+				h(
+					"header.conversation-shell-head",
+					null,
+					h("span.conversation-icon", { html: icons.terminal }),
+					h("span.conversation-shell-command", null, item.command),
+					h("span.conversation-tool-state", null, STATE_NAMES.running!),
+				),
+			);
+			paintShell(block);
+		} else if (item.kind === "assistant") block.el = prose(item.text);
 		else if (item.edit) {
 			const { file } = item.edit;
 			const cwd = status?.cwdPath;
@@ -381,6 +455,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 	};
 
 	const clear = () => {
+		// What was sent stays: the first message after /clear is waiting for the new session's transcript.
 		blocks = [];
 		calls = new Map();
 		first = 0;
@@ -391,11 +466,28 @@ export function createConversationView(host: ConversationHost): ConversationView
 		setFollowing(true);
 	};
 
+	/** The last "!" command, if it has no output yet and may still run. */
+	const runningShell = () => {
+		const command = blocks.findLast(({ item }) => item.kind === "shell");
+		return command && command.output === undefined && !command.settled ? command : null;
+	};
+	const settleShell = () => {
+		const command = runningShell();
+		if (!command) return;
+		command.settled = true;
+		paintShell(command);
+	};
+
 	const apply = (page: ConversationPage) => {
 		if (page.reset) clear();
 		session = page.session;
 		cursor = page.cursor;
 		if (page.truncated) cutNote.hidden = false;
+		for (const item of page.items) {
+			const sent = pending.find((each) => arrived(each, item));
+			if (sent) dropPending([sent]);
+		}
+		if (status?.agentState?.state !== "running") dropPending(pending.filter(({ at }) => Date.now() - at > PENDING_MS));
 		if (page.items.length === 0) return;
 		const before = blocks.length;
 		const answered: Block[] = [];
@@ -407,10 +499,21 @@ export function createConversationView(host: ConversationHost): ConversationView
 				answered.push(call);
 				continue;
 			}
+			if (item.kind === "output") {
+				const command = blocks.findLast((each) => each.item.kind === "shell");
+				if (command && command.output === undefined) {
+					command.output = item.text;
+					paintShell(command); // one not drawn yet gets it as it is drawn
+					continue;
+				}
+			}
+			if (item.kind !== "tool" && item.kind !== "output") settleShell();
 			const block: Block = { item, el: null };
 			blocks.push(block);
 			if (item.kind === "tool") calls.set(item.id, block);
 		}
+		// Of a session just opened it is not known whether its last command still runs.
+		if (page.reset) settleShell();
 		// Not while the person reads further up: what they read would move. Before
 		// appending, so that of a long first read only what stays is drawn.
 		if (following && !searching()) trim();
@@ -448,6 +551,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 				const page = await api.conversation(host.pane, cursor, session);
 				if (disposed) return;
 				apply(page);
+				drawWork();
 				more = page.more === true;
 			}
 		} catch {
@@ -455,12 +559,16 @@ export function createConversationView(host: ConversationHost): ConversationView
 		} finally {
 			reading = false;
 		}
-		schedule(more || again ? 0 : status?.agentState?.state === "running" ? RUNNING_POLL_MS : IDLE_POLL_MS);
+		schedule(more || again ? 0 : status?.agentState?.state === "running" || runningShell() || pending.length > 0 ? RUNNING_POLL_MS : IDLE_POLL_MS);
 	};
 
 	// ── answering ──────────────────────────────────────
 
 	const resize = () => {
+		const command = composer.value.startsWith("!");
+		field.classList.toggle("shell", command);
+		shellBadge.hidden = !command;
+		submit.title = command ? "コマンドを実行（Enter）" : "送る（Enter）";
 		composer.style.height = "auto";
 		composer.style.height = `${composer.scrollHeight}px`;
 		if (following) toEnd();
@@ -479,9 +587,59 @@ export function createConversationView(host: ConversationHost): ConversationView
 	let sending = false;
 	let warned = 0;
 
+	let pictures: Picture[] = [];
+	const setPictures = (next: Picture[]) => {
+		pictures = next;
+		strip.replaceChildren(...pictures.map(({ el }) => el));
+		strip.hidden = pictures.length === 0;
+		if (following) toEnd();
+	};
+	const removePicture = (picture: Picture) => {
+		URL.revokeObjectURL(picture.url);
+		if (pictures.includes(picture)) setPictures(pictures.filter((each) => each !== picture));
+	};
+	const addPicture = (image: File) => {
+		const url = URL.createObjectURL(image);
+		const remove = iconButton(icons.close, "画像を外す", () => {
+			removePicture(picture);
+			composer.focus({ preventScroll: true });
+		});
+		const picture: Picture = {
+			url,
+			el: h("div.conversation-image", null, h("button.conversation-image-open", { type: "button", title: "拡大", onClick: () => showImage(url, "貼り付けた画像") }, h("img", { src: url, alt: "貼り付けた画像" })), remove),
+			path: api.saveImage(image).catch((error: unknown) => {
+				toast(error instanceof Error ? error.message : String(error), "error");
+				removePicture(picture);
+				return null;
+			}),
+		};
+		setPictures([...pictures, picture]);
+	};
+	/**
+	 * How many images Claude Code's prompt names ("[Image #1]"; a narrow pane may break the line inside one). Not
+	 * the whole screen: earlier messages name theirs, and a resumed session counts from 1 again.
+	 */
+	const namedImages = () => {
+		const screen = host.screenText().replace(/\s/g, "");
+		return screen.slice(Math.max(0, screen.lastIndexOf("❯"))).match(/\[Image#\d+\]/g)?.length ?? 0;
+	};
+	/** Paste an image's path by itself, which Claude Code turns into the image. Resolves to whether it did. */
+	const attach = async (path: string): Promise<boolean> => {
+		const before = namedImages();
+		host.paste(path.replace(/[\s'"()\\]/g, "\\$&"));
+		for (const end = Date.now() + ATTACH_MS; Date.now() < end; ) {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			if (disposed || overAt || atShell() || asking(status?.agentState)) return false;
+			if (namedImages() > before) return true;
+		}
+		return false;
+	};
+
 	const sendMessage = async () => {
 		const text = sanitizePaste(composer.value.replace(/\r\n?/g, "\n"));
-		if (!text.trim() || sending) return;
+		if ((!text.trim() && pictures.length === 0)) return;
+		if (sending) return toast("前のメッセージを送っています。少し待ってください");
+		if (pictures.length > 0 && /^(!|\/[\w:-]+(\s|$))/.test(text)) return toast("! と / のコマンドに画像は付けられません");
 		if (!host.connected()) return toast("ターミナルにつながっていません", "error");
 		if (atShell()) return toast("Claude Code が動いていません", "error");
 		if (overAt && Date.now() - overAt < PROCESS_LOOK_MS) return toast("会話を切り替えています。少し待ってください");
@@ -490,12 +648,21 @@ export function createConversationView(host: ConversationHost): ConversationView
 		// The box is emptied first: what is typed while waiting is the next message.
 		sending = true;
 		composer.value = "";
+		const sent = pictures;
+		setPictures([]);
 		resize();
 		const giveBack = () => {
 			sending = false;
-			composer.value = composer.value ? `${text}\n${composer.value}` : text;
+			composer.value = text && composer.value ? `${text}\n${composer.value}` : text || composer.value;
+			setPictures([...sent, ...pictures]);
 			resize();
 		};
+		const paths = await Promise.all(sent.map(({ path }) => path));
+		if (paths.includes(null)) {
+			// Its own message said why. The others stay, to be sent without it.
+			giveBack();
+			return setPictures(pictures.filter((picture) => paths[sent.indexOf(picture)] !== null));
+		}
 		await catchUp();
 		if (disposed) return;
 		if (!host.connected() || overAt || atShell() || asking(status?.agentState)) {
@@ -505,7 +672,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
 		// Idle, only this turn's count: a call cut short by a crash never gets its answer.
-		const since = status?.agentState?.state === "running" ? first : blocks.findLastIndex(({ item }) => item.kind === "user" || item.kind === "note") + 1;
+		const since = status?.agentState?.state === "running" ? first : blocks.findLastIndex(({ item }) => item.kind === "user" || item.kind === "shell" || item.kind === "note") + 1;
 		if (blocks.slice(since).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
 			warned = Date.now();
 			giveBack();
@@ -513,21 +680,47 @@ export function createConversationView(host: ConversationHost): ConversationView
 		}
 		warned = 0;
 		const before = status?.agentState;
-		host.paste(text);
+		if (text.trim()) host.paste(sent.length > 0 ? `${text} ` : text);
 		toEnd();
 		await new Promise((resolve) => setTimeout(resolve, SUBMIT_MS));
+		let attached = 0;
+		while (attached < paths.length && (await attach(paths[attached]!))) attached++;
 		sending = false;
 		if (disposed) return;
+		if (attached < sent.length) setPictures([...sent.slice(attached), ...pictures]); // to be sent again
+		/** Not sent after all: the images attached are the terminal's now. */
+		const leave = () => {
+			for (const { url } of sent.slice(0, attached)) URL.revokeObjectURL(url);
+		};
 		if (asking(status?.agentState)) {
 			// A prompt came up in between: this Enter would answer it.
 			toast("確認が出ました。文字はターミナルに残っています");
+			leave();
 			return choose(false);
 		}
 		if (overAt || atShell()) {
 			toast("Claude Code が終わりました。文字はターミナルに残っています");
+			leave();
 			return choose(false);
 		}
+		if (attached < sent.length) {
+			toast("画像を付けられませんでした。文字はターミナルに、画像は入力欄に残っています", "error");
+			leave();
+			return choose(false);
+		}
+		// The person went to the terminal while the images were read, and may be typing there.
+		if (sent.length > 0 && !shown) {
+			leave();
+			return toast("まだ送っていません。ターミナルで確かめて Enter を押してください");
+		}
 		host.send("\r");
+		const urls = sent.map(({ url }) => url);
+		if (!text.startsWith("/")) { // a command need not get into the transcript
+			const el = message(text.trim(), urls);
+			pending.push({ el, at: Date.now(), urls, text: text.trim() });
+			pendingList.append(el);
+			toEnd();
+		}
 		// A command of Claude Code's own may open a menu, which only the terminal shows. One that starts the agent stays here.
 		// /clear has nothing more to show: the view waits for the new session (see draw).
 		if (text.startsWith("/") && !/^\/clear\s*$/.test(text)) {
@@ -542,6 +735,16 @@ export function createConversationView(host: ConversationHost): ConversationView
 	};
 
 	composer.addEventListener("input", resize);
+	composer.addEventListener("paste", (event) => {
+		const images = [...(event.clipboardData?.files ?? [])].filter((file) => file.type.startsWith("image/"));
+		if (images.length === 0) return;
+		// Some apps add a picture of the text they copy (a spreadsheet's cells): the text is meant. A copied file brings only its name.
+		const text = event.clipboardData!.getData("text/plain").trim();
+		// One copied from a web page, its address.
+		if (text && !/^[a-z]+:\S+$/i.test(text) && !images.some((file) => text.endsWith(file.name))) return;
+		event.preventDefault();
+		for (const image of images) addPicture(image);
+	});
 	composer.addEventListener("keydown", (event) => {
 		// The Enter that confirms an IME conversion must not send (see ime.ts).
 		if (composing(event) || event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -550,6 +753,15 @@ export function createConversationView(host: ConversationHost): ConversationView
 	});
 
 	// ── showing ────────────────────────────────────────
+
+	/** Whether something runs. No hook tells of a "!" command: its card does. */
+	const drawWork = () => {
+		const running = status?.agentState?.state === "running";
+		stop.hidden = !running && !runningShell();
+		if (working.hidden === !running) return;
+		working.hidden = !running;
+		if (shown && following) toEnd();
+	};
 
 	const draw = () => {
 		// After /clear the session is over but Claude Code goes on: the view waits for the next one, rather
@@ -574,7 +786,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			switcher.replaceChildren(...segments(VIEWS, view, (next) => choose(next === "talk"), (each) => ({ "aria-pressed": String(each === view) })));
 		}
 		const state = status?.agentState;
-		stop.hidden = state?.state !== "running";
+		drawWork();
 		const hid = ask.hidden;
 		ask.hidden = !asking(state);
 		if (!ask.hidden) askText.textContent = (state!.asking && state!.detail) || "Claude Code が入力を待っています";
@@ -653,6 +865,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 		find: () => finder.open(),
 		dispose() {
 			disposed = true;
+			for (const { url } of pictures) URL.revokeObjectURL(url);
+			dropPending(pending);
 			heights.disconnect();
 			if (timer !== null) clearTimeout(timer);
 			finder.close();

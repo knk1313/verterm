@@ -693,6 +693,7 @@ export function createTerminalTab(
 		pane: scrollbackId,
 		paste: (text) => term?.paste(text),
 		send: (data) => typeIn(data),
+		screenText: () => view.screenText(),
 		connected: () => !ended && socket?.readyState === WebSocket.OPEN,
 		auto: () => boot.config.conversation.auto,
 		quiet: () => !halfTyped && !converting,

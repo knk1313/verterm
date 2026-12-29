@@ -94,6 +94,22 @@ writeFileSync(
 		says([{ type: "tool_use", id: "toolu_c", name: "Edit", input: { file_path: "/tmp/settings.ts", old_string: "const size = 1;", new_string: "const size = 2;" } }]),
 		answers("toolu_c", "updated", { toolUseResult: { structuredPatch: [{ oldStart: 7, oldLines: 1, newStart: 7, newLines: 1, lines: ["-const size = 1;", "+const size = 2;"] }] } }),
 		says([{ type: "text", text: "直しました。" }]),
+		{ type: "user", message: { role: "user", content: "<bash-input>git pull</bash-input>" } },
+		{ type: "user", message: { role: "user", content: "<bash-stdout>bang-smoke-output</bash-stdout><bash-stderr></bash-stderr>" } },
+		// Sent while the agent worked, with an image; the line is longer than one read (MAX_READ_BYTES in src/bun/agent-conversation.ts).
+		{
+			type: "attachment",
+			padding: "x".repeat(3 * 1024 * 1024),
+			attachment: {
+				type: "queued_command",
+				commandMode: "prompt",
+				origin: { kind: "human" },
+				prompt: [
+					{ type: "text", text: "[Image #1]" },
+					{ type: "image", source: { type: "base64", media_type: "image/png", data: readFileSync(join(root, "assets/icon-256.png")).toString("base64") } },
+				],
+			},
+		},
 	),
 );
 

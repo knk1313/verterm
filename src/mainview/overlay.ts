@@ -1,7 +1,8 @@
 // Floating UI on top of the app: toasts, context menus, and a signal that
 // native surfaces (the built-in browser) must get out of the way.
 
-import { h } from "./dom";
+import { h, iconButton } from "./dom";
+import { icons } from "./icons";
 
 const overlayListeners = new Set<(open: boolean) => void>();
 let openOverlays = 0;
@@ -160,6 +161,30 @@ export function contextMenu(event: MouseEvent, items: (MenuItem | "-")[], above?
 	menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - rect.width - 4))}px`;
 	menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - rect.height - 4))}px`;
 	menu.querySelector<HTMLElement>(".menu-item")?.focus();
+}
+
+/** Show an image over the app, as large as the window allows. A click, Escape or the button closes it. */
+export function showImage(src: string, alt: string) {
+	const opener = focusOwner();
+	const close = () => {
+		backdrop.remove();
+		window.removeEventListener("keydown", onKey, true);
+		overlayClosed();
+		if (opener?.isConnected) opener.focus({ preventScroll: true });
+	};
+	const button = iconButton(icons.close, "閉じる（Esc）", () => {}, { className: "image-close" });
+	const backdrop = h("div.image-backdrop", { role: "dialog", "aria-modal": "true", "aria-label": alt, onClick: close }, h("img", { src, alt }), button);
+	const onKey = (event: KeyboardEvent) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			close();
+		} else keepFocusIn(backdrop, event);
+	};
+	document.body.append(backdrop);
+	overlayOpened();
+	window.addEventListener("keydown", onKey, true);
+	button.focus();
 }
 
 /** A menu under the button that opens it (its right edge at the button's). */
