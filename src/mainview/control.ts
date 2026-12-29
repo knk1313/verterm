@@ -84,7 +84,7 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 				})),
 			};
 		case "split": {
-			await new Promise<void>(afterComposition);
+			await new Promise<void>((resolve) => afterComposition(resolve));
 			const { workspace, view } = findPane(workspaces, request.pane);
 			// In the group the pane is in, which need not be the one on screen.
 			const added = workspaces.groupOf(workspace, view)?.layout.splitBeside(view, request.direction === "right" ? "row" : "column");

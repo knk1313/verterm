@@ -199,10 +199,10 @@ export class NotificationCenter<Owner extends object> {
 				rows.length > 0 ? h("div.panel-list", null, ...rows) : h("div.panel-empty", null, "通知はありません"),
 			),
 		);
+		const list = this.panel.querySelector(".panel-list");
+		if (list) list.scrollTop = scrolled;
 		if (focusedId === null) return;
 		const again = focusedId === "clear" ? null : this.panel.querySelector<HTMLElement>(`[data-notice="${focusedId}"]`);
 		(again ?? this.panel.querySelector<HTMLElement>(".notice, .panel-head button"))?.focus({ preventScroll: true });
-		const list = this.panel.querySelector(".panel-list");
-		if (list) list.scrollTop = scrolled;
 	}
 }

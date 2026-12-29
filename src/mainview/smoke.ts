@@ -5746,8 +5746,10 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(box.scrollTop === 150, `a split moved the preview to ${box.scrollTop}`);
 			layout.closeView(added.pop()!);
 			expect(box.scrollTop === 150, `closing a pane moved the preview to ${box.scrollTop}`);
-			workspaces.switchTo(workspaces.list.find((each) => each !== first) ?? first);
+			const other = workspaces.create(first.root).workspace;
+			expect(workspaces.current === other && !tree.isConnected, "another workspace did not come to the front");
 			workspaces.switchTo(first);
+			workspaces.close(other);
 			expect(tree.scrollTop === 20, `another workspace and back moved the tree to ${tree.scrollTop}`);
 
 			// A tab's element outlives a redraw of its strip: a press on it still becomes a click.
@@ -5765,8 +5767,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("palette", () => document.querySelector(".palette-input"));
 			const panes = layout.paneCount;
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", bubbles: true, cancelable: true, ...(isMac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) }));
-			if (layout.paneCount > panes) added.push(layout.activeView!);
-			expect(!document.querySelector(".palette"), "the palette stayed over the panes that were split");
+			expect(layout.paneCount === panes + 1, "the shortcut did not split the pane under the palette");
+			added.push(layout.activeView!);
+			expect(!document.querySelector(".palette-input"), "the palette stayed over the panes that were split");
 
 			// The same words twice: one toast.
 			toast("smoke: 同じ知らせ");
