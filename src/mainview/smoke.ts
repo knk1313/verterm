@@ -5350,6 +5350,16 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// A word that is not an address becomes a Google search (not loaded: the test stays off the network).
 			const searched = normalizeUrl("verterm smoke");
 			expect(searched === "https://www.google.com/search?q=verterm%20smoke", `a word in the search box becomes ${searched}`);
+			// Words of which the first has a dot are words too; an address may go on after its host.
+			for (const [typed, expected] of [
+				["next.js 使い方", `https://www.google.com/search?q=${encodeURIComponent("next.js 使い方")}`],
+				["package.json exports とは", `https://www.google.com/search?q=${encodeURIComponent("package.json exports とは")}`],
+				["example.com", "https://example.com"],
+				["example.com:8080/a?b=c", "https://example.com:8080/a?b=c"],
+				["example.com/a b", "https://example.com/a b"],
+			] as const) {
+				expect(normalizeUrl(typed) === expected, `"${typed}" in the search box becomes ${normalizeUrl(typed)}`);
+			}
 		} finally {
 			boot.config.browser.shortcuts = savedShortcuts;
 		}
