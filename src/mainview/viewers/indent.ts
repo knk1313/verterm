@@ -16,8 +16,8 @@ export function indentOf(text: string, name: string): string {
 	for (const line of text.split("\n", MAX_LINES)) {
 		const [lead] = /^[ \t]*/.exec(line)!;
 		if (lead.length === line.length) continue; // blank
-		if (lead.startsWith("\t")) tabs++;
 		const step = lead.length - before;
+		if (lead.startsWith("\t") && step > 0) tabs++;
 		// One space is a comment's " * ", not a level.
 		if (!lead.includes("\t") && step > 1 && step <= WIDEST) steps.set(step, (steps.get(step) ?? 0) + 1);
 		before = lead.length;

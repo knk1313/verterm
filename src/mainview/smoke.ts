@@ -2624,6 +2624,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			["function f() {\n\tif (x) {\n\t\ty();\n\t}\n}\n", "a.ts", "\t"],
 			["a {\n  b: c;\n}\n", "a.css", "  "],
 			["/**\n * one space is a comment's\n */\nif (x) {\n    y();\n}\n", "a.php", "    "],
+			["a:\n    b\n    c\nd:\n    e\nf:\n\tg\n\th\n\ti\n", "mixed.py", "    "],
 			["", "new.py", "    "],
 			["", "new.ts", "  "],
 		];
