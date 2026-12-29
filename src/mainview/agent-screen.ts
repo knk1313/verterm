@@ -17,12 +17,12 @@ const isRule = (line: string | undefined) => line !== undefined && (/^\s*[─━
 const boxLine = (lines: string[]) =>
 	lines.findLastIndex((line, index) => (SCROLLED.test(lines[index - 1] ?? "") || (/^\s*[❯!]/.test(line) && isRule(lines[index - 1]))) && lines.slice(index + 1).some(isRule));
 
-/** What Claude Code's box holds, as the screen shows it (wrapped, or shortened when long); null without a box. */
+/** What Claude Code's box holds, as the screen shows it (wrapped, or shortened when long), a shell command with its "!"; null without a box. */
 export function boxText(lines: string[]): string | null {
 	const at = boxLine(lines);
 	if (at < 0) return null;
 	const end = lines.findIndex((line, index) => index > at && isRule(line));
-	return lines.slice(at, end).join("\n").replace(/^\s*[❯!]\s?/, "");
+	return lines.slice(at, end).join("\n").replace(/^\s*(?:❯|(!))\s?/, "$1");
 }
 
 /** Without a box, the last "❯" on the screen is the cursor on one of the answers. */

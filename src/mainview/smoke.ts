@@ -4718,6 +4718,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const composed = shell.compose("メモ");
 			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");
 			composer.value = "";
+			// A "!" command gets into the transcript only when it is done: until then it stays shown, and can be stopped.
+			composer.value = "!long-command";
+			composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+			await until("the command shows as running", () => q(".conversation-pending")?.textContent?.includes("!long-command") && q(".conversation-stop")?.hidden === false);
+			await sleep(6000);
+			expect(q(".conversation-pending")?.textContent?.includes("!long-command") && q(".conversation-stop")?.hidden === false, "a command that takes long is not shown any more");
 			shell.send("\x04");
 			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
 			// Images: a stand-in names one when its path is pasted, as Claude Code does, and tells what came by each Enter.
@@ -4799,6 +4805,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 		const held = boxText(["● 返答", rule, "❯ 1行目", "  ❯ 貼った行", rule, "  ? for shortcuts"]);
 		expect(held === "1行目\n  ❯ 貼った行", `the box holds ${JSON.stringify(held)}`);
+		const command = boxText([rule, "! npm test", rule, "  ! for shell mode"]);
+		expect(command === "!npm test", `the box with a shell command holds ${JSON.stringify(command)}`);
 		// Claude Code wraps a longer paste in tags of its own; a file with a line is a link.
 		const [pasted] = parseConversation([JSON.stringify({ type: "user", message: { content: '<pasted_content id="d1e6">\n貼った行\n</pasted_content id="d1e6">' } })]);
 		expect(pasted?.kind === "user" && pasted.text === "貼った行", `a paste reads ${JSON.stringify(pasted)}`);
@@ -4814,7 +4822,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await withTimeout(shell.whenReady, 30_000, "pty ready");
 			// Only "running" is reported: that it asks, and that it was answered, is on its screen alone.
 			shell.send(
-				`printf '\\033]7777;verterm-agent;claude;running;%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl"; sh -c 'printf "\\033[2J\\033[HDo you want to proceed?\\n❯ 1. Yes\\n  2. No\\n"; read answer; printf "\\033[2J\\033[H${rule}\\n❯ \\n${rule}\\n"; sleep 20'\r`,
+				`printf '\\033]7777;verterm-agent;claude;running;%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl"; sh -c 'printf "\\033[2J\\033[HDo you want to proceed?\\n❯ 1. Yes\\n  2. No\\n"; read answer; printf "\\033[2J\\033[H${rule}\\n❯ \\n${rule}\\n"; read stopped; printf "\\033[2J\\033[H${rule}\\n! npm test\\n${rule}\\n"; sleep 20'\r`,
 			);
 			await until("the question is noticed", () => shell.status?.agentState?.state === "waiting", 10_000);
 			await until("the conversation is known", () => shell.status?.conversation && shell.status.process);
@@ -4824,7 +4832,15 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(q(".conversation")?.hidden, "the card's button did not show the terminal");
 			shell.send("\r");
 			await until("the conversation comes back once answered", () => shell.status?.agentState?.state === "running" && q(".conversation")?.hidden === false, 10_000);
-			return "a question on Claude Code's screen shows as waiting before any report; answered, it is running again and the conversation comes back";
+			// A command stopped in the terminal is back in its box: a message pasted there would be made part of it, and run.
+			shell.send("\r");
+			await until("the command is in the box", () => shell.screenText().includes("! npm test"));
+			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
+			composer.value = "after-the-command";
+			q<HTMLButtonElement>(".conversation-send")!.click();
+			await until("the terminal is shown instead", () => q(".conversation")?.hidden && composer.value === "after-the-command");
+			expect(!shell.screenText().includes("after-the-command"), "the message was typed after the command");
+			return "a question on Claude Code's screen shows as waiting before any report; answered, it is running again and the conversation comes back; a message is not added to a command left in the box";
 		} finally {
 			shell.send("\x03");
 			layout.closeView(shell);
