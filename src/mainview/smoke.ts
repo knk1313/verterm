@@ -37,6 +37,7 @@ import { findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
 import { terminalKey } from "./keys";
 import { boxText, readAgentScreen } from "./agent-screen";
+import { indentOf } from "./viewers/indent";
 import { decodeText, fileKey } from "./viewers/shared";
 import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
@@ -2614,6 +2615,36 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		} finally {
 			await files.fs({ op: "trash", path: "smoke-long.txt" }).catch(() => {});
 		}
+	});
+
+	await check("edit-indent", async () => {
+		// Tab and Enter put in one level as the file writes it (CodeMirror's own is two spaces for every file).
+		const cases: [string, string, string][] = [
+			["def f(x):\n    if x:\n        return 1\n", "a.py", "    "],
+			["function f() {\n\tif (x) {\n\t\ty();\n\t}\n}\n", "a.ts", "\t"],
+			["a {\n  b: c;\n}\n", "a.css", "  "],
+			["/**\n * one space is a comment's\n */\nif (x) {\n    y();\n}\n", "a.php", "    "],
+			["a:\n    b\n    c\nd:\n    e\nf:\n\tg\n\th\n\ti\n", "mixed.py", "    "],
+			["", "new.py", "    "],
+			["", "new.ts", "  "],
+		];
+		for (const [text, name, level] of cases) {
+			const got = indentOf(text, name);
+			expect(got === level, `${JSON.stringify(text || name)} was read as indented with ${JSON.stringify(got)}`);
+		}
+		await files.writeNew("smoke-indent.py", new Blob([cases[0]![0]]));
+		try {
+			const view = await open("smoke-indent.py");
+			view.goToLine?.(3);
+			view.el.querySelector(".cm-content")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", code: "Tab", keyCode: 9, bubbles: true, cancelable: true }));
+			await view.save?.();
+			const saved = new TextDecoder().decode(await files.fileBytes("smoke-indent.py"));
+			expect(saved.split("\n")[2] === "            return 1", `Tab made the line ${JSON.stringify(saved.split("\n")[2])}`);
+			closeFront();
+		} finally {
+			await files.fs({ op: "trash", path: "smoke-indent.py" }).catch(() => {});
+		}
+		return "four spaces, tabs and two spaces told apart; Tab put four into a file indented with four";
 	});
 
 	await check("file-ops", async () => {

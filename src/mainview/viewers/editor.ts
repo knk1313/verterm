@@ -2,7 +2,7 @@
 // plus loading, saving (with on-disk conflict detection) and dirty tracking.
 
 import { indentWithTab } from "@codemirror/commands";
-import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
+import { indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { openSearchPanel } from "@codemirror/search";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
@@ -14,6 +14,7 @@ import { bannerParts, h } from "../dom";
 import { toast } from "../overlay";
 import { baseName } from "../paths";
 import { editorSearch } from "./editor-search";
+import { indentOf } from "./indent";
 import { lineChanges } from "./line-changes";
 import { decodeText, errorBox, type ViewerContext } from "./shared";
 
@@ -220,6 +221,7 @@ export function createFileEditor(path: string, ctx: ViewerContext, onChange: () 
 					},
 				]),
 				language.of([]),
+				indentUnit.of(indentOf(text, baseName(path))),
 				syntaxHighlighting(oneDarkHighlightStyle),
 				chrome,
 				editorSearch,
