@@ -2120,18 +2120,18 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 
 	await check("copy-wrapped", async () => {
 		// A line the terminal wrapped at its edge is copied as one line; the program's own line breaks stay.
-		await init();
 		const host = document.createElement("div");
 		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
 		document.body.append(host);
-		const testTerm = new Terminal({ cols: 10, rows: 8, scrollback: 1_000_000 });
+		// A WASM instance of its own, as the app's terminals have: what a freed terminal leaves in a shared one shows up in the next (0.4.0).
+		const testTerm = new Terminal({ cols: 10, rows: 8, scrollback: 1_000_000, ghostty: await Ghostty.load() });
 		try {
 			testTerm.open(host);
-			const copied = (text: string, rows: number) => {
+			const copied = (text: string, rows: number, from = 0) => {
 				testTerm.write(new TextEncoder().encode(`\x1b[2J\x1b[H${text}`));
 				const top = testTerm.getScrollbackLength();
 				const selection = (testTerm as unknown as { selectionManager: { selectionStart: object; selectionEnd: object } }).selectionManager;
-				selection.selectionStart = { col: 0, absoluteRow: top };
+				selection.selectionStart = { col: from, absoluteRow: top };
 				selection.selectionEnd = { col: 9, absoluteRow: top + rows - 1 };
 				return selectedText(testTerm);
 			};
@@ -2149,6 +2149,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const got = copied(printed, rows);
 				expect(got === expected, `${JSON.stringify(printed)} was copied as ${JSON.stringify(got)}`);
 			}
+			const part = copied("ls        -l", 2, 8);
+			expect(part === "  -l", `from the middle of the spaces at the edge, ${JSON.stringify(part)} was copied`);
 		} finally {
 			testTerm.dispose();
 			host.remove();

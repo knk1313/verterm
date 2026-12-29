@@ -138,13 +138,15 @@ interface CellPlace {
  * ghostty-web trims off each row.
  * Only for what is on the live screen (the last `rows` lines): ghostty-web
  * does not say which rows of the scrollback wrapped, so those keep their breaks.
+ * On Windows it is ConPTY that says whether a row wrapped; that is not tried yet.
  */
 export function selectedText(term: Terminal): string {
 	const rows = term.getSelection().split("\n").map(fixWideSpacing);
 	const { selectionManager: selection, wasmTerm: screen } = term as unknown as SelectionInternals;
 	const ends = [selection?.selectionStart, selection?.selectionEnd];
 	if (!ends[0] || !ends[1] || !screen?.isRowWrapped || !screen.getLine || !screen.getScrollbackLine || !screen.getScrollbackLength) return rows.join("\n");
-	const first = Math.min(ends[0].absoluteRow, ends[1].absoluteRow);
+	const begin = ends[0].absoluteRow < ends[1].absoluteRow ? ends[0] : ends[1];
+	const first = begin.absoluteRow;
 	if (rows.length !== Math.max(ends[0].absoluteRow, ends[1].absoluteRow) - first + 1) return rows.join("\n"); // a row was left out: which is which is not known
 	const scrollback = screen.getScrollbackLength();
 	return rows.reduce((text, row, index) => {
@@ -154,8 +156,9 @@ export function selectedText(term: Terminal): string {
 		let edge = above.length;
 		// A wide character that did not fit in the last cell left it empty.
 		if (above[edge - 1]?.codepoint === 0) edge--;
+		const left = index === 1 ? begin.col : 0; // the first row is selected from here on
 		let spaces = 0;
-		while (above[edge - 1 - spaces]?.codepoint === 32) spaces++;
+		while (edge - 1 - spaces >= left && above[edge - 1 - spaces]?.codepoint === 32) spaces++;
 		return text + " ".repeat(spaces) + row;
 	});
 }
