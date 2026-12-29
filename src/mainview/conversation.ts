@@ -688,21 +688,31 @@ export function createConversationView(host: ConversationHost): ConversationView
 		sending = false;
 		if (disposed) return;
 		if (attached < sent.length) setPictures([...sent.slice(attached), ...pictures]); // to be sent again
+		/** Not sent after all: the images attached are the terminal's now. */
+		const leave = () => {
+			for (const { url } of sent.slice(0, attached)) URL.revokeObjectURL(url);
+		};
 		if (asking(status?.agentState)) {
 			// A prompt came up in between: this Enter would answer it.
 			toast("確認が出ました。文字はターミナルに残っています");
+			leave();
 			return choose(false);
 		}
 		if (overAt || atShell()) {
 			toast("Claude Code が終わりました。文字はターミナルに残っています");
+			leave();
 			return choose(false);
 		}
 		if (attached < sent.length) {
 			toast("画像を付けられませんでした。文字はターミナルに、画像は入力欄に残っています", "error");
+			leave();
 			return choose(false);
 		}
 		// The person went to the terminal while the images were read, and may be typing there.
-		if (sent.length > 0 && !shown) return toast("まだ送っていません。ターミナルで確かめて Enter を押してください");
+		if (sent.length > 0 && !shown) {
+			leave();
+			return toast("まだ送っていません。ターミナルで確かめて Enter を押してください");
+		}
 		host.send("\r");
 		const urls = sent.map(({ url }) => url);
 		if (!text.startsWith("/")) { // a command need not get into the transcript
