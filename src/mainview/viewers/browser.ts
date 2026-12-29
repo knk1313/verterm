@@ -50,7 +50,8 @@ export function normalizeUrl(input: string): string {
 	// not when they come from a saved session.
 	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^(file|javascript|data|blob|vbscript):/i.test(text)) return "about:blank";
 	if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(\/|$)/i.test(text)) return `http://${text}`;
-	if (/^[^\s/]+\.[^\s/]+/.test(text)) return `https://${text}`;
+	// The whole first part is a host name: "next.js の使い方" has a dot too, and is a search.
+	if (/^[^\s/]+\.[^\s/]+(\/|$)/.test(text)) return `https://${text}`;
 	return `https://www.google.com/search?q=${encodeURIComponent(text)}`;
 }
 
