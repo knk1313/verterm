@@ -5,7 +5,7 @@
 // Scratch files are created inside the workspace (samples/) under names
 // starting with "smoke-" and removed at the end.
 
-import { parseConversation } from "../shared/conversation";
+import { parseConversation, readEntries } from "../shared/conversation";
 import { readBeat } from "../shared/watchdog";
 import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
@@ -4646,6 +4646,29 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		// The reading of transcript lines, on made-up ones.
 		const line = (entry: unknown) => JSON.stringify(entry);
 		const user = (content: unknown, extra: object = {}) => line({ type: "user", message: { content }, ...extra });
+		// Messages taken back stay in the file; the next one names the entry before them as its parent.
+		const entry = (uuid: string, parentUuid: string | null, content: unknown, type = "user") => line({ type, uuid, parentUuid, message: { content } });
+		const said = (text: string) => [{ type: "text", text }];
+		const history = [
+			entry("a", null, "stopped first"),
+			entry("b", null, "first"),
+			entry("c", "b", [{ type: "tool_use", id: "x", name: "Read", input: {} }], "assistant"),
+			entry("d", "c", [{ type: "tool_use", id: "y", name: "Read", input: {} }], "assistant"),
+			entry("e", "c", [{ type: "tool_result", tool_use_id: "x", content: "ok" }]), // both results: the parent is the call, nothing was taken back
+			entry("f", "d", [{ type: "tool_result", tool_use_id: "y", content: "ok" }]),
+			entry("g", "f", said("answer"), "assistant"),
+			entry("h", "g", "taken back"),
+			entry("i", "h", said("its answer"), "assistant"),
+			entry("j", "g", "<bash-input>ls</bash-input>"),
+			entry("k", "j", "last"),
+		];
+		const places = history.map((_, index) => index * 100);
+		const shape = (read: ReturnType<typeof readEntries>) => read.items.map((item) => (item.kind === "rewound" ? `rewound ${item.from}` : "text" in item && item.kind !== "result" ? item.text : item.kind)).join("|");
+		expect(shape(readEntries(history, places)) === "first|tool|tool|result|result|answer|shell|last", `a rewound conversation reads ${shape(readEntries(history, places))}`);
+		const added = readEntries(history.slice(9), places.slice(9));
+		expect(added.unknown.join() === "g" && shape(added) === "shell|last", `lines added after a rewind read ${shape(added)}, without ${added.unknown}`);
+		expect(shape(readEntries(history.slice(6), places.slice(6), 3)) === "rewound 700|shell|last", `lines added after a rewind, with those before, read ${shape(readEntries(history.slice(6), places.slice(6), 3))}`);
+		expect(shape(readEntries(history.slice(1, 2), [100])) === "rewound 0|first", "the first message written anew does not take the one before with it");
 		const items = parseConversation([
 			user("こんにちは<system-reminder>x</system-reminder>"),
 			user([{ type: "text", text: "<command-name>/clear</command-name> <command-message>clear</command-message> <command-args></command-args>" }]),
@@ -4753,6 +4776,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await until("the sent text reaches the shell and is read back", () => [...shell.el.querySelectorAll(".conversation-assistant")].some((each) => each.textContent?.trim() === "composer-smoke"));
 			// (The echo may wrap in the middle of the word in a narrow pane.)
 			expect(composer.value === "" && shell.screenText().replaceAll("\n", "").includes("composer-smoke"), "the composer's text did not go to the terminal");
+			// A message taken back goes once the next one stands in its place, also when the two are read apart.
+			const bubbles = () => [...shell.el.querySelectorAll(".conversation-list .conversation-bubble")].map((each) => each.textContent);
+			shell.send(`${entry("r1", null, said("before"), "assistant")}\r${entry("r2", "r1", "taken-back")}\r`);
+			await until("the message is read", () => bubbles().at(-1) === "taken-back");
+			shell.send(`${entry("r3", "r1", "in-its-place")}\r`);
+			await until("the message in its place is read", () => bubbles().at(-1) === "in-its-place");
+			expect(!bubbles().includes("taken-back") && bubbles()[0] === "テストを流して", `after a rewind the messages are ${JSON.stringify(bubbles())}`);
 			// Text for the agent goes into the box while the conversation covers the terminal, which is out of Tab's reach.
 			const composed = shell.compose("メモ");
 			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");

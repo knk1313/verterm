@@ -68,7 +68,7 @@ interface Picture {
 	path: Promise<string | null>;
 }
 interface Block {
-	item: Exclude<ConversationItem, ResultItem>;
+	item: Exclude<ConversationItem, ResultItem | { kind: "rewound" }>;
 	result?: ResultItem;
 	/** What a "!" command printed; undefined while it runs. */
 	output?: string;
@@ -459,16 +459,25 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (item.kind === "tool") paintTool(block);
 	};
 
+	const takeOut = (block: Block) => {
+		const group = block.el?.closest<HTMLDetailsElement>(".conversation-tools");
+		block.el?.remove();
+		block.el = null;
+		if (group?.querySelector(".conversation-tool")) paintGroup(group);
+		else group?.remove();
+	};
 	/** Take the oldest ones out of the page once there are too many. */
 	const trim = () => {
-		while (blocks.length - first > limit) {
-			const block = blocks[first++]!;
-			const group = block.el?.closest<HTMLDetailsElement>(".conversation-tools");
-			block.el?.remove();
-			block.el = null;
-			if (group?.querySelector(".conversation-tool")) paintGroup(group);
-			else group?.remove();
-		}
+		while (blocks.length - first > limit) takeOut(blocks[first++]!);
+		older.hidden = first === 0;
+	};
+	/** The person took back their message that begins at byte `from`: it goes, with all that came after it. */
+	const rewind = (from: number) => {
+		const at = blocks.findIndex(({ item }) => "at" in item && item.at >= from);
+		if (at < 0) return;
+		for (const block of blocks.splice(at)) takeOut(block);
+		first = Math.min(first, blocks.length);
+		while (first > 0 && blocks.length - first < OLDER_STEP) showOlder();
 		older.hidden = first === 0;
 	};
 
@@ -531,9 +540,14 @@ export function createConversationView(host: ConversationHost): ConversationView
 			dropPending(pending.filter((each) => Date.now() - each.at > PENDING_MS && (!isCommand(each) || (back !== null && holds(back, each.text)))));
 		}
 		if (page.items.length === 0) return;
-		const before = blocks.length;
+		let before = blocks.length;
 		const answered: Block[] = [];
 		for (const item of page.items) {
+			if (item.kind === "rewound") {
+				rewind(item.from);
+				before = Math.min(before, blocks.length);
+				continue;
+			}
 			if (item.kind === "result") {
 				const call = calls.get(item.id);
 				if (!call) continue; // asked for before the part that was read
