@@ -23,15 +23,18 @@ export interface ImageRef {
 }
 
 export type ConversationItem =
-	| { kind: "user"; text: string; images?: ImageRef[] }
+	/** `at`: the byte its line begins at (also of a "!" command). */
+	| { kind: "user"; at: number; text: string; images?: ImageRef[] }
 	| { kind: "assistant"; text: string }
 	| { kind: "note"; text: string }
 	/** A command the person ran with "!", and what it printed (an entry of its own, once it is done). */
-	| { kind: "shell"; command: string }
+	| { kind: "shell"; at: number; command: string }
 	| { kind: "output"; text: string }
 	/** `edit`: the change as asked for; the result may bring the file's own patch, which wins. */
 	| { kind: "tool"; id: string; name: string; summary: string; input: string; edit?: { file: string; hunks: DiffHunk[] } }
-	| { kind: "result"; id: string; ok: boolean; text: string; hunks?: DiffHunk[] };
+	| { kind: "result"; id: string; ok: boolean; text: string; hunks?: DiffHunk[] }
+	/** The person took back their message that begins at byte `from`: it and all after it, up to here, are not part of the conversation. */
+	| { kind: "rewound"; from: number };
 
 /** One answer of GET /api/agent/conversation. */
 export interface ConversationPage {
@@ -50,6 +53,8 @@ export interface ConversationPage {
 
 type Fields = Record<string, unknown>;
 type Entry = Fields & { message?: { content?: unknown }; toolUseResult?: unknown };
+/** An item as read from one entry, whose place in the file is added after. */
+type ReadItem = Exclude<ConversationItem, { at: number }> | Omit<Extract<ConversationItem, { kind: "user" }>, "at"> | Omit<Extract<ConversationItem, { kind: "shell" }>, "at">;
 
 const fieldsOf = (value: unknown): Fields => (value && typeof value === "object" && !Array.isArray(value) ? (value as Fields) : {});
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
@@ -118,7 +123,7 @@ const NOISE = /<(system-reminder|local-command-stdout|local-command-stderr|local
 const ESCAPES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 /** The output of a "!" command, which has an entry of its own; null for any other text. */
-function outputItem(raw: string): ConversationItem | null {
+function outputItem(raw: string): ReadItem | null {
 	const [, out, err] = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>(?:\s*<bash-stderr>([\s\S]*)<\/bash-stderr>)?\s*$/.exec(raw) ?? [];
 	if (out === undefined) return null;
 	const text = [out, err ?? ""].map((part) => part.replace(ESCAPES, "").trimEnd()).filter(Boolean).join("\n");
@@ -126,7 +131,7 @@ function outputItem(raw: string): ConversationItem | null {
 }
 
 /** What the person sent, as they typed it; null when nothing of it is theirs. */
-function userItem(raw: string): ConversationItem | null {
+function userItem(raw: string): ReadItem | null {
 	const text = raw.replace(NOISE, "").replace(/<\/?pasted_content\b[^>]*>\n?/g, "").trim();
 	if (!text) return null;
 	if (/^\[Request interrupted by user[^\]]*\]$/.test(text)) return { kind: "note", text: "中断しました" };
@@ -170,14 +175,14 @@ export function imageOf(line: string, index: number): { type: string; data: stri
 	}
 }
 
-function itemsOf(raw: Entry, at: number): ConversationItem[] {
+function itemsOf(raw: Entry, at: number): ReadItem[] {
 	const entry = sentMeanwhile(raw);
 	// Subagents' lines, bookkeeping, and the summary a compaction leaves.
 	if (entry.isSidechain === true || entry.isMeta === true || entry.isCompactSummary === true || entry.isVisibleInTranscriptOnly === true) return [];
 	if (entry.type !== "user" && entry.type !== "assistant") return [];
 	const content = entry.message?.content;
 	const blocks = (typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : []).map(fieldsOf);
-	const items: ConversationItem[] = [];
+	const items: ReadItem[] = [];
 	if (entry.type === "assistant") {
 		for (const block of blocks) {
 			if (block.type === "text" && textOf(block.text).trim()) items.push({ kind: "assistant", text: textOf(block.text) });
@@ -210,13 +215,59 @@ function itemsOf(raw: Entry, at: number): ConversationItem[] {
 	return items;
 }
 
-/** The transcript's lines as items, oldest first. Lines that are not JSON (a broken one, one half written) are skipped. `starts`: the byte each line begins at. */
-export function parseConversation(lines: string[], starts: number[] = []): ConversationItem[] {
-	return lines.flatMap((line, index) => {
-		try {
-			return itemsOf(fieldsOf(JSON.parse(line)) as Entry, starts[index] ?? 0);
-		} catch {
-			return [];
-		}
-	});
+export interface ParsedConversation {
+	items: ConversationItem[];
+	/** Entries the person's messages follow that are not among the lines: before them, if anywhere. */
+	unknown: string[];
 }
+
+/**
+ * The transcript's lines as items, oldest first. Lines that are not JSON (a broken one, one half written) are
+ * skipped. `starts`: the byte each line begins at. The first `known` lines were read before: they give no items.
+ *
+ * The file is only ever added to. A message taken back (stopped before any reply and written anew, or the
+ * conversation rewound to before it) stays in it, and the next one names as its parent the entry before the one
+ * taken back: whatever the person sent after that parent is no longer part of the conversation.
+ */
+export function readEntries(lines: string[], starts: number[] = [], known = 0): ParsedConversation {
+	let items: ConversationItem[] = [];
+	const unknown: string[] = [];
+	/** The line of each entry, by its id. */
+	const places = new Map<string, number>();
+	/** The lines that hold something the person sent, without those taken back. */
+	let sent: number[] = [];
+	for (const [index, line] of lines.entries()) {
+		let entry: Entry;
+		let read: ReadItem[];
+		const at = starts[index] ?? 0;
+		try {
+			entry = fieldsOf(JSON.parse(line)) as Entry;
+			read = itemsOf(entry, at);
+		} catch {
+			continue;
+		}
+		const { parentUuid: parent } = entry;
+		// Only the person's own turn says so (a command of Claude Code's begins with a line of its own, a "meta" one).
+		// Results of calls made at once have an earlier parent too, and one of an old turn may come late.
+		if (entry.type === "user" && entry.isSidechain !== true && entry.isCompactSummary !== true && !read.some((item) => item.kind === "result" || item.kind === "note" || item.kind === "output")) {
+			const after = typeof parent === "string" ? places.get(parent) : parent === null ? -1 : undefined;
+			if (after === undefined && typeof parent === "string") unknown.push(parent);
+			const back = after === undefined ? undefined : sent.find((each) => each > after);
+			if (parent === null) {
+				// The first message of all, written anew: what was before these lines goes too.
+				sent = [];
+				items = (starts[0] ?? 0) > 0 ? [{ kind: "rewound", from: 0 }] : [];
+			} else if (back !== undefined) {
+				const from = starts[back] ?? 0;
+				sent = sent.filter((each) => each < back);
+				items = back < known ? [{ kind: "rewound", from }] : items.slice(0, items.findIndex((item) => "at" in item && item.at >= from));
+			}
+		}
+		if (typeof entry.uuid === "string") places.set(entry.uuid, index);
+		if (read.some((item) => item.kind === "user" || item.kind === "shell")) sent.push(index);
+		if (index >= known) items.push(...read.map((item) => (item.kind === "user" || item.kind === "shell" ? { ...item, at } : item)));
+	}
+	return { items, unknown };
+}
+
+export const parseConversation = (lines: string[], starts: number[] = []): ConversationItem[] => readEntries(lines, starts).items;
