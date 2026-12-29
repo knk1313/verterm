@@ -10,7 +10,10 @@ import { openRegular } from "./agent-transcript";
 
 /** At most this much is read at once: a long transcript starts this far from its end. */
 const MAX_READ_BYTES = 2 * 1024 * 1024;
-/** But for a single line longer than that: a message holds its images. */
+/**
+ * But for a single line longer than that: a message holds its images. Claude Code shrinks them before it
+ * records them (a line of 3 MB is among the longest seen), so this is far from reached.
+ */
 const MAX_LINE_BYTES = 32 * 1024 * 1024;
 /** With fewer items than this at its end, a transcript is read from further back: images may fill that part. */
 const MIN_ITEMS = 20;

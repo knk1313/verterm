@@ -10,7 +10,7 @@ import { h, iconButton, segments, textButton } from "./dom";
 import { createFindBar } from "./findbar";
 import { iconFor, icons } from "./icons";
 import { composing } from "./ime";
-import { toast } from "./overlay";
+import { showImage, toast } from "./overlay";
 import { decodePath } from "./paths";
 import { sanitizePaste } from "./terminal-input";
 import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
@@ -319,19 +319,12 @@ export function createConversationView(host: ConversationHost): ConversationView
 		group.querySelector("summary")!.textContent = `${rows.length}件の操作${running ? "（実行中）" : ""}${failed ? `・${failed}件失敗` : ""}`;
 	};
 
-	/** What the person sent, with its images as thumbnails: one opens to its full width when pressed. */
+	/** What the person sent, with its images as thumbnails: pressed, one opens over the app. */
 	const message = (text: string, urls: string[]): HTMLElement =>
 		h(
 			"div.conversation-user",
 			null,
-			urls.length > 0 && h("div.conversation-pictures", null, ...urls.map((src) => {
-				const picture = h("button.conversation-picture", { type: "button", title: "拡大・縮小", "aria-expanded": "false" }, h("img", { src, alt: "送った画像" }));
-				picture.addEventListener("click", () => {
-					picture.setAttribute("aria-expanded", String(picture.classList.toggle("open")));
-					setFollowing(atEnd());
-				});
-				return picture;
-			})),
+			urls.length > 0 && h("div.conversation-pictures", null, ...urls.map((src) => h("button.conversation-picture", { type: "button", title: "拡大", onClick: () => showImage(src, "送った画像") }, h("img", { src, alt: "送った画像" })))),
 			text && h("div.conversation-bubble", null, text),
 		);
 	let pending: { el: HTMLElement; at: number; urls: string[] }[] = [];
@@ -591,7 +584,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		});
 		const picture: Picture = {
 			url,
-			el: h("div.conversation-image", null, h("img", { src: url, alt: "貼り付けた画像" }), remove),
+			el: h("div.conversation-image", null, h("button.conversation-image-open", { type: "button", title: "拡大", onClick: () => showImage(url, "貼り付けた画像") }, h("img", { src: url, alt: "貼り付けた画像" })), remove),
 			path: api.saveImage(image).catch((error: unknown) => {
 				toast(error instanceof Error ? error.message : String(error), "error");
 				removePicture(picture);

@@ -4686,6 +4686,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(q(".conversation-shell-command")?.textContent === "git pull" && q(".conversation-shell > .conversation-io.output")?.textContent === "bang-smoke-output", "a ! command is not shown with its output");
 			const sentImage = await until("the image sent is drawn", () => q<HTMLImageElement>(".conversation-list .conversation-picture img"));
 			await until("the image is read from the transcript", () => sentImage.naturalWidth > 0);
+			sentImage.closest("button")!.click();
+			const large = await until("the image opens over the app", () => document.querySelector<HTMLImageElement>(".image-backdrop img"));
+			await until("the large image is drawn", () => large.naturalWidth > 0);
+			await shot("conversation-image-open");
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+			expect(!document.querySelector(".image-backdrop"), "Escape did not close the image");
+			q(".conversation-input")!.focus();
 			await shot("conversation");
 			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
 			expect(document.activeElement === composer, "the keyboard is not in the composer");
@@ -4722,7 +4729,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			pasteImage("image/png");
 			expect(shell.el.querySelectorAll(".conversation-image img").length === 2, "the pasted images are not shown");
 			await shot("conversation-images");
-			q<HTMLButtonElement>(".conversation-image button")!.click();
+			q<HTMLButtonElement>(".conversation-image .icon-btn")!.click();
 			expect(shell.el.querySelectorAll(".conversation-image").length === 1, "an image could not be taken out");
 			composer.value = "!ls";
 			q<HTMLButtonElement>(".conversation-send")!.click();

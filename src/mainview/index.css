@@ -768,6 +768,9 @@ button.tex-issue { color: var(--accent-text); }
 .toast.error { border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong)); color: var(--danger-text); }
 
 /* ── Settings ─────────────────────────────────────── */
+.image-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; box-sizing: border-box; padding: 48px; background: var(--backdrop); cursor: zoom-out; }
+.image-backdrop img { min-width: 0; min-height: 0; max-width: 100%; max-height: calc(100vh - 96px); border-radius: var(--radius-lg); box-shadow: var(--float); }
+.image-close { position: absolute; top: var(--space-4); right: var(--space-4); background: var(--surface-raised); color: var(--text); }
 .settings-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--backdrop); }
 .settings { container: settings / inline-size; width: min(800px, 94vw); height: min(580px, 88vh); display: flex; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
 .settings-nav { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-4) var(--space-3); background: var(--surface); }
@@ -924,8 +927,6 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-pictures { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); max-width: 85%; }
 .conversation-picture { width: 160px; height: 110px; padding: 0; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: var(--surface-raised); cursor: zoom-in; }
 .conversation-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.conversation-picture.open { width: 100%; height: auto; cursor: zoom-out; }
-.conversation-picture.open img { height: auto; }
 .conversation-bubble { max-width: 85%; padding: 9px 14px; border-radius: var(--radius-xl); background: var(--surface-raised); color: var(--text-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .conversation .markdown-body { max-width: none; margin: 0; padding: 0; font-size: 1em; line-height: inherit; }
 .conversation .markdown-body > :last-child { margin-bottom: 0; }
@@ -947,7 +948,8 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-shell { border: 1px solid var(--hairline); border-radius: var(--radius-lg); overflow: hidden; background: var(--code-bg); }
 .conversation-shell-head { display: flex; align-items: center; gap: var(--space-3); min-height: 34px; box-sizing: border-box; padding: var(--space-2) var(--space-4); background: var(--surface); color: var(--text-strong); font: var(--font-sm)/1.5 var(--mono); }
 .conversation-shell-command { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.conversation-shell .conversation-io { margin: 0; border-radius: 0; box-shadow: none; }
+/* Not wrapped: columns and long names stay whole, and it scrolls sideways. */
+.conversation-shell .conversation-io { margin: 0; border-radius: 0; box-shadow: none; white-space: pre; overflow-wrap: normal; }
 .conversation-edit { border: 1px solid var(--hairline); border-radius: var(--radius-lg); overflow: hidden; background: var(--code-bg); }
 .conversation-edit-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; height: 34px; padding: 0 var(--space-4); background: var(--surface); font-size: var(--font-sm); }
 .conversation-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 0; border: 0; background: transparent; color: var(--text); font: var(--font-sm) var(--mono); cursor: pointer; }
@@ -968,7 +970,8 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation-images { display: flex; gap: var(--space-3); margin-bottom: var(--space-3); overflow-x: auto; }
 .conversation-images[hidden] { display: none; }
 .conversation-image { position: relative; flex: none; width: 72px; height: 72px; overflow: hidden; border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--hairline); }
-.conversation-image img { width: 100%; height: 100%; object-fit: cover; }
+.conversation-image-open { width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.conversation-image img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .conversation-image .icon-btn { position: absolute; top: 2px; right: 2px; background: var(--surface-raised); color: var(--text); }
 .conversation-composer { display: flex; align-items: flex-end; gap: var(--space-2); padding: 6px 6px 6px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--surface); }
 .conversation-composer:focus-within { border-color: var(--field-focus); }
