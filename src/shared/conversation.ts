@@ -117,11 +117,22 @@ const NOISE = /<(system-reminder|local-command-stdout|local-command-stderr|local
 /** Terminal colours and the like: the output is shown as plain text. */
 const ESCAPES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
+/**
+ * What a "!" command printed, as it was before Claude Code recorded it between its tags: "<", ">" and "&" are written
+ * as entities there; in the beginning kept of a long output, a backslash stands inside each angle bracket, with a note that says so.
+ */
+function printed(recorded: string): string {
+	const long = /^\s*<persisted-output>\n?([\s\S]*?)\n?<\/persisted-output>\s*$/.exec(recorded)?.[1];
+	if (long === undefined) return recorded.replace(/&(lt|gt|amp);/g, (_, name: string) => (name === "lt" ? "<" : name === "gt" ? ">" : "&"));
+	const plain = long.replace(/\n?The backslash after each opening angle bracket [^\n]*$/, "");
+	return plain === long ? long : plain.replace(/<\\/g, "<").replace(/\\>/g, ">");
+}
+
 /** The output of a "!" command, which has an entry of its own; null for any other text. */
 function outputItem(raw: string): ConversationItem | null {
 	const [, out, err] = /^\s*<bash-stdout>([\s\S]*?)<\/bash-stdout>(?:\s*<bash-stderr>([\s\S]*)<\/bash-stderr>)?\s*$/.exec(raw) ?? [];
 	if (out === undefined) return null;
-	const text = [out, err ?? ""].map((part) => part.replace(ESCAPES, "").trimEnd()).filter(Boolean).join("\n");
+	const text = [out, err ?? ""].map((part) => printed(part).replace(ESCAPES, "").trimEnd()).filter(Boolean).join("\n");
 	return { kind: "output", text: text ? cut(text) : "（出力なし）" };
 }
 

@@ -4651,7 +4651,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "e", content: "ok" }] }, toolUseResult: { structuredPatch: [{ oldStart: 3, newStart: 3, lines: ["-a", "+b"] }] } }),
 			line({ type: "system", content: "noise" }),
 			user("<bash-input>git pull</bash-input>"),
-			user("<bash-stdout>\x1b[32mUpdated\x1b[0m\n</bash-stdout><bash-stderr>warned</bash-stderr>"),
+			user("<bash-stdout>\x1b[32mUpdated\x1b[0m &lt;b&gt; &amp;lt;\n</bash-stdout><bash-stderr>warned</bash-stderr>"),
+			user("<bash-stdout><persisted-output>\nOutput too large\n\nPreview:\n<\\b\\> &lt;\n...\nThe backslash after each opening angle bracket and before each closing one in this preview was added by Claude Code; it is not in the output.\n</persisted-output></bash-stdout><bash-stderr></bash-stderr>"),
 			user("<bash-stdout></bash-stdout><bash-stderr></bash-stderr>"),
 			user("<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"),
 			user([{ type: "text", text: "[Image #1] これ" }, { type: "image" }]),
@@ -4661,14 +4662,14 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: "task" } }),
 		]);
 		const kinds = items.map((item) => item.kind).join(" ");
-		expect(kinds === "user user assistant tool result result shell output output shell output user user user", `parsed as ${kinds}`);
+		expect(kinds === "user user assistant tool result result shell output output output shell output user user user", `parsed as ${kinds}`);
 		const [hello, command, , write, failed, patched] = items;
 		expect(hello?.kind === "user" && hello.text === "こんにちは" && command?.kind === "user" && command.text === "/clear", `the person's words: ${JSON.stringify([hello, command])}`);
 		expect(write?.kind === "tool" && write.summary === "b.md" && write.edit?.hunks[0]?.lines.join() === "+one,+two", `a Write: ${JSON.stringify(write)}`);
 		expect(failed?.kind === "result" && !failed.ok && failed.text.length < 21_000, "a long failed result was not marked and cut");
 		expect(patched?.kind === "result" && patched.hunks?.[0]?.oldStart === 3, `structuredPatch: ${JSON.stringify(patched)}`);
 		const texts = items.slice(6).map((item) => ("text" in item ? item.text : "command" in item ? item.command : ""));
-		expect(texts.join("|") === "git pull|Updated\nwarned|（出力なし）|ls|a.txt|これ||途中で", `"!" commands and images: ${JSON.stringify(texts)}`);
+		expect(texts.join("|") === "git pull|Updated <b> &lt;\nwarned|Output too large\n\nPreview:\n<b> &lt;\n...|（出力なし）|ls|a.txt|これ||途中で", `"!" commands and images: ${JSON.stringify(texts)}`);
 		// The hook script is POSIX only (see src/bun/agent-hooks.ts).
 		if (isWindows) return "parser only on Windows (the agent hook is a shell script)";
 
