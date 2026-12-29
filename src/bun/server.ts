@@ -37,7 +37,7 @@ import { enableClaudeLimits, usageReport } from "./usage";
 import { readBeat, type PageBeat } from "../shared/watchdog";
 import { capScrollback, isScrollbackId, scrollbackEnabled, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
-import { MAX_IMAGE_BYTES, removeLeftoverImages, savePastedImage } from "./pasted-images";
+import { readImageBody, removeLeftoverImages, savePastedImage } from "./pasted-images";
 import type { PetMirror } from "./pets";
 import type { ControlHub } from "./control";
 import { PANE_ID } from "../shared/control";
@@ -340,10 +340,8 @@ export function startServer(options: ServerOptions) {
 			case "/api/agent/image": {
 				// The page sends bytes and is told the path: it never names a file.
 				if (!isPost) return fail(405, "method not allowed");
-				const tooLarge = "画像が大きすぎます（32 MB まで）";
-				if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) return fail(413, tooLarge);
-				const bytes = new Uint8Array(await request.arrayBuffer());
-				if (bytes.length > MAX_IMAGE_BYTES) return fail(413, tooLarge);
+				const bytes = await readImageBody(request.body);
+				if (!bytes) return fail(413, "画像が大きすぎます（32 MB まで）");
 				const path = await savePastedImage(bytes);
 				return path ? json({ path }) : fail(400, "貼り付けられる画像は PNG、JPEG、GIF、WebP です");
 			}

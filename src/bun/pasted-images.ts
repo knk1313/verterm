@@ -44,6 +44,18 @@ export function removeLeftoverImages(): void {
 	}
 }
 
+/** A request's body, or null as soon as it is larger than an image may be. */
+export async function readImageBody(body: Request["body"]): Promise<Uint8Array | null> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for await (const chunk of body ?? []) {
+		size += chunk.length;
+		if (size > MAX_IMAGE_BYTES) return null;
+		chunks.push(chunk);
+	}
+	return Buffer.concat(chunks);
+}
+
 /** Save an image and return its path; null if it is not one Claude Code takes. */
 export async function savePastedImage(bytes: Uint8Array): Promise<string | null> {
 	const extension = extensionOf(bytes);

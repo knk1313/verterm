@@ -3511,16 +3511,23 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			closeFront();
 		} else {
 			let verifiedCommitDiff = false;
-			for (const commit of history.commits) {
-				const touched = await files.gitCommitFiles(commit.hash);
-				const pick = touched.find((file) => /\.(md|py|txt|ts|js|json|svg)$/i.test(file.path));
-				if (!pick) continue;
-				const openedCommit = workspaces.openCommitDiff(first, commit.hash, commit.shortHash, pick.path);
-				await withTimeout(openedCommit.loaded, 20_000, "commit diff");
-				expect(openedCommit.view.el.querySelectorAll(".diff-row").length > 0, `commit diff for ${commit.shortHash}:${pick.path} had no rows`);
-				closeFront();
-				verifiedCommitDiff = true;
-				break;
+			let skipped = 0;
+			// Page by page: samples/ changes seldom, and its last commit may be further back than one page.
+			for (let page = history; !verifiedCommitDiff; ) {
+				for (const commit of page.commits) {
+					const touched = await files.gitCommitFiles(commit.hash);
+					const pick = touched.find((file) => /\.(md|py|txt|ts|js|json|svg)$/i.test(file.path));
+					if (!pick) continue;
+					const openedCommit = workspaces.openCommitDiff(first, commit.hash, commit.shortHash, pick.path);
+					await withTimeout(openedCommit.loaded, 20_000, "commit diff");
+					expect(openedCommit.view.el.querySelectorAll(".diff-row").length > 0, `commit diff for ${commit.shortHash}:${pick.path} had no rows`);
+					closeFront();
+					verifiedCommitDiff = true;
+					break;
+				}
+				if (!page.hasMore) break;
+				skipped += page.commits.length;
+				page = await files.gitLog(200, skipped);
 			}
 			expect(verifiedCommitDiff, "could not find any commit touching a text file in samples/ to verify commit diff");
 		}
