@@ -718,7 +718,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			dropPending(commands);
 			drawWork();
 			const held = disposed || !shown || !text ? null : host.agentBox();
-			// Only the very same text (a long one is named, not shown): anything else there was typed by the person.
+			// Only the same text (a long one is named, not shown; after a command, a suggestion may follow): anything else there was typed by the person.
 			const named = held !== null && text.includes("\n") && /^\[Pastedtext#\d+\+\d+lines\]$/.test(held.replace(/\s/g, ""));
 			if (held === null || (!named && !holds(held, text))) return;
 			host.send("\x15".repeat(2 * held.split("\n").length)); // Ctrl+U: a line, and the line end (or the "!") before it
