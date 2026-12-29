@@ -31,7 +31,7 @@ import { PTY_RESIZE_MS, type TerminalTab, writeKeepingView } from "./terminal";
 import { glyphX } from "./terminal-glyphs";
 import { resizeWithCursorRepair } from "./terminal-render";
 import { attachMouseButtonReporting, attachMouseWheelReporting } from "./terminal-mouse";
-import { fixWideSpacing, layoutComposition } from "./terminal-input";
+import { fixWideSpacing, layoutComposition, selectedText } from "./terminal-input";
 import type { MarkdownTab } from "./viewers/markdown";
 import { findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
@@ -2117,6 +2117,46 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(layout.activeView?.kind === "browser" && layout.tabCount === tabsBefore + 1 && layout.paneCount === before, "the browser button did not open a browser tab in its pane");
 		closeFront();
 		return `moved ${pdf.title} into its own split and back before ${markdown.title}, by command and by dragging; drags released outside the window (tab, resizer, lost focus) dropped nothing; ${layout.paneCount} panes`;
+	});
+
+	await check("copy-wrapped", async () => {
+		// A line the terminal wrapped at its edge is copied as one line; the program's own line breaks stay.
+		const host = document.createElement("div");
+		Object.assign(host.style, { position: "fixed", left: "0", top: "0", width: "400px", height: "240px" });
+		document.body.append(host);
+		// A WASM instance of its own, as the app's terminals have: what a freed terminal leaves in a shared one shows up in the next (0.4.0).
+		const testTerm = new Terminal({ cols: 10, rows: 8, scrollback: 1_000_000, ghostty: await Ghostty.load() });
+		try {
+			testTerm.open(host);
+			const copied = (text: string, rows: number, from = 0) => {
+				testTerm.write(new TextEncoder().encode(`\x1b[2J\x1b[H${text}`));
+				const top = testTerm.getScrollbackLength();
+				const selection = (testTerm as unknown as { selectionManager: { selectionStart: object; selectionEnd: object } }).selectionManager;
+				selection.selectionStart = { col: from, absoluteRow: top };
+				selection.selectionEnd = { col: 9, absoluteRow: top + rows - 1 };
+				return selectedText(testTerm);
+			};
+			// [printed, how many rows it takes, copied]
+			const cases: [string, number, string][] = [
+				["https://example.com/abc", 3, "https://example.com/abc"],
+				["one\r\ntwo", 2, "one\ntwo"],
+				["0123456789\r\nnext", 2, "0123456789\nnext"], // fills the row, but does not wrap
+				["git commit -m x", 2, "git commit -m x"],
+				["ls -a -l  | wc", 2, "ls -a -l  | wc"], // the spaces are at the edge
+				["あいうえお かき\r\n終", 3, "あいうえお かき\n終"],
+				["123456789あ x", 2, "123456789あ x"], // the wide character does not fit in the last cell
+			];
+			for (const [printed, rows, expected] of cases) {
+				const got = copied(printed, rows);
+				expect(got === expected, `${JSON.stringify(printed)} was copied as ${JSON.stringify(got)}`);
+			}
+			const part = copied("ls        -l", 2, 8);
+			expect(part === "  -l", `from the middle of the spaces at the edge, ${JSON.stringify(part)} was copied`);
+		} finally {
+			testTerm.dispose();
+			host.remove();
+		}
+		return "a wrapped line is copied as one (spaces at the edge and wide characters kept), and line breaks stay";
 	});
 
 	await check("terminal-find-fallback", async () => {

@@ -7,7 +7,7 @@
 // <textarea>, park it on the terminal cursor, and reveal it while composing,
 // so both the pending text and the candidate window appear at the cursor.
 
-import type { Terminal } from "ghostty-web";
+import type { GhosttyTerminal, Terminal } from "ghostty-web";
 import { glyphX, rendererMetrics } from "./terminal-glyphs";
 import { copyText } from "./overlay";
 
@@ -98,7 +98,7 @@ export interface TerminalInput {
 	setFocused(focused: boolean): void;
 	setCursorBlink(enabled: boolean): void;
 	dispose(): void;
-	/** ghostty-web's own copy-on-select goes through fixWideSpacing (private API; for tests). */
+	/** ghostty-web's own copy-on-select goes through selectedText (private API; for tests). */
 	copyHooked: boolean;
 }
 
@@ -118,6 +118,50 @@ const graphemes = (text: string): string[] => (segmenter ? Array.from(segmenter.
  * character restores the text (a real space after it shows up as two).
  */
 export const fixWideSpacing = (text: string) => text.replace(WIDE_THEN_SPACE, "$1");
+
+/** ghostty-web 0.4.0's private fields the selection is read through, each possibly missing in another version. */
+interface SelectionInternals {
+	selectionManager?: { selectionStart?: CellPlace | null; selectionEnd?: CellPlace | null };
+	wasmTerm?: Partial<Pick<GhosttyTerminal, "getLine" | "getScrollbackLine" | "getScrollbackLength" | "isRowWrapped">>;
+}
+/** A cell of the buffer: row 0 is the oldest line of the scrollback. */
+interface CellPlace {
+	col: number;
+	absoluteRow: number;
+}
+
+/**
+ * The terminal's selection as text to copy. ghostty-web ends every row with a
+ * line break, also where a long line only wrapped at the right edge, so a URL
+ * or a command shown on two rows was copied broken in two. Rows that carry on
+ * the row above are joined to it, with the spaces at the edge, which
+ * ghostty-web trims off each row.
+ * Only for what is on the live screen (the last `rows` lines): ghostty-web
+ * does not say which rows of the scrollback wrapped, so those keep their breaks.
+ * On Windows it is ConPTY that says whether a row wrapped; that is not tried yet.
+ */
+export function selectedText(term: Terminal): string {
+	const rows = term.getSelection().split("\n").map(fixWideSpacing);
+	const { selectionManager: selection, wasmTerm: screen } = term as unknown as SelectionInternals;
+	const ends = [selection?.selectionStart, selection?.selectionEnd];
+	if (!ends[0] || !ends[1] || !screen?.isRowWrapped || !screen.getLine || !screen.getScrollbackLine || !screen.getScrollbackLength) return rows.join("\n");
+	const begin = ends[0].absoluteRow < ends[1].absoluteRow ? ends[0] : ends[1];
+	const first = begin.absoluteRow;
+	if (rows.length !== Math.max(ends[0].absoluteRow, ends[1].absoluteRow) - first + 1) return rows.join("\n"); // a row was left out: which is which is not known
+	const scrollback = screen.getScrollbackLength();
+	return rows.reduce((text, row, index) => {
+		const y = first + index - scrollback;
+		if (y < 0 || !screen.isRowWrapped!(y)) return `${text}\n${row}`;
+		const above = (y > 0 ? screen.getLine!(y - 1) : screen.getScrollbackLine!(scrollback - 1)) ?? [];
+		let edge = above.length;
+		// A wide character that did not fit in the last cell left it empty.
+		if (above[edge - 1]?.codepoint === 0) edge--;
+		const left = index === 1 ? begin.col : 0; // the first row is selected from here on
+		let spaces = 0;
+		while (edge - 1 - spaces >= left && above[edge - 1 - spaces]?.codepoint === 32) spaces++;
+		return text + " ".repeat(spaces) + row;
+	});
+}
 
 /**
  * Lay a composition out on the cell grid from the cursor column, wrapping at
@@ -456,7 +500,7 @@ export function attachTerminalInput(
 	// input; what the user means is the text selected on the canvas.
 	const onCopy = (event: ClipboardEvent) => {
 		if (!term.hasSelection()) return;
-		event.clipboardData?.setData("text/plain", fixWideSpacing(term.getSelection()));
+		event.clipboardData?.setData("text/plain", selectedText(term));
 		event.preventDefault();
 	};
 	// ghostty-web also copies by itself when a selection is finished; give
@@ -471,8 +515,8 @@ export function attachTerminalInput(
 	// character under it: clicking into the terminal replaced what was on the clipboard, such
 	// as a screenshot about to be pasted. Only a real selection (more than one cell) is copied.
 	if (selection && copyToClipboard)
-		selection.copyToClipboard = (text) => {
-			if (term.hasSelection()) return copyText(fixWideSpacing(text));
+		selection.copyToClipboard = () => {
+			if (term.hasSelection()) return copyText(selectedText(term));
 		};
 	// A blinking cursor in a terminal you are not typing into is just noise.
 	const onFocusChange = () => term.renderer?.setCursorBlink(paneFocused && inputFocused && cursorBlink);
