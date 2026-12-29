@@ -21,7 +21,7 @@ import type {
 	SmokeReport,
 	LayoutState,
 } from "../shared/config";
-import { Conversations, readConversation } from "./agent-conversation";
+import { Conversations, readConversation, readConversationImage } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
 import { defaultShell, expectedBackend } from "./pty";
@@ -37,6 +37,7 @@ import { enableClaudeLimits, usageReport } from "./usage";
 import { readBeat, type PageBeat } from "../shared/watchdog";
 import { capScrollback, isScrollbackId, scrollbackEnabled, type ScrollbackStore } from "./scrollback";
 import { terminalSocketData, terminalSocketHandler, type TerminalSocketData } from "./terminals";
+import { MAX_IMAGE_BYTES, removeLeftoverImages, savePastedImage } from "./pasted-images";
 import type { PetMirror } from "./pets";
 import type { ControlHub } from "./control";
 import { PANE_ID } from "../shared/control";
@@ -179,6 +180,7 @@ export function startServer(options: ServerOptions) {
 	// Ask the login shell for $CODEX_HOME now (once, cached), so the settings'
 	// hook buttons need not wait for it. Never in a smoke or demo run.
 	if (!options.smoke && !options.demo) void codexHome().catch(() => {});
+	removeLeftoverImages();
 	const roots = new RootRegistry();
 	const firstRoot = roots.add(options.root);
 	// Each folder's own layout and commands (smoke runs: the user's own files and approvals stay in memory).
@@ -321,6 +323,29 @@ export function startServer(options: ServerOptions) {
 				if (!PANE_ID.test(pane)) return fail(400, "bad pane");
 				const after = Number(query.get("after") ?? 0);
 				return json(await readConversation(conversations.path(pane), Number.isSafeInteger(after) && after > 0 ? after : 0, query.get("session")));
+			}
+
+			case "/api/agent/conversation-image": {
+				const pane = query.get("pane") ?? "";
+				const at = Number(query.get("at"));
+				const index = Number(query.get("index"));
+				if (!PANE_ID.test(pane) || !Number.isSafeInteger(at) || at < 0 || !Number.isSafeInteger(index) || index < 0) return fail(400, "bad request");
+				const image = await readConversationImage(conversations.path(pane), query.get("session"), at, index);
+				if (!image) return fail(404, "not found");
+				return new Response(new Uint8Array(image.bytes), {
+					headers: { "content-type": image.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" },
+				});
+			}
+
+			case "/api/agent/image": {
+				// The page sends bytes and is told the path: it never names a file.
+				if (!isPost) return fail(405, "method not allowed");
+				const tooLarge = "画像が大きすぎます（32 MB まで）";
+				if (Number(request.headers.get("content-length")) > MAX_IMAGE_BYTES) return fail(413, tooLarge);
+				const bytes = new Uint8Array(await request.arrayBuffer());
+				if (bytes.length > MAX_IMAGE_BYTES) return fail(413, tooLarge);
+				const path = await savePastedImage(bytes);
+				return path ? json({ path }) : fail(400, "貼り付けられる画像は PNG、JPEG、GIF、WebP です");
 			}
 
 			case "/api/git/status": {

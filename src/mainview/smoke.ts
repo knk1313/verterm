@@ -4611,14 +4611,25 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			user([{ type: "tool_result", tool_use_id: "w", content: [{ type: "text", text: "y".repeat(30_000) }], is_error: true }]),
 			line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "e", content: "ok" }] }, toolUseResult: { structuredPatch: [{ oldStart: 3, newStart: 3, lines: ["-a", "+b"] }] } }),
 			line({ type: "system", content: "noise" }),
+			user("<bash-input>git pull</bash-input>"),
+			user("<bash-stdout>\x1b[32mUpdated\x1b[0m\n</bash-stdout><bash-stderr>warned</bash-stderr>"),
+			user("<bash-stdout></bash-stdout><bash-stderr></bash-stderr>"),
+			user("<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>"),
+			user([{ type: "text", text: "[Image #1] これ" }, { type: "image" }]),
+			user([{ type: "image" }]),
+			line({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "human" }, prompt: "途中で" } }),
+			line({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", origin: { kind: "peer" }, isMeta: true, prompt: "agent" } }),
+			line({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: "task" } }),
 		]);
 		const kinds = items.map((item) => item.kind).join(" ");
-		expect(kinds === "user user assistant tool result result", `parsed as ${kinds}`);
+		expect(kinds === "user user assistant tool result result shell output output shell output user user user", `parsed as ${kinds}`);
 		const [hello, command, , write, failed, patched] = items;
 		expect(hello?.kind === "user" && hello.text === "こんにちは" && command?.kind === "user" && command.text === "/clear", `the person's words: ${JSON.stringify([hello, command])}`);
 		expect(write?.kind === "tool" && write.summary === "b.md" && write.edit?.hunks[0]?.lines.join() === "+one,+two", `a Write: ${JSON.stringify(write)}`);
 		expect(failed?.kind === "result" && !failed.ok && failed.text.length < 21_000, "a long failed result was not marked and cut");
 		expect(patched?.kind === "result" && patched.hunks?.[0]?.oldStart === 3, `structuredPatch: ${JSON.stringify(patched)}`);
+		const texts = items.slice(6).map((item) => ("text" in item ? item.text : "command" in item ? item.command : ""));
+		expect(texts.join("|") === "git pull|Updated\nwarned|（出力なし）|ls|a.txt|これ||途中で", `"!" commands and images: ${JSON.stringify(texts)}`);
 		// The hook script is POSIX only (see src/bun/agent-hooks.ts).
 		if (isWindows) return "parser only on Windows (the agent hook is a shell script)";
 
@@ -4672,6 +4683,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			bash.open = false;
 			const edit = q(".conversation-edit");
 			expect(edit?.querySelector(".conversation-added")?.textContent === "+1" && edit.querySelector(".diff-row.add .diff-num:nth-child(2)")?.textContent === "7" && edit.querySelector(".diff-row.del .hljs-keyword"), `the edit is not a highlighted diff: ${edit?.innerHTML.slice(0, 300)}`);
+			expect(q(".conversation-shell-command")?.textContent === "git pull" && q(".conversation-shell > .conversation-io.output")?.textContent === "bang-smoke-output", "a ! command is not shown with its output");
+			const sentImage = await until("the image sent is drawn", () => q<HTMLImageElement>(".conversation-list .conversation-picture img"));
+			await until("the image is read from the transcript", () => sentImage.naturalWidth > 0);
 			await shot("conversation");
 			const composer = q<HTMLTextAreaElement>(".conversation-input")!;
 			expect(document.activeElement === composer, "the keyboard is not in the composer");
@@ -4689,9 +4703,39 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const composed = shell.compose("メモ");
 			expect(composed && q<HTMLTextAreaElement>(".conversation-input")!.value === "メモ" && q(".terminal-host")?.inert, "text meant for the agent did not go into the composer");
 			composer.value = "";
-			// A permission request: a card, and nothing is typed for the person.
 			shell.send("\x04");
 			await until("the switch goes with the agent", () => q(".conversation-switch")?.hidden === true && q(".conversation")?.hidden, 12_000);
+			// Images: a stand-in names one when its path is pasted, as Claude Code does, and tells what came by each Enter.
+			shell.send(`${report("done", "$VERTERM_SMOKE_TRANSCRIPTS/live.jsonl")}; stty -icanon -echo; perl -e '$|=1; while (sysread(STDIN, $b, 4096)) { $all .= $b; print "[Image #", ++$n, "]" if $b =~ /image-\\d+\\.png/; if ($b =~ /[\\r\\n]/) { print "GOT:", ($all =~ /^see this.*image-\\d+\\.png\\s*$/s ? "both" : "other"), "\\n"; $all = "" } }'\r`);
+			await until("the switch appears again", () => q(".conversation-switch")?.hidden === false && shell.status?.process);
+			shell.toggleConversation?.();
+			await until("the conversation is shown again", () => !q(".conversation")?.hidden);
+			const canvas = h("canvas", { width: "80", height: "60" });
+			canvas.getContext("2d")!.fillRect(10, 10, 40, 30);
+			const picture = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+			const pasteImage = (type: string) => {
+				const clipboardData = new DataTransfer();
+				clipboardData.items.add(new File([picture!], "image.png", { type }));
+				composer.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+			};
+			pasteImage("image/png");
+			pasteImage("image/png");
+			expect(shell.el.querySelectorAll(".conversation-image img").length === 2, "the pasted images are not shown");
+			await shot("conversation-images");
+			q<HTMLButtonElement>(".conversation-image button")!.click();
+			expect(shell.el.querySelectorAll(".conversation-image").length === 1, "an image could not be taken out");
+			composer.value = "!ls";
+			q<HTMLButtonElement>(".conversation-send")!.click();
+			expect(composer.value === "!ls" && q(".conversation-image"), "a ! command was sent with an image");
+			composer.value = "see this";
+			q<HTMLButtonElement>(".conversation-send")!.click();
+			await until("the message shows at once", () => q(".conversation-pending .conversation-bubble")?.textContent === "see this" && q(".conversation-pending .conversation-picture img"));
+			await until("the words and the image arrive before the Enter", () => shell.screenText().includes("GOT:both"));
+			expect(composer.value === "" && q(".conversation-images")?.hidden, "the box still holds what was sent");
+			shell.send("\x03");
+			await until("the switch goes with the stand-in", () => q(".conversation-switch")?.hidden === true, 12_000);
+			shell.send("stty sane\r");
+			// A permission request: a card, and nothing is typed for the person.
 			// With the setting on it comes by itself, and leaves the keyboard where the person has it.
 			const elsewhere = document.getElementById("btn-settings")!;
 			elsewhere.focus();
