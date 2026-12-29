@@ -455,7 +455,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 	};
 
 	const clear = () => {
-		dropPending(pending);
+		// What was sent stays: the first message after /clear is waiting for the new session's transcript.
 		blocks = [];
 		calls = new Map();
 		first = 0;
