@@ -16,7 +16,10 @@ function createPanel(view: EditorView): Panel {
 	let timer = 0;
 	const commit = (change: Partial<{ search: string; replace: string; caseSensitive: boolean; regexp: boolean }>) => {
 		const { search: text, replace, caseSensitive, regexp } = query;
-		const next = new SearchQuery({ search: text, replace, caseSensitive, regexp, ...change });
+		const spec = { search: text, replace, caseSensitive, regexp, ...change };
+		// As typed, unless it is a regular expression: CodeMirror otherwise reads \n, \r and \t as the
+		// characters they stand for, and "\textbf" or "\ref" (TeX) found nothing.
+		const next = new SearchQuery({ ...spec, literal: !spec.regexp });
 		if (!next.eq(query)) view.dispatch({ effects: setSearchQuery.of(next) });
 	};
 	const field = (label: string, key: "search" | "replace", onEnter: (event: KeyboardEvent) => void) => {
@@ -87,4 +90,4 @@ function createPanel(view: EditorView): Panel {
 	};
 }
 
-export const editorSearch = search({ top: true, createPanel });
+export const editorSearch = search({ top: true, literal: true, createPanel });

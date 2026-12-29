@@ -2407,6 +2407,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		bar.querySelectorAll<HTMLButtonElement>(".btn")[1]!.click();
 		await counted("0 件");
 		expect(view.el.querySelector(".cm-content")?.textContent?.includes("was saved by the editor"), "replacing did not change the text");
+		// A backslash is what it says ("\textbf" is no tab and "extbf"), in both boxes.
+		typeInto(findBox!, "saved");
+		typeInto(replaceBox!, "\\textbf");
+		bar.querySelectorAll<HTMLButtonElement>(".btn")[1]!.click();
+		await until("a backslash is put in as typed", () => view.el.querySelector(".cm-content")?.textContent?.includes("was \\textbf by the editor"), 3000);
+		typeInto(findBox!, "\\textbf");
+		await counted("1 件");
 		findBox!.focus();
 		findBox!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }));
 		await until("Esc closes the find bar", () => !view.el.querySelector(".editor-find"));
