@@ -47,7 +47,10 @@ const PUT_BACK_MS = 600;
 const SWALLOWED_MS = 300;
 /** Claude Code reads a pasted image before it names it in its prompt: 0.1 s, 0.8 s for one of 10 MB. */
 const ATTACH_MS = 8000;
-/** A message sent is shown at once, until the transcript has it. One taken back (Esc) never gets there: gone after this, once the agent rests. */
+/**
+ * A message sent is shown at once, until the transcript has it. One taken back (Esc) never gets there: gone after this, once
+ * the agent rests. Not a "!" command: it gets there only when it is done, and may run for minutes.
+ */
 const PENDING_MS = 5000;
 
 const VIEWS = [
@@ -85,7 +88,7 @@ export interface ConversationHost {
 	screenText(): string;
 	/** Whether Claude Code shows its box to type in, or a question, there. */
 	agentScreen(): AgentScreen;
-	/** What its box holds there; null while there is none. */
+	/** What its box holds there, a shell command with its "!"; null while there is none. */
 	agentBox(): string | null;
 	connected(): boolean;
 	/** Whether a conversation comes to the front by itself (the setting). */
@@ -368,8 +371,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 		text: string;
 	}
 	let pending: Pending[] = [];
+	const isCommand = ({ text }: { text: string }) => text.startsWith("!");
 	/** Compared without spaces and the images' names, and by their beginning: Claude Code may wrap a long paste. */
 	const plain = (text: string) => text.replace(/\[Image #\d+\]|\s/g, "");
+	/** Claude Code's box holds this text. After a command it may suggest the rest of an earlier one, which looks the same as typed. */
+	const holds = (box: string, text: string) => (isCommand({ text }) ? plain(box).startsWith(plain(text)) : plain(box) === plain(text));
 	/** The transcript has the message: not just any, as one typed in the terminal may come first. */
 	const arrived = ({ text, urls }: Pending, item: ConversationItem) =>
 		item.kind === "shell" ? text.startsWith("!") && plain(text.slice(1)) === plain(item.command)
@@ -515,10 +521,15 @@ export function createConversationView(host: ConversationHost): ConversationView
 		cursor = page.cursor;
 		if (page.truncated) cutNote.hidden = false;
 		for (const item of page.items) {
-			const sent = pending.find((each) => arrived(each, item));
-			if (sent) dropPending([sent]);
+			const sent = pending.findIndex((each) => arrived(each, item));
+			// A command sent before it is not to come any more: it was stopped in the terminal.
+			if (sent >= 0) dropPending(pending.filter((each, index) => index === sent || (index < sent && isCommand(each))));
 		}
-		if (status?.agentState?.state !== "running") dropPending(pending.filter(({ at }) => Date.now() - at > PENDING_MS));
+		if (status?.agentState?.state !== "running") {
+			// Stopped in the terminal, a command is back in Claude Code's box.
+			const back = pending.some(isCommand) ? host.agentBox() : null;
+			dropPending(pending.filter((each) => Date.now() - each.at > PENDING_MS && (!isCommand(each) || (back !== null && holds(back, each.text)))));
+		}
 		if (page.items.length === 0) return;
 		const before = blocks.length;
 		const answered: Block[] = [];
@@ -700,13 +711,17 @@ export function createConversationView(host: ConversationHost): ConversationView
 		// Pressed again (or held): Claude Code takes a second Esc as "empty the box".
 		if (Date.now() - stoppedAt < PUT_BACK_MS) return;
 		stoppedAt = Date.now();
+		// With the agent at rest, what is stopped is a command of its own: it never gets into the transcript now.
+		const commands = status?.agentState?.state === "running" ? [] : pending.filter(isCommand);
 		host.send("\x1b");
 		stopped = new Promise((resolve) => setTimeout(resolve, PUT_BACK_MS)).then(() => {
+			dropPending(commands);
+			drawWork();
 			const held = disposed || !shown || !text ? null : host.agentBox();
-			// Only the very same text (a long one is named, not shown): anything else there was typed by the person.
+			// Only the same text (a long one is named, not shown; after a command, a suggestion may follow): anything else there was typed by the person.
 			const named = held !== null && text.includes("\n") && /^\[Pastedtext#\d+\+\d+lines\]$/.test(held.replace(/\s/g, ""));
-			if (held === null || (!named && plain(held) !== plain(text))) return;
-			host.send("\x15".repeat(2 * held.split("\n").length)); // Ctrl+U: a line, and the line end before it
+			if (held === null || (!named && !holds(held, text))) return;
+			host.send("\x15".repeat(2 * held.split("\n").length)); // Ctrl+U: a line, and the line end (or the "!") before it
 			composer.value = composer.value ? `${text}\n${composer.value}` : text;
 			resize();
 		});
@@ -766,7 +781,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 			toast("ターミナルで開いている画面を閉じると、送れます");
 			return visitMenu();
 		}
-		const left = takenBack && plain(host.screenText()).includes(`❯${takenBack}`);
+		// A command is there (stopped in the terminal, or half-written): the message would be made part of it, and run.
+		const left = host.agentBox()?.startsWith("!") || (takenBack && plain(host.screenText()).includes(`❯${takenBack}`));
 		takenBack = "";
 		if (left) {
 			giveBack();
@@ -836,6 +852,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			const el = message(text.trim(), urls);
 			pending.push({ el, at: Date.now(), urls, text: text.trim() });
 			pendingList.append(el);
+			drawWork();
 			toEnd();
 		}
 		// A command of Claude Code's own may open a menu, which only the terminal shows. One that starts the agent stays here.
@@ -880,9 +897,9 @@ export function createConversationView(host: ConversationHost): ConversationView
 
 	// ── showing ────────────────────────────────────────
 
-	/** Whether something runs. No hook tells of a "!" command: its card does. */
+	/** Whether something runs. No hook tells of a "!" command: that it was sent and is not in the transcript yet does, or its card. */
 	const drawWork = () => {
-		const running = status?.agentState?.state === "running";
+		const running = status?.agentState?.state === "running" || pending.some(isCommand);
 		stop.hidden = !running && !runningShell();
 		if (working.hidden === !running) return;
 		working.hidden = !running;
@@ -914,6 +931,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (!known) {
 			chosen = false;
 			offered = false;
+			dropPending(pending.filter(isCommand)); // ended with the session
 		} else if (!offered && (chosen || !host.auto() || host.quiet())) {
 			// Once per session: after that, the tab keeps what the person chose. (Not quiet: the next status tries again.)
 			offered = true;
