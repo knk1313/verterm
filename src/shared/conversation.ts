@@ -127,7 +127,7 @@ function outputItem(raw: string): ConversationItem | null {
 
 /** What the person sent, as they typed it; null when nothing of it is theirs. */
 function userItem(raw: string): ConversationItem | null {
-	const text = raw.replace(NOISE, "").trim();
+	const text = raw.replace(NOISE, "").replace(/<\/?pasted_content\b[^>]*>\n?/g, "").trim();
 	if (!text) return null;
 	if (/^\[Request interrupted by user[^\]]*\]$/.test(text)) return { kind: "note", text: "中断しました" };
 	// A slash command arrives wrapped in tags: shown as it was typed.

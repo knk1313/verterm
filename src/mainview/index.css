@@ -442,6 +442,8 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 .search-match, .git-row { width: calc(100% - 2 * var(--gutter)); margin: 0 var(--gutter); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; }
 .search-match { display: flex; gap: var(--space-3); padding: 1px var(--space-3) 1px 22px; cursor: pointer; font: var(--font-sm)/1.7 var(--mono); white-space: nowrap; color: var(--text-soft); }
 .search-match:hover, .git-row:hover { background: var(--hover); color: var(--text); }
+/* The result opened last. */
+.search-match[aria-current] { background: var(--selected); color: var(--text-strong); }
 .search-line { flex: none; min-width: 26px; text-align: right; color: var(--text-muted); }
 .search-text mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--text-strong); border-radius: var(--radius-sm); }
 .git-row { cursor: pointer; }
@@ -571,6 +573,8 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; }
 /* ── Viewers ──────────────────────────────────────── */
 .viewer { display: flex; flex-direction: column; container-type: inline-size; }
 .viewer-bar { display: flex; align-items: center; gap: 6px; height: 34px; flex: none; padding: 0 var(--space-3) 0 14px; border-bottom: 1px solid var(--hairline); background: var(--bg); color: var(--text-muted); font-size: var(--font-sm); min-width: 0; overflow: hidden; }
+/* It takes the keyboard to be scrolled by it: the pane's tab already says where that is. */
+.viewer-scroll:focus-visible { outline: none; }
 .viewer-path { flex: 1; direction: rtl; text-align: left; }
 /* "auto" gives the I-beam over selectable text; the rest of the UI is "default". */
 .viewer-scroll { flex: 1; overflow: auto; min-width: 0; min-height: 0; user-select: text; -webkit-user-select: text; cursor: auto; }
@@ -912,8 +916,8 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .conversation { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--bg); }
 .conversation > .find-bar { top: 40px; }
 .conversation .find-input { min-width: 0; flex: 0 1 190px; }
-.conversation-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; /* conversation.ts keeps the place itself */ user-select: text; -webkit-user-select: text; cursor: auto; }
-.conversation-column { max-width: calc(760px * var(--zoom, 1)); margin: 0 auto; padding: 40px var(--space-5) var(--space-5); font-size: calc(var(--font-lg) * var(--zoom, 1)); line-height: 1.7; }
+.conversation-scroll { flex: 1; margin-top: 36px; /* the switch's, which would lie over the text */ min-height: 0; overflow-y: auto; overflow-anchor: none; /* conversation.ts keeps the place itself */ user-select: text; -webkit-user-select: text; cursor: auto; }
+.conversation-column { max-width: calc(760px * var(--zoom, 1)); margin: 0 auto; padding: var(--space-3) var(--space-5) var(--space-5); font-size: calc(var(--font-lg) * var(--zoom, 1)); line-height: 1.7; }
 .conversation-list > *, .conversation-older { margin: 0 0 var(--space-5); }
 .conversation-older { display: block; margin-inline: auto; }
 .conversation-older[hidden] { display: none; }

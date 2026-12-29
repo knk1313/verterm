@@ -19,7 +19,7 @@ import { shellQuote } from "../shared/shell-quote";
 import { branchNameError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
-import { contextMenu, overlayClosed, overlayOpened, toastDuration } from "./overlay";
+import { contextMenu, overlayClosed, overlayOpened, toast, toastDuration } from "./overlay";
 import { createFindBar } from "./findbar";
 import { h } from "./dom";
 import { type Dropped, importDropped, numbered } from "./file-import";
@@ -36,6 +36,7 @@ import type { MarkdownTab } from "./viewers/markdown";
 import { findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { debounce, throttle } from "./settle";
 import { terminalKey } from "./keys";
+import { boxText, readAgentScreen } from "./agent-screen";
 import { decodeText, fileKey } from "./viewers/shared";
 import type { TextTab } from "./viewers/text";
 import { normalizeUrl } from "./viewers/browser";
@@ -4780,6 +4781,57 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		}
 	});
 
+	await check("agent-question", async () => {
+		// The box and the question, as Claude Code 2.1.358 draws them.
+		const rule = "─".repeat(40);
+		for (const [lines, want] of [
+			[["❯ 前の依頼", "● 返答", rule, "❯ 1. 番号で始まる書きかけ", rule, "  ? for shortcuts"], "box"],
+			[["❯ 前の依頼", rule, "Do you want to proceed?", "❯ 1. Yes", "  2. No"], "question"],
+			[["❯ 1. 前の依頼", "出力の途中"], null],
+			[["❯ 1. 前の依頼", "  2. もう1つ", "Showing detailed transcript · ctrl+o to toggle"], null],
+			[["Do you want to proceed?", "  1. Yes", "  2. No", "Send or clear your message to answer", rule, "❯ 書きかけ", rule], "question"],
+			[["● 返答", rule, "! ls", rule, "  ! for shell mode"], "box"],
+			[["● 返答", "─── ↑ 29 more ─────────", "  長い文の続き", rule], "box"],
+			[["$ ls", "a.txt"], null],
+		] as const) {
+			const got = readAgentScreen([...lines]);
+			expect(got === want, `${JSON.stringify(lines)} read as ${got}`);
+		}
+		const held = boxText(["● 返答", rule, "❯ 1行目", "  ❯ 貼った行", rule, "  ? for shortcuts"]);
+		expect(held === "1行目\n  ❯ 貼った行", `the box holds ${JSON.stringify(held)}`);
+		// Claude Code wraps a longer paste in tags of its own; a file with a line is a link.
+		const [pasted] = parseConversation([JSON.stringify({ type: "user", message: { content: '<pasted_content id="d1e6">\n貼った行\n</pasted_content id="d1e6">' } })]);
+		expect(pasted?.kind === "user" && pasted.text === "貼った行", `a paste reads ${JSON.stringify(pasted)}`);
+		const link = renderMarkdown("[a](note.md:12) [b](javascript:1)").article.querySelectorAll("a");
+		expect(link[0]?.getAttribute("href") === "./note.md:12" && ![...link].some((each) => each.getAttribute("href")?.includes("javascript")), "a file with a line is not a link, or a script is one");
+		if (isWindows) return "the reading only on Windows (the agent hook is a shell script)";
+		workspaces.switchTo(first);
+		const before = layout.activeView;
+		layout.newTerminal();
+		const shell = layout.activeView as TerminalTab;
+		const q = <T extends HTMLElement = HTMLElement>(selector: string) => shell.el.querySelector<T>(selector);
+		try {
+			await withTimeout(shell.whenReady, 30_000, "pty ready");
+			// Only "running" is reported: that it asks, and that it was answered, is on its screen alone.
+			shell.send(
+				`printf '\\033]7777;verterm-agent;claude;running;%s\\007' "$VERTERM_SMOKE_TRANSCRIPTS/conversation.jsonl"; sh -c 'printf "\\033[2J\\033[HDo you want to proceed?\\n❯ 1. Yes\\n  2. No\\n"; read answer; printf "\\033[2J\\033[H${rule}\\n❯ \\n${rule}\\n"; sleep 20'\r`,
+			);
+			await until("the question is noticed", () => shell.status?.agentState?.state === "waiting", 10_000);
+			await until("the conversation is known", () => shell.status?.conversation && shell.status.process);
+			shell.toggleConversation?.();
+			const ask = await until("the card shows", () => (q(".conversation")?.hidden === false && q(".conversation-ask")?.hidden === false ? q(".conversation-ask") : null));
+			ask.querySelector("button")!.click();
+			expect(q(".conversation")?.hidden, "the card's button did not show the terminal");
+			shell.send("\r");
+			await until("the conversation comes back once answered", () => shell.status?.agentState?.state === "running" && q(".conversation")?.hidden === false, 10_000);
+			return "a question on Claude Code's screen shows as waiting before any report; answered, it is running again and the conversation comes back";
+		} finally {
+			shell.send("\x03");
+			layout.closeView(shell);
+			if (before) layout.revealView(before);
+		}
+	});
+
 	await check("codex-state", async () => {
 		expect(second, "no second workspace");
 		// The hook script is POSIX only, and nothing is registered on Windows (see src/bun/agent-hooks.ts).
@@ -5672,6 +5724,62 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(before > 0.5, `the terminals were not filled before the split (${Math.round(before * 100)}%)`);
 		expect(after > 0.5, `a terminal is not drawn after a split and a close (${Math.round(after * 100)}% inked)`);
 		return `terminals still drawn after a split and a close (${Math.round(before * 100)}% -> ${Math.round(after * 100)}% inked)`;
+	});
+
+	await check("kept-places", async () => {
+		// What someone reads, presses or types stays where it is while things change around it.
+		workspaces.switchTo(first);
+		const front = layout.activeView;
+		const preview = await open("sample.md");
+		const added: TabView[] = [];
+		const tree = first.explorer.el;
+		try {
+			const box = preview.el.querySelector<HTMLElement>(".viewer-scroll")!;
+			await until("the preview is long enough", () => box.scrollHeight > box.clientHeight + 200);
+			box.scrollTop = 150;
+			tree.style.maxHeight = "60px";
+			tree.scrollTop = 20;
+			await sleep(200);
+			expect(box.scrollTop === 150 && tree.scrollTop === 20, "the preview or the tree does not scroll");
+			layout.split("column");
+			added.push(layout.activeView!);
+			expect(box.scrollTop === 150, `a split moved the preview to ${box.scrollTop}`);
+			layout.closeView(added.pop()!);
+			expect(box.scrollTop === 150, `closing a pane moved the preview to ${box.scrollTop}`);
+			workspaces.switchTo(workspaces.list.find((each) => each !== first) ?? first);
+			workspaces.switchTo(first);
+			expect(tree.scrollTop === 20, `another workspace and back moved the tree to ${tree.scrollTop}`);
+
+			// A tab's element outlives a redraw of its strip: a press on it still becomes a click.
+			layout.revealView(preview);
+			const tabs = () => [...layout.el.querySelectorAll(".tab")];
+			const held = tabs();
+			layout.markAttention(preview, false);
+			layout.refresh(preview);
+			expect(tabs().length === held.length && tabs().every((tab, index) => tab === held[index]), "a redraw replaced the tabs");
+			expect(layout.el.querySelector(".tab .tab-dot"), "the redraw did not draw the dot");
+			layout.revealView(preview);
+
+			// A shortcut that acts on the panes closes what lies over them, and typing goes on there.
+			commandPalette([{ title: "smoke", run: () => {} }]);
+			await until("palette", () => document.querySelector(".palette-input"));
+			const panes = layout.paneCount;
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", bubbles: true, cancelable: true, ...(isMac ? { metaKey: true } : { ctrlKey: true, shiftKey: true }) }));
+			if (layout.paneCount > panes) added.push(layout.activeView!);
+			expect(!document.querySelector(".palette"), "the palette stayed over the panes that were split");
+
+			// The same words twice: one toast.
+			toast("smoke: 同じ知らせ");
+			toast("smoke: 同じ知らせ");
+			const copies = [...document.querySelectorAll(".toast")].filter((el) => el.textContent === "smoke: 同じ知らせ").length;
+			expect(copies === 1, `the same toast shows ${copies} times`);
+			return "a preview and the tree keep their place over a split, a closed pane and a workspace switch; tabs outlive a redraw; a split closes the palette; the same toast shows once";
+		} finally {
+			tree.style.maxHeight = "";
+			for (const view of added) layout.closeView(view);
+			layout.closeView(preview);
+			if (front) layout.revealView(front);
+		}
 	});
 
 	await check("layout", async () => {

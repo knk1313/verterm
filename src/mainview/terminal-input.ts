@@ -59,6 +59,16 @@ const RECENT_COUNT = 20;
 const pageEvents: { at: number; what: string }[] = [];
 let lastUserInput: number | null = null;
 let trackingPage = false;
+/** The field a conversion is open in, anywhere in the page. */
+let composingIn: Element | null = null;
+/**
+ * Run `run` now, or once the conversion in progress has ended: work that moves panes in the page would
+ * lose its text. Looked at again and again rather than waited for: a field taken out of the page never says it ended.
+ */
+export function afterComposition(run: () => void) {
+	if (composingIn?.isConnected && document.activeElement === composingIn) setTimeout(() => afterComposition(run), 50);
+	else run();
+}
 const notePage = (what: string) => {
 	pageEvents.push({ at: performance.now(), what });
 	if (pageEvents.length > 30) pageEvents.shift();
@@ -67,6 +77,8 @@ const notePage = (what: string) => {
 function trackPage() {
 	if (trackingPage) return;
 	trackingPage = true;
+	window.addEventListener("compositionstart", (event) => (composingIn = event.target as Element), true);
+	window.addEventListener("compositionend", () => (composingIn = null), true);
 	window.addEventListener("blur", () => notePage("window-blur"));
 	window.addEventListener("focus", () => notePage("window-focus"));
 	document.addEventListener("visibilitychange", () => notePage(document.hidden ? "page-hidden" : "page-visible"));

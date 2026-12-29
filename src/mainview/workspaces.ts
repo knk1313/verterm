@@ -26,6 +26,7 @@ import { PaneLayout, type PaneGitInfo, type TabView } from "./layout";
 import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { copyText, menuUnder, toast } from "./overlay";
+import { restoreScroll, watchScroll } from "./scroll-keeper";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -111,6 +112,7 @@ export class WorkspaceManager {
 			ownerName: (owner) => owner.root.name,
 			onChange: () => this.notify(),
 		});
+		watchScroll(treeHost);
 		// Coming back to the window acknowledges what is in front.
 		window.addEventListener("focus", () => this.notify());
 	}
@@ -455,7 +457,11 @@ export class WorkspaceManager {
 		if (this.active && changed) this.active.layout.hide();
 		this.active = workspace;
 		for (const each of this.list) for (const group of each.groups) group.layout.el.hidden = each !== workspace || group !== each.group;
-		this.treeHost.replaceChildren(workspace.explorer.el);
+		// Only when it is another: put in again, the tree goes back to its top.
+		if (this.treeHost.firstElementChild !== workspace.explorer.el) {
+			this.treeHost.replaceChildren(workspace.explorer.el);
+			restoreScroll(workspace.explorer.el);
+		}
 		workspace.layout.show();
 		this.notify();
 		// Only the workspace in front is polled (watcher.ts): what this one shows of git may be minutes old.
@@ -525,10 +531,13 @@ export class WorkspaceManager {
 		}
 		const { view, loaded } = this.createFileView(workspace, workspace.group, path, files);
 		this.place(workspace, view);
+		const from = document.activeElement;
 		void loaded.then(() => {
+			const now = document.activeElement;
+			const moved = now !== from && now instanceof HTMLElement && now !== document.body;
 			jump(view);
-			// The editor did not exist yet when the tab was activated: give it the keyboard now.
-			if (workspace === this.active && workspace.layout.activeView === view) view.focus?.();
+			if (moved) now.focus({ preventScroll: true });
+			else if (workspace === this.active && workspace.layout.activeView === view) workspace.layout.takeKeyboard(view);
 		});
 		return { view, loaded };
 	}
@@ -897,7 +906,8 @@ export class WorkspaceManager {
 		this.agentStates.set(terminal, state && { state: state.state, since: state.since });
 		if (!state || state.state === "running" || state.since === before?.since) return;
 		if (before?.state === "done" && state.state === "waiting") return;
-		if (before?.state === state.state && state.since - before.since < SAME_TURN_MS) return;
+		// Still waiting: the question on Claude Code's screen is seen at once, and its hook tells of it seconds later.
+		if (before?.state === state.state && (state.state === "waiting" || state.since - before.since < SAME_TURN_MS)) return;
 		const name = agentTitle(state.agent);
 		const body = state.state === "waiting" ? `${name} が入力を待っています` : `${name} の応答が終わりました`;
 		if (this.notifications.add(workspace, terminal, "", body)) this.markAttention(workspace, terminal);

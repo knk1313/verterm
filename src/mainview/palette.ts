@@ -5,7 +5,7 @@ import type { RootApi } from "./api";
 import { h } from "./dom";
 import { iconFor } from "./icons";
 import { composing } from "./ime";
-import { focusOwner, overlayClosed, overlayOpened, toast } from "./overlay";
+import { closeOverlays, focusOwner, giveBack, overlayClosed, overlayOpened, toast } from "./overlay";
 import { baseName, dirName } from "./paths";
 
 const LIMIT = 60;
@@ -72,13 +72,17 @@ export interface PickerItem {
 }
 
 let closeOpenPicker: (() => void) | null = null;
+/** Which picker that is. */
+let openPlaceholder = "";
 
 /** Show a picker. Calling it again while one is open just closes that one (toggle). */
 function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, emptyText: string) {
 	if (closeOpenPicker) {
 		closeOpenPicker();
-		return;
+		if (openPlaceholder === placeholder) return;
 	}
+	closeOverlays();
+	openPlaceholder = placeholder;
 	// Where the keyboard was, to give it back on close.
 	const opener = focusOwner();
 	// A combobox: the keyboard stays in the box, and aria-activedescendant tells
@@ -98,13 +102,15 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 	let all: PickerItem[] | null = null;
 	let shown: PickerItem[] = [];
 	let selected = 0;
+	/** Enter was pressed before the list was read: choose once it is. */
+	let chosen = false;
 
 	const close = () => {
 		backdrop.remove();
 		closeOpenPicker = null;
-		overlayClosed();
+		overlayClosed(close);
 		// The chosen item runs after this and may move the keyboard elsewhere.
-		if (opener?.isConnected) opener.focus();
+		giveBack(opener);
 	};
 	const pick = (item: PickerItem | undefined) => {
 		close();
@@ -150,6 +156,7 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 
 	input.addEventListener("input", () => {
 		selected = 0;
+		chosen = false;
 		render();
 	});
 	input.addEventListener("keydown", (event) => {
@@ -159,7 +166,8 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 			select((selected + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(1, shown.length));
 		} else if (event.key === "Enter") {
 			event.preventDefault();
-			pick(shown[selected]);
+			if (all === null) chosen = true;
+			else pick(shown[selected]);
 		} else if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
@@ -171,14 +179,16 @@ function openPicker(placeholder: string, load: () => Promise<PickerItem[]>, empt
 	});
 
 	document.body.append(backdrop);
-	overlayOpened();
+	overlayOpened(close);
 	closeOpenPicker = close;
 	render();
 	input.focus();
 	load()
 		.then((items) => {
 			all = items;
-			if (closeOpenPicker === close) render();
+			if (closeOpenPicker !== close) return;
+			render();
+			if (chosen && shown[0]) pick(shown[0]);
 		})
 		.catch((error) => {
 			// Only if it is still this picker that is open: closing twice would count one overlay too few.

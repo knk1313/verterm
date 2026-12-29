@@ -5,6 +5,7 @@
 
 import type { AgentState, TerminalStatus } from "../shared/config";
 import type { ConversationItem, ConversationPage, DiffHunk } from "../shared/conversation";
+import type { AgentScreen } from "./agent-screen";
 import { api } from "./api";
 import { badge, h, iconButton, segments, textButton } from "./dom";
 import { createFindBar } from "./findbar";
@@ -13,6 +14,7 @@ import { composing } from "./ime";
 import { showImage, toast } from "./overlay";
 import { decodePath } from "./paths";
 import { sanitizePaste } from "./terminal-input";
+import { parsePathToken } from "./terminal-links";
 import { addCopyButtons, findAnchor, renderMarkdown } from "./viewers/markdown-render";
 import { diffRow, languageOf } from "./viewers/diff";
 
@@ -37,6 +39,12 @@ const COMMAND_MS = 1500;
 const PROCESS_LOOK_MS = 3000;
 /** The Enter that submits goes this long after the pasted text, so it is not taken for part of the paste. */
 const SUBMIT_MS = 80;
+/** What stays in sight above a long reply. */
+const REPLY_ABOVE = 8;
+/** Claude Code takes this long to put a message stopped before any reply back into its box. */
+const PUT_BACK_MS = 600;
+/** After a prompt came up under a paste: by then the screen shows whether the text is still there. */
+const SWALLOWED_MS = 300;
 /** Claude Code reads a pasted image before it names it in its prompt: 0.1 s, 0.8 s for one of 10 MB. */
 const ATTACH_MS = 8000;
 /** A message sent is shown at once, until the transcript has it. One taken back (Esc) never gets there: gone after this, once the agent rests. */
@@ -75,6 +83,10 @@ export interface ConversationHost {
 	send(data: string): void;
 	/** What the terminal underneath shows. */
 	screenText(): string;
+	/** Whether Claude Code shows its box to type in, or a question, there. */
+	agentScreen(): AgentScreen;
+	/** What its box holds there; null while there is none. */
+	agentBox(): string | null;
 	connected(): boolean;
 	/** Whether a conversation comes to the front by itself (the setting). */
 	auto(): boolean;
@@ -86,7 +98,7 @@ export interface ConversationHost {
 	focused(): boolean;
 	focusTerminal(): void;
 	/** Open a file the conversation names; false if it is not one of the workspace's. */
-	openFile(path: string): Promise<boolean>;
+	openFile(path: string, line?: number, column?: number): Promise<boolean>;
 }
 
 export interface ConversationView {
@@ -97,6 +109,11 @@ export interface ConversationView {
 	update(status: TerminalStatus): void;
 	/** The tab came on screen or left it: nothing is read while it is not there. */
 	setOnScreen(onScreen: boolean): void;
+	/** The tab's place or size in the window changed, or it was shown again: the end stays in sight, if it was. */
+	relayout(): void;
+	/** The person was sent to the terminal for a menu: once Claude Code's box is there again (lookAgain), the conversation comes back. */
+	waitsForBox(): boolean;
+	lookAgain(): void;
 	/** Put text into the box to answer in (after what is there), if the conversation is what the tab shows. */
 	compose(text: string): boolean;
 	focus(): void;
@@ -172,10 +189,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 		{ hidden: true, role: "status" },
 		h("span.conversation-ask-icon", { html: icons.warning }),
 		askText,
-		textButton("ターミナルで答える", () => choose(false)),
+		textButton("ターミナルで答える", () => visitTerminal()),
 	);
 	const composer = h("textarea.conversation-input", { rows: "1", placeholder: "メッセージを入力", title: "Enter で送信、Shift+Enter で改行", spellcheck: "false" });
-	const stop = iconButton(icons.stop, "止める（Esc を送る）", () => host.send("\x1b"), { className: "conversation-stop", attrs: { hidden: true } });
+	const stop = iconButton(icons.stop, "止める（Esc）", () => interrupt(), { className: "conversation-stop", attrs: { hidden: true } });
 	const submit = iconButton(icons.arrowUp, "送る（Enter）", () => void sendMessage(), { className: "conversation-send" });
 	/** Shown while the box holds a "!" command: it runs in the shell, rather than being said to the agent. */
 	const shellBadge = badge("コマンド", "active", "conversation-shell-badge", { hidden: true });
@@ -212,6 +229,15 @@ export function createConversationView(host: ConversationHost): ConversationView
 		setFollowing(true);
 		scroll.scrollTop = scroll.scrollHeight;
 	};
+	/** Text in the conversation is selected (to copy it): it must not move from under the pointer. */
+	const selecting = () => {
+		const selection = window.getSelection();
+		return !!selection && !selection.isCollapsed && scroll.contains(selection.anchorNode);
+	};
+	/** Something was added: the end stays in sight for someone who is there. */
+	const follow = () => {
+		if (following && !selecting()) toEnd();
+	};
 	scroll.addEventListener("scroll", () => {
 		setFollowing(atEnd());
 		if (!following && first > 0 && scroll.scrollTop < OLDER_AHEAD) showOlder();
@@ -221,8 +247,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 
 	// ── rendering ──────────────────────────────────────
 
-	const openFile = (path: string) => {
-		void host.openFile(path).then((opened) => {
+	const openFile = (path: string, line?: number, column?: number) => {
+		void host.openFile(path, line, column).then((opened) => {
 			if (!opened) toast("このワークスペースにないファイルは開けません");
 		});
 	};
@@ -234,7 +260,12 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const href = anchor.getAttribute("href") ?? "";
 		if (/^https?:/i.test(href)) window.open(href); // the built-in browser (see index.ts)
 		else if (href.startsWith("#")) findAnchor(article, decodePath(href.slice(1)))?.scrollIntoView();
-		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) openFile(decodePath(href.split(/[?#]/)[0]!));
+		else if (href && !/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+			// "src/a.ts:12" and "src/a.ts#L12", as Claude writes them.
+			const { path, line, column } = parsePathToken(decodePath(href.split(/[?#]/)[0]!));
+			const anchored = /#L(\d+)/.exec(href)?.[1];
+			openFile(path, line ?? (anchored ? Number(anchored) : undefined), column);
+		}
 	};
 
 	/**
@@ -259,7 +290,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			if (top < scroll.getBoundingClientRect().top) moved += height - before;
 		}
 		if (!changed) return;
-		if (following) toEnd();
+		if (following) follow();
 		else scroll.scrollTop += moved;
 	});
 
@@ -516,7 +547,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 		if (page.reset) settleShell();
 		// Not while the person reads further up: what they read would move. Before
 		// appending, so that of a long first read only what stays is drawn.
-		if (following && !searching()) trim();
+		if (following && !searching() && !selecting()) trim();
 		for (const block of blocks.slice(Math.max(first, before))) append(block, list);
 		for (const call of answered) {
 			// One that came with its answer was drawn with it just now.
@@ -524,7 +555,25 @@ export function createConversationView(host: ConversationHost): ConversationView
 			const group = call.el?.closest<HTMLDetailsElement>(".conversation-tools");
 			if (group) paintGroup(group);
 		}
-		if (following) toEnd();
+		follow();
+		const last = blocks.at(-1);
+		if (!page.reset && blocks.length > before && last?.item.kind === "assistant") reply = last;
+		showReplyStart();
+	};
+
+	/** The reply that came last, until it was brought to its beginning (see showReplyStart). */
+	let reply: Block | null = null;
+	/**
+	 * A turn that ends in a reply taller than the view: from its beginning, where the reading starts. Not
+	 * while the agent works (the end is followed then), nor once the person scrolled.
+	 */
+	const showReplyStart = () => {
+		if (!reply?.el || !shown || status?.agentState?.state === "running") return;
+		const { el } = reply;
+		reply = null;
+		if (!following || selecting() || searching() || el.offsetHeight <= scroll.clientHeight) return;
+		scroll.scrollTop += el.getBoundingClientRect().top - scroll.getBoundingClientRect().top - REPLY_ABOVE;
+		setFollowing(false);
 	};
 
 	// ── reading ────────────────────────────────────────
@@ -552,6 +601,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 				if (disposed) return;
 				apply(page);
 				drawWork();
+				drawAsk();
 				more = page.more === true;
 			}
 		} catch {
@@ -586,6 +636,8 @@ export function createConversationView(host: ConversationHost): ConversationView
 	};
 	let sending = false;
 	let warned = 0;
+	/** The beginning of a message taken back because a prompt came up. Behind the prompt its text may be in the terminal's box after all. */
+	let takenBack = "";
 
 	let pictures: Picture[] = [];
 	const setPictures = (next: Picture[]) => {
@@ -635,6 +687,43 @@ export function createConversationView(host: ConversationHost): ConversationView
 		return false;
 	};
 
+	/** The last stop's look at Claude Code's box (see interrupt). */
+	let stopped: Promise<void> = Promise.resolve();
+	let stoppedAt = 0;
+	/**
+	 * Stop the agent. Stopped before any reply, Claude Code puts the message back into its own box, under this
+	 * view, where the next message would be joined to it: it is taken from there into the box here.
+	 */
+	const interrupt = () => {
+		const asked = blocks.findLast(({ item }) => item.kind === "user")?.item;
+		const text = pending.at(-1)?.text ?? (asked?.kind === "user" ? asked.text : "");
+		// Pressed again (or held): Claude Code takes a second Esc as "empty the box".
+		if (Date.now() - stoppedAt < PUT_BACK_MS) return;
+		stoppedAt = Date.now();
+		host.send("\x1b");
+		stopped = new Promise((resolve) => setTimeout(resolve, PUT_BACK_MS)).then(() => {
+			const held = disposed || !shown || !text ? null : host.agentBox();
+			// Only the very same text (a long one is named, not shown): anything else there was typed by the person.
+			const named = held !== null && text.includes("\n") && /^\[Pastedtext#\d+\+\d+lines\]$/.test(held.replace(/\s/g, ""));
+			if (held === null || (!named && plain(held) !== plain(text))) return;
+			host.send("\x15".repeat(2 * held.split("\n").length)); // Ctrl+U: a line, and the line end before it
+			composer.value = composer.value ? `${text}\n${composer.value}` : text;
+			resize();
+		});
+	};
+
+	/** Claude Code's box was seen: this version's screen can be read, so a screen without it takes no message. */
+	let boxSeen = false;
+	/** The screen, looked at again for a moment if it shows no box: it may be half drawn. */
+	const settledScreen = async (): Promise<AgentScreen> => {
+		for (let tries = 0; ; tries++) {
+			const screen = host.agentScreen();
+			boxSeen ||= screen === "box";
+			if (screen !== null || !boxSeen || tries === 4) return screen;
+			await new Promise((resolve) => setTimeout(resolve, 60));
+		}
+	};
+
 	const sendMessage = async () => {
 		const text = sanitizePaste(composer.value.replace(/\r\n?/g, "\n"));
 		if ((!text.trim() && pictures.length === 0)) return;
@@ -663,16 +752,32 @@ export function createConversationView(host: ConversationHost): ConversationView
 			giveBack();
 			return setPictures(pictures.filter((picture) => paths[sent.indexOf(picture)] !== null));
 		}
+		await stopped;
 		await catchUp();
+		const screen = await settledScreen();
 		if (disposed) return;
-		if (!host.connected() || overAt || atShell() || asking(status?.agentState)) {
+		if (!host.connected() || overAt || atShell() || asking(status?.agentState) || screen === "question") {
 			giveBack();
 			return toast("送れませんでした。もう一度送ってください");
+		}
+		if (boxSeen && screen === null) {
+			// A menu, or the whole transcript: what is pasted there is lost.
+			giveBack();
+			toast("ターミナルで開いている画面を閉じると、送れます");
+			return visitMenu();
+		}
+		const left = takenBack && plain(host.screenText()).includes(`❯${takenBack}`);
+		takenBack = "";
+		if (left) {
+			giveBack();
+			toast("前の文字がターミナルの入力欄に残っています");
+			return choose(false);
 		}
 		// The hook may report a permission prompt seconds after it appears: while a
 		// tool has not answered, ask for a second Enter before typing into it.
 		// Idle, only this turn's count: a call cut short by a crash never gets its answer.
-		const since = status?.agentState?.state === "running" ? first : blocks.findLastIndex(({ item }) => item.kind === "user" || item.kind === "shell" || item.kind === "note") + 1;
+		// Its box is on screen: no prompt is up, and Claude Code queues the message by itself.
+		const since = screen === "box" ? blocks.length : status?.agentState?.state === "running" ? first : blocks.findLastIndex(({ item }) => item.kind === "user" || item.kind === "shell" || item.kind === "note") + 1;
 		if (blocks.slice(since).some((block) => block.item.kind === "tool" && !block.result) && Date.now() - warned > 4000) {
 			warned = Date.now();
 			giveBack();
@@ -692,10 +797,22 @@ export function createConversationView(host: ConversationHost): ConversationView
 		const leave = () => {
 			for (const { url } of sent.slice(0, attached)) URL.revokeObjectURL(url);
 		};
-		if (asking(status?.agentState)) {
-			// A prompt came up in between: this Enter would answer it.
-			toast("確認が出ました。文字はターミナルに残っています");
+		// A prompt came up in between: this Enter would answer it. The screen is read again right before the
+		// Enter: the reports, and the look at the screen they are corrected by, are behind it.
+		const now = await settledScreen();
+		// No box, but the end of the text is on screen: a way of drawing the box that is not known here.
+		if (now === "question" || asking(status?.agentState) || (now === null && screen === "box" && !plain(host.screenText()).includes(plain(text).slice(-20)))) {
 			leave();
+			// The prompt may have swallowed what was pasted: then it goes back into the box here.
+			await new Promise((resolve) => setTimeout(resolve, SWALLOWED_MS));
+			if (disposed) return;
+			if (attached === 0 && !plain(host.screenText()).includes(plain(text).slice(0, 20))) {
+				composer.value = composer.value ? `${text}\n${composer.value}` : text;
+				resize();
+				takenBack = plain(text).slice(0, 20);
+				return toast("確認が出たので、まだ送っていません");
+			}
+			toast("確認が出ました。文字はターミナルに残っています");
 			return choose(false);
 		}
 		if (overAt || atShell()) {
@@ -727,8 +844,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 			setTimeout(() => {
 				const now = status?.agentState;
 				if (disposed || !shown || (now?.state === "running" && now.since !== before?.since)) return;
+				// No menu: the next message may be half-written already.
+				if (host.agentScreen() === "box") return toast("結果はターミナルに出ています");
 				toast("コマンドの続きはターミナルに出ます");
-				choose(false);
+				// Written on meanwhile: not split in two. (sendMessage sends nothing into a menu.)
+				if (!composer.value) visitMenu();
 			}, COMMAND_MS);
 		}
 		schedule(RUNNING_POLL_MS / 2);
@@ -746,6 +866,12 @@ export function createConversationView(host: ConversationHost): ConversationView
 		for (const image of images) addPicture(image);
 	});
 	composer.addEventListener("keydown", (event) => {
+		// As in the terminal, Esc stops the agent (not the Esc that gives up an IME conversion).
+		if (event.key === "Escape" && !composing(event) && !stop.hidden) {
+			event.preventDefault();
+			interrupt();
+			return;
+		}
 		// The Enter that confirms an IME conversion must not send (see ime.ts).
 		if (composing(event) || event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
 		event.preventDefault();
@@ -760,7 +886,24 @@ export function createConversationView(host: ConversationHost): ConversationView
 		stop.hidden = !running && !runningShell();
 		if (working.hidden === !running) return;
 		working.hidden = !running;
-		if (shown && following) toEnd();
+		if (shown) follow();
+	};
+
+	/** The person is in the terminal to answer a question (see visitTerminal). */
+	let visiting = false;
+	/** ...or for a menu, which is over once Claude Code's box is there again. */
+	let inMenu = false;
+	/** What is asked: as the transcript's reader found it, or, seconds before that, the call that has no answer yet. */
+	const drawAsk = () => {
+		if (ask.hidden) return;
+		const state = status?.agentState;
+		const call = blocks.findLast(({ item, result }) => item.kind === "tool" && !result)?.item as ToolItem | undefined;
+		askText.textContent =
+			(state?.asking && state.detail) ||
+			(!call ? "Claude Code が入力を待っています"
+			: call.name === "ExitPlanMode" ? "計画を承認しますか"
+			: call.name === "AskUserQuestion" && call.summary ? call.summary
+			: `${call.name}(${call.summary}) の実行を許可しますか`);
 	};
 
 	const draw = () => {
@@ -776,6 +919,10 @@ export function createConversationView(host: ConversationHost): ConversationView
 			offered = true;
 			chosen ||= host.auto();
 		}
+		if (visiting && !asking(status?.agentState) && (!known || (inMenu ? host.agentBox()?.trim() === "" || (host.agentScreen() === "box" && host.quiet()) : host.quiet()))) {
+			visiting = inMenu = false;
+			chosen = known;
+		}
 		// Also while the conversation is not known yet: choosing it says what is missing (see explain).
 		switcher.hidden = !known && !claudeInFront();
 		const view = chosen ? "talk" : "terminal";
@@ -789,9 +936,9 @@ export function createConversationView(host: ConversationHost): ConversationView
 		drawWork();
 		const hid = ask.hidden;
 		ask.hidden = !asking(state);
-		if (!ask.hidden) askText.textContent = (state!.asking && state!.detail) || "Claude Code が入力を待っています";
+		drawAsk();
 		// The card takes height from the conversation: keep its end in sight.
-		if (shown && hid !== ask.hidden && following) toEnd();
+		if (shown && hid !== ask.hidden) follow();
 		if (chosen === shown) return;
 		shown = chosen;
 		const hadKeyboard = host.host.contains(document.activeElement);
@@ -820,7 +967,19 @@ export function createConversationView(host: ConversationHost): ConversationView
 		);
 	};
 
+	/** To the terminal only to answer a question: the conversation comes back once Claude Code goes on (see draw). */
+	const visitTerminal = () => {
+		choose(false);
+		visiting = true;
+	};
+	/** To the terminal for a menu a command opened. */
+	const visitMenu = () => {
+		visitTerminal();
+		inMenu = true;
+	};
+
 	const choose = (talk: boolean) => {
+		visiting = inMenu = false;
 		if (talk && shown) return composer.focus();
 		if (talk && !status?.conversation) return void explain();
 		chosen = talk;
@@ -829,6 +988,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 		else host.focusTerminal();
 	};
 
+	// A button here does not take the keyboard from the box.
+	root.addEventListener("mousedown", (event) => {
+		const target = event.target as HTMLElement;
+		if (target.closest("button, summary") && !target.closest(".find-bar")) event.preventDefault();
+	});
 	// A click that selects nothing gives the keyboard back to the box.
 	scroll.addEventListener("click", (event) => {
 		if (window.getSelection()?.isCollapsed && !(event.target as HTMLElement).closest("button, a, summary, input")) composer.focus({ preventScroll: true });
@@ -847,6 +1011,7 @@ export function createConversationView(host: ConversationHost): ConversationView
 			draw();
 			if (state === lastState) return;
 			lastState = state;
+			showReplyStart();
 			if (shown) schedule(0);
 		},
 		setOnScreen(value) {
@@ -854,6 +1019,11 @@ export function createConversationView(host: ConversationHost): ConversationView
 			onScreen = value;
 			if (value && shown && following) toEnd();
 			schedule(0);
+		},
+		waitsForBox: () => inMenu,
+		lookAgain: () => draw(),
+		relayout() {
+			if (shown && following) toEnd();
 		},
 		compose(text) {
 			if (!shown) return false;

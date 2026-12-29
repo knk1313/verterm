@@ -44,6 +44,28 @@ export function highlight(code: string, language: string): string {
 	return escapeHtml(code);
 }
 
+/** Redraw `box`, keeping the block at its top where it is: found again by its text, the nearest one if there are several. */
+export function keepPlace(box: HTMLElement, blocks: () => Iterable<Element>, draw: () => void) {
+	const top = box.getBoundingClientRect().top;
+	const before = [...blocks()];
+	const at = box.scrollTop > 0 ? before.findIndex((block) => block.getBoundingClientRect().bottom > top) : -1;
+	const scroll = box.scrollTop;
+	// The first few blocks on screen: the very first may be the one that changed.
+	const marks = at < 0 ? [] : before.slice(at, at + 8).map((block, index) => ({ text: block.textContent, y: block.getBoundingClientRect().top, fromEnd: before.length - at - index, index: at + index }));
+	draw();
+	box.scrollTop = scroll;
+	const after = marks.length ? [...blocks()] : [];
+	for (const mark of marks) {
+		if (!mark.text?.trim()) continue;
+		const same = after.flatMap((block, index) => (block.textContent === mark.text ? [index] : []));
+		if (same.length === 0) continue;
+		const off = (index: number) => Math.min(Math.abs(index - mark.index), Math.abs(after.length - index - mark.fromEnd));
+		const found = after[same.reduce((a, b) => (off(b) < off(a) ? b : a))]!;
+		box.scrollTop += found.getBoundingClientRect().top - mark.y;
+		return;
+	}
+}
+
 export function errorBox(error: unknown): HTMLElement {
 	return h("div.viewer-error", null, `表示できません: ${error instanceof Error ? error.message : String(error)}`);
 }

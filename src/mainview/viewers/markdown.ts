@@ -7,7 +7,8 @@ import type { TabView } from "../layout";
 import { baseName, decodePath, dirName, joinPath } from "../paths";
 import { createFileEditor } from "./editor";
 import { addCopyButtons, findAnchor, type Heading, recolorDiagrams, renderMarkdown } from "./markdown-render";
-import { fileKey, type ViewerContext } from "./shared";
+import { parsePathToken } from "../terminal-links";
+import { fileKey, keepPlace, type ViewerContext } from "./shared";
 
 export interface MarkdownTab extends TabView {
 	/** Resolves when the current preview is fully drawn (diagrams included). */
@@ -69,8 +70,9 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		} else if (href.startsWith("#")) {
 			findAnchor(preview, decodePath(href.slice(1)))?.scrollIntoView();
 		} else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
-			const target = joinPath(dirName(path), decodePath(href.split(/[?#]/)[0]!));
-			if (target) ctx.openFile(target);
+			const link = parsePathToken(decodePath(href.split(/[?#]/)[0]!));
+			const target = joinPath(dirName(path), link.path);
+			if (target) ctx.openFile(target, link.line);
 		}
 	};
 
@@ -78,7 +80,6 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 	const drawPreview = () => {
 		const source = editor.text();
 		if (source === rendered) return;
-		const scroll = preview.scrollTop;
 		const result = renderMarkdown(source);
 		// Relative images are loaded from the workspace through the file API.
 		for (const image of result.article.querySelectorAll("img")) {
@@ -92,10 +93,9 @@ export function createMarkdownTab(path: string, ctx: ViewerContext): MarkdownTab
 		}
 		addCopyButtons(result.article);
 		result.article.addEventListener("click", onLinkClick);
-		preview.replaceChildren(result.article);
+		keepPlace(preview, () => preview.firstElementChild?.children ?? [], () => preview.replaceChildren(result.article));
 		// Only now: a render that threw part-way is tried again next time.
 		rendered = source;
-		preview.scrollTop = scroll;
 		drawOutline(result.headings);
 		settled = result.settled;
 	};

@@ -6,7 +6,7 @@ import type { TabView } from "../layout";
 import { createFindBar } from "../findbar";
 import { baseName } from "../paths";
 import { createDiffNotes } from "./diff-notes";
-import { errorBox, highlight, type ViewerContext } from "./shared";
+import { errorBox, highlight, keepPlace, type ViewerContext } from "./shared";
 
 export const diffKey = (rootId: string, path: string) => `diff:${rootId}:${path}`;
 export const commitDiffKey = (rootId: string, commit: string, path: string) => `diff:${rootId}:${commit}:${path}`;
@@ -96,7 +96,8 @@ function buildDiffTab(spec: DiffTabSpec, ctx: ViewerContext): TabView {
 	const draw = () => {
 		if (latest !== shown && latest !== null) {
 			shown = latest;
-			body.replaceChildren(latest.trim() ? renderDiff(latest, spec.path) : h("div.viewer-empty", null, spec.empty));
+			const next = latest.trim() ? renderDiff(latest, spec.path) : h("div.viewer-empty", null, spec.empty);
+			keepPlace(body, () => [...body.querySelectorAll(".diff-text")], () => body.replaceChildren(next));
 		}
 		notes.place();
 	};
