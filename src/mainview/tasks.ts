@@ -131,15 +131,22 @@ export class TaskBook {
 		return this.of(parent).map((task) => this.describe(task));
 	}
 
+	/** The children with what each said last: also what a `wait` that was cut off had taken. */
+	listWithReplies(parent: string): Promise<ControlTask[]> {
+		return Promise.all(this.of(parent).map((task) => this.withReply(task)));
+	}
+
+	private async withReply(task: Task): Promise<ControlTask> {
+		return { ...this.describe(task), reply: task.phase === "done" || task.phase === "ended" ? await lastReply(task.terminal.scrollbackId) : null };
+	}
+
 	/** What the parent has not been told yet, and how many children may still have something to say. */
 	async take(parent: string): Promise<{ tasks: ControlTask[]; working: number }> {
 		const own = this.of(parent);
 		const news = own.filter((task) => !task.told);
 		// At once, before the replies are read: another `wait` may ask meanwhile.
 		for (const task of news) task.told = true;
-		const tasks = await Promise.all(
-			news.map(async (task) => ({ ...this.describe(task), reply: task.phase === "done" || task.phase === "ended" ? await lastReply(task.terminal.scrollbackId) : null })),
-		);
+		const tasks = await Promise.all(news.map((task) => this.withReply(task)));
 		// Told once, a closed child is over: its branch may be used again.
 		this.tasks = this.tasks.filter((task) => !(task.phase === "closed" && task.told));
 		return { tasks, working: own.filter((task) => WORKING.has(task.phase)).length };
@@ -152,13 +159,14 @@ export class TaskBook {
 		const { branch } = asked;
 		const wrong = branchNameError(branch);
 		if (wrong) throw new Error(`--branch: ${wrong}`);
-		const own = this.of(parent.scrollbackId);
-		if (own.filter((task) => WORKING.has(task.phase)).length >= MAX_WORKING) throw new Error(`${MAX_WORKING} children are at work already: wait for one to finish (verterm task wait)`);
-		if (own.some((task) => task.branch === branch)) throw new Error(`there is a child on ${branch} already (verterm task send ${branch})`);
 		const root = parent.status?.root;
 		const { info } = root ? await api.forRoot(root.id).gitWorktrees() : { info: null };
 		if (!info) throw new Error("the parent's folder is not in a git repository");
 		if (info.branches.includes(branch)) throw new Error(`the branch ${branch} exists already: choose another name`);
+		// Checked after the last wait: several may be started at once.
+		const own = this.of(parent.scrollbackId);
+		if (own.filter((task) => WORKING.has(task.phase)).length >= MAX_WORKING) throw new Error(`${MAX_WORKING} children are at work already: wait for one to finish (verterm task wait)`);
+		if (own.some((task) => task.branch === branch)) throw new Error(`there is a child on ${branch} already (verterm task send ${branch})`);
 		const base = asked.base ?? info.current;
 		if (!base || (base !== info.current && !info.branches.includes(base))) throw new Error(`no local branch ${asked.base ?? ""} to start from`);
 		const command = taskCommand({ main: info.main, branch, base, exists: false, agent: "none", prompt: "", include: info.include, setup: savedSetup(info.main) });
@@ -211,8 +219,19 @@ export class TaskBook {
 	}
 }
 
+/** Its report of being done may be ahead of where its transcript is known to be, and of the transcript's last line. */
+const REPLY_MS = 3000;
+
 /** What the agent in the terminal `pane` said last, whole: from its transcript. null when that cannot be read. */
 async function lastReply(pane: string): Promise<string | null> {
+	for (const end = Date.now() + REPLY_MS; ; ) {
+		const reply = await readReply(pane);
+		if (reply || Date.now() > end) return reply;
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	}
+}
+
+async function readReply(pane: string): Promise<string | null> {
 	let said: string[] = [];
 	let after = 0;
 	let session: string | null = null;

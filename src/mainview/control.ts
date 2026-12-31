@@ -137,7 +137,7 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 			return { tasks: [await workspaces.tasks.start(workspace, view, host, request)] };
 		}
 		case "task-list":
-			return { tasks: workspaces.tasks.list(findPane(workspaces, request.pane).view.scrollbackId) };
+			return { tasks: await workspaces.tasks.listWithReplies(findPane(workspaces, request.pane).view.scrollbackId) };
 		case "task-take":
 			return await workspaces.tasks.take(findPane(workspaces, request.pane).view.scrollbackId);
 		case "task-send":

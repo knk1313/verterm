@@ -27,7 +27,7 @@ verterm task start --branch <ブランチ名> [--base <元のブランチ>] [--t
 （子への指示。何行でもよい）
 EOS
 verterm task wait                       # 子に動きがあるまで待ち、返答を出す（バックグラウンドで実行する）
-verterm task list                       # 子の一覧と状態
+verterm task list                       # 子の一覧と状態、返答（wait の知らせを受け取り損ねたときにも使う）
 verterm task send <ブランチ名> <<'EOS'   # 子に追加で伝える
 （伝えること）
 EOS

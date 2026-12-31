@@ -56,7 +56,7 @@ export interface ControlTask {
 	phase: TaskPhase;
 	/** What it asks, or the end of its screen when it failed. */
 	detail: string | null;
-	/** What its agent said last, once it is done (task-take only). */
+	/** What its agent said last, once it is done. */
 	reply: string | null;
 }
 

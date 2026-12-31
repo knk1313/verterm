@@ -234,10 +234,11 @@ async function runTask(name, given) {
 		if (!options.branch) fail("task start needs --branch <name>", 2);
 		const instructions = await wordsOrInput(given);
 		if (instructions.length > 50000) fail("instructions too long (up to 50000 characters)");
-		// Beside this folder (~/.verterm/tasks), readable by the user only. A day is long enough for the child to have read its own.
-		const folder = join(process.cwd(), "..", "tasks");
+		// Beside this script's folder (~/.verterm/tasks), readable by the user only. A day is long enough for the child to have read its own.
+		const folder = join(import.meta.dir, "..", "tasks");
 		await mkdir(folder, { recursive: true, mode: 0o700 });
 		for (const old of await readdir(folder)) {
+			if (!/^[0-9a-f-]{36}[.]md$/.test(old)) continue;
 			const file = join(folder, old);
 			if (Date.now() - ((await stat(file).catch(() => null))?.mtimeMs ?? Date.now()) > 86400000) await rm(file, { force: true });
 		}

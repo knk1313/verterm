@@ -6405,7 +6405,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			// As the parent does it: the command waits, and prints what the child said.
 			parent.send("verterm task wait; echo WAITED_$((3+4))\r");
 			await until("the parent told of the child", () => parent.output().includes("WAITED_7"), 60_000);
-			await until("the child's reply", () => parent.output().includes("テストはすべて通りました"), 5000);
+			expect(parent.output().includes("テストはすべて通りました"), `the child's reply is missing: ${JSON.stringify(parent.output().slice(-600))}`);
 			await shot("child-agents");
 			const read = async (name: string) => (await workspaces.tasks.list(parent.scrollbackId), await fetch(api.forRoot((terminal.status?.root ?? root).id).fileUrl(name)).then((answer) => answer.text()));
 			expect((await read("told.txt")) === told, `the child was told ${JSON.stringify(await read("told.txt"))}`);
