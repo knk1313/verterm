@@ -874,16 +874,15 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .task-head > .btn { margin-top: var(--space-3); }
 .clean-warning { flex: none; margin: 0; padding: 0 20px var(--space-2); color: var(--text-muted); font-size: var(--font-sm); }
 .task-body.clean-list { gap: 0; }
-.clean-row { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 44px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-sm); }
+.clean-row { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-sm); }
 .clean-row:hover { background: var(--hover); }
-.clean-row > input { flex: none; }
-.clean-row > .badge { flex: none; }
-.clean-row:has(> input:disabled) .clean-names { opacity: 0.5; }
-.clean-names { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.clean-branch, .clean-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.clean-branch { font-family: var(--mono); }
-.clean-folder { color: var(--text-muted); }
-.clean-remove:disabled { opacity: 0.4; cursor: default; }
+.clean-row > input { flex: none; margin: 0; accent-color: var(--accent); }
+.clean-row:has(> input:disabled) { opacity: 0.5; }
+.clean-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.clean-state { flex: none; color: var(--text-muted); }
+/* It cannot be undone: not the accent of the buttons that make something. */
+.btn.clean-remove, .btn.clean-remove:hover { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger-text); }
+.btn.clean-remove:hover { background: color-mix(in srgb, var(--danger) 28%, transparent); }
 .task-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) 20px var(--space-5); }
 .task-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .task-label { color: var(--text-muted); font-size: var(--font-sm); }

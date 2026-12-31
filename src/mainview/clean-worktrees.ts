@@ -6,27 +6,34 @@
 import type { GitWorktree } from "../shared/config";
 import { shellQuote } from "../shared/shell-quote";
 import { shortenHome } from "../shared/tilde";
-import { badge, h, textButton } from "./dom";
+import { h, textButton } from "./dom";
 import { composing } from "./ime";
 import { posixShell, typeAtPrompt } from "./new-task";
 import { closeOverlays, focusOwner, giveBack, keepFocusIn, overlayClosed, overlayOpened, toast } from "./overlay";
+import { baseName } from "./paths";
 import type { WorkspaceManager } from "./workspaces";
 
+/** What the list says of a worktree: a word or two in the row, the whole of it in the tooltip. */
+export interface TreeState {
+	label: string;
+	detail: string;
+}
+
 /** Why a worktree cannot be chosen, or null. */
-export function keepReason(tree: GitWorktree, inUse: boolean): string | null {
-	if (inUse) return "使用中";
-	if (tree.locked) return "ロック中";
-	if (tree.changes === null || tree.ahead === null) return "状態を読めません";
-	if (tree.changes > 0) return `未コミット ${tree.changes} 件`;
+export function keepReason(tree: GitWorktree, inUse: boolean): TreeState | null {
+	if (inUse) return { label: "使用中", detail: "ターミナルかワークスペースで開いています" };
+	if (tree.locked) return { label: "ロック中", detail: "git worktree lock でロックされています" };
+	if (tree.changes === null || tree.ahead === null) return { label: "不明", detail: "状態を読めません" };
+	if (tree.changes > 0) return { label: "未コミット", detail: `コミットしていない変更が ${tree.changes} 件あります` };
 	// Without a branch, nothing would point at its commits any more.
-	if (!tree.branch && tree.ahead > 0) return `ブランチのないコミット ${tree.ahead} 件`;
+	if (!tree.branch && tree.ahead > 0) return { label: "ブランチなし", detail: `どのブランチにもないコミットが ${tree.ahead} 件あります` };
 	return null;
 }
 
 /** What is said of a worktree that can go. */
-export function stateText(tree: GitWorktree): string {
-	if (tree.mergedPr !== null) return `PR #${tree.mergedPr} マージ済み`;
-	return tree.ahead ? `未マージのコミット ${tree.ahead} 件` : "未マージのコミットなし";
+export function treeState(tree: GitWorktree): TreeState {
+	if (tree.mergedPr !== null) return { label: "マージ済み", detail: `PR #${tree.mergedPr} でマージ済み` };
+	return tree.ahead ? { label: "未マージ", detail: `マージしていないコミットが ${tree.ahead} 件あります` } : { label: "", detail: "マージしていないコミットはありません" };
 }
 
 /** `-d`, never `-D`: a branch git does not know to be merged stays. */
@@ -84,28 +91,29 @@ function showDialog(main: string, trees: GitWorktree[], home: string, inUse: (pa
 	closeOverlays();
 	const opener = focusOwner();
 	const chosen = new Set<GitWorktree>();
-	const submit = textButton("削除", () => run(), { primary: true, className: "clean-remove" });
+	const submit = textButton("削除", () => run(), { className: "clean-remove" });
 	const cancel = textButton("キャンセル", () => close(), { className: "task-cancel" });
 	const count = h("div.task-status", { role: "status" });
 	const update = () => {
 		submit.disabled = chosen.size === 0;
 		count.textContent = `${chosen.size} 件を選択`;
 	};
-	const rows = trees.map((tree) => {
-		const kept = keepReason(tree, inUse(tree.path));
+	// What can go first; what has to stay is below, dimmed.
+	const states = trees.map((tree) => ({ tree, kept: keepReason(tree, inUse(tree.path)) }));
+	const rows = [...states.filter(({ kept }) => !kept), ...states.filter(({ kept }) => kept)].map(({ tree, kept }) => {
 		const box = h("input", { type: "checkbox", disabled: kept !== null });
 		box.addEventListener("change", () => {
 			if (box.checked) chosen.add(tree);
 			else chosen.delete(tree);
 			update();
 		});
-		const name = tree.branch ?? "（ブランチなし）";
+		const { label, detail } = kept ?? treeState(tree);
 		return h(
 			"label.clean-row",
-			{ title: `${name}\n${tree.path}` },
+			{ title: `${shortenHome(tree.path, home)}\n${detail}` },
 			box,
-			h("span.clean-names", null, h("span.clean-branch", null, name), h("span.clean-folder", null, shortenHome(tree.path, home))),
-			badge(kept ?? stateText(tree), kept ? "waiting" : "neutral"),
+			h("span.clean-branch", null, tree.branch ?? baseName(tree.path)),
+			h("span.clean-state", null, label),
 		);
 	});
 	const panel = h(
