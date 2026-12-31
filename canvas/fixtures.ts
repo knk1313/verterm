@@ -84,6 +84,7 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	toggleConversation: "会話の表示とターミナルを切り替える",
 	openSettings: "設定",
 	newTask: "作業ツリーで新しいタスク",
+	cleanWorktrees: "作業ツリーを片付ける",
 };
 
 /** Files of a made-up project, for quick open. */

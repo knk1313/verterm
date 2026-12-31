@@ -7,6 +7,7 @@ import { type Columns, columnWidth, fitColumns } from "./columns";
 import { $, h } from "./dom";
 import { icons } from "./icons";
 import { jumpAnywhere } from "./jump";
+import { cleanWorktrees } from "./clean-worktrees";
 import { newTask } from "./new-task";
 import { setFocusHome, toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
@@ -65,6 +66,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	toggleConversation: "会話の表示とターミナルを切り替える",
 	openSettings: "設定",
 	newTask: "作業ツリーで新しいタスク",
+	cleanWorktrees: "作業ツリーを片付ける",
 };
 
 async function main() {
@@ -126,6 +128,7 @@ async function main() {
 
 	const current = () => workspaces.current;
 	const layout = () => current().layout;
+	const taskHost = () => ({ platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell ?? boot.defaultShell });
 	const actions: Record<KeyAction, () => void> = {
 		newWorkspace: () => workspaces.create(),
 		closeWorkspace: () => workspaces.requestClose(current()),
@@ -184,7 +187,8 @@ async function main() {
 		zoomReset: () => zoom(0),
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
-		newTask: () => void newTask(workspaces, { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell ?? boot.defaultShell }),
+		newTask: () => void newTask(workspaces, taskHost(), actions.cleanWorktrees),
+		cleanWorktrees: () => void cleanWorktrees(workspaces, taskHost()),
 		toggleConversation: () => {
 			const view = layout().activeView;
 			if (view?.toggleConversation) view.toggleConversation();
@@ -256,7 +260,7 @@ async function main() {
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])
-			.filter((action) => action !== "commandPalette" && !(noTask && action === "newTask"))
+			.filter((action) => action !== "commandPalette" && !(noTask && (action === "newTask" || action === "cleanWorktrees")))
 			.map((action) => ({
 				title: ACTION_TITLES[action],
 				keywords: action,

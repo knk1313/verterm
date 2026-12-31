@@ -2,8 +2,8 @@
 // Uses the user's `git` (and `gh` for pull requests); both are optional.
 
 import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
-import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitIssue, type GitStatus, type GitWorktreeInfo, parseGitRefs, type PullRequest } from "../shared/config";
+import { join, resolve } from "node:path";
+import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitIssue, type GitStatus, type GitWorktree, type GitWorktreeInfo, parseGitRefs, type PullRequest } from "../shared/config";
 import { findGitRepo, gitBranch } from "./git-repo";
 import { isInside } from "./roots";
 import { runCommand } from "./run";
@@ -306,7 +306,55 @@ export async function gitWorktreeInfo(root: string): Promise<GitWorktreeInfo | n
 	const main = /^worktree (.+?)\r?$/m.exec(list.stdout)?.[1];
 	if (!list.ok || !main) return null;
 	const branches = refs.stdout.split("\n").flatMap((ref) => (ref.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length).trim()] : []));
-	return { main, current: gitBranch(root), branches };
+	return { main, current: gitBranch(root), branches, include: await Bun.file(join(main, ".worktreeinclude")).exists() };
+}
+
+/** Merged pull requests by their last commit; empty if `gh` is missing or fails. A squash leaves no other trace of the merge. */
+async function mergedPullRequests(root: string): Promise<Map<string, number>> {
+	if (!Bun.which("gh", { PATH: process.env.PATH })) return new Map();
+	const result = await run(["gh", "pr", "list", "--state", "merged", "--json", "number,headRefOid", "--limit", "100"], root, SAFE_CONFIG, 10_000);
+	try {
+		const data = JSON.parse(result.stdout || "[]") as { number: number; headRefOid: string }[];
+		return new Map(data.filter((pr) => Number.isSafeInteger(pr.number)).map((pr) => [pr.headRefOid, pr.number]));
+	} catch {
+		return new Map();
+	}
+}
+
+/** The worktrees besides the main one, with what is left in each; null outside a repository. */
+export async function gitWorktreeList(root: string): Promise<{ main: string; trees: GitWorktree[] } | null> {
+	if (!findGitRepo(root)) return null;
+	const [listed, remoteHead, merged] = await Promise.all([
+		runGit(root, ["worktree", "list", "--porcelain"]),
+		runGit(root, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD"]),
+		mergedPullRequests(root),
+	]);
+	const blocks = listed.stdout.split(/\r?\n\r?\n/).filter((block) => block.startsWith("worktree "));
+	const value = (block: string, key: string) => new RegExp(`^${key} (.+?)\\r?$`, "m").exec(block)?.[1];
+	const main = blocks[0] && value(blocks[0], "worktree");
+	if (!listed.ok || !main) return null;
+	// The default branch on the server; without a remote, what the main folder has checked out.
+	const base = remoteHead.stdout.trim() || value(blocks[0]!, "HEAD");
+	const trees = await Promise.all(
+		blocks.slice(1).map(async (block): Promise<GitWorktree> => {
+			const path = value(block, "worktree")!;
+			const head = value(block, "HEAD");
+			const [status, commits] = await Promise.all([
+				runGit(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", NO_SUBMODULE_FILES]),
+				base && head ? runGit(main, ["rev-list", "--count", `${base}..${head}`]) : null,
+			]);
+			const mergedPr = (head && merged.get(head)) || null;
+			return {
+				path,
+				branch: value(block, "branch")?.replace(/^refs\/heads\//, "") ?? null,
+				locked: /^locked\b/m.test(block),
+				changes: status.ok ? status.stdout.split("\0").filter(Boolean).length : null,
+				ahead: mergedPr !== null ? 0 : commits?.ok ? Number(commits.stdout) : null,
+				mergedPr,
+			};
+		}),
+	);
+	return { main, trees };
 }
 
 /** Open issues via the GitHub CLI; null if `gh` is missing or fails (not a GitHub repository, signed out). */

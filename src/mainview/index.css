@@ -868,8 +868,22 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 /* ── New task in a worktree (new-task.ts) ──────────── */
 #btn-new-task[hidden] { display: none; }
 .task-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--backdrop); }
-.task-dialog { box-sizing: border-box; width: min(520px, 94vw); height: min(500px, 90vh); display: flex; flex-direction: column; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
+.task-dialog { box-sizing: border-box; width: min(520px, 94vw); height: min(560px, 90vh); display: flex; flex-direction: column; border: 1px solid var(--hairline); border-radius: var(--radius-xl); background: var(--bg); box-shadow: 0 24px 64px var(--shadow-strong); overflow: hidden; }
 .task-title { flex: none; margin: 0; padding: var(--space-5) 20px var(--space-2); font-size: var(--font-lg); font-weight: 600; }
+.task-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding-right: 20px; }
+.task-head > .btn { margin-top: var(--space-3); }
+.clean-warning { flex: none; margin: 0; padding: 0 20px var(--space-2); color: var(--text-muted); font-size: var(--font-sm); }
+.task-body.clean-list { gap: 0; }
+.clean-row { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 44px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-sm); }
+.clean-row:hover { background: var(--hover); }
+.clean-row > input { flex: none; }
+.clean-row > .badge { flex: none; }
+.clean-row:has(> input:disabled) .clean-names { opacity: 0.5; }
+.clean-names { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.clean-branch, .clean-folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clean-branch { font-family: var(--mono); }
+.clean-folder { color: var(--text-muted); }
+.clean-remove:disabled { opacity: 0.4; cursor: default; }
 .task-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) 20px var(--space-5); }
 .task-field { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .task-label { color: var(--text-muted); font-size: var(--font-sm); }

@@ -48,6 +48,7 @@ src/bun/                 メインプロセス（Bun）
   claude-code.ts         Claude Code の設定（~/.claude/settings.json）の読み書き
   codex-config.ts        Codex CLI の設定（$CODEX_HOME/config.toml）の1つのキーだけを書き換える処理
   agent-hooks.ts         エージェントの状態を知らせるフックの用意と登録
+  worktree-copy.ts       新しい作業ツリーへ .worktreeinclude のファイルをコピーするスクリプト
   agent-conversation.ts  会話の表示のために、Claude Code の会話の記録を、増えた分だけ読む
   keep-awake.ts          スリープの抑止（caffeinate など）
   resources.ts           ターミナルから動いているプロセスの CPU とメモリーの集計
@@ -86,6 +87,7 @@ src/mainview/            画面（WebView）
   statusbar.ts           ウィンドウの下端のステータスバー
   jump.ts                すべてのタブとグループから探して移る画面
   new-task.ts            作業ツリーを作ってエージェントを始めるダイアログ
+  clean-worktrees.ts     作業ツリーを片付けるダイアログ
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   control.ts             verterm コマンドの要求を実行して答える

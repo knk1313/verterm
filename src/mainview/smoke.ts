@@ -16,7 +16,8 @@ import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
 import { shellQuote } from "../shared/shell-quote";
-import { branchNameError, taskCommand } from "./new-task";
+import { cleanCommand, keepReason, stateText } from "./clean-worktrees";
+import { branchNameError, setupError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened, toast, toastDuration } from "./overlay";
@@ -6270,6 +6271,17 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		const typed = taskCommand({ main: "/r", branch: "a/b", base: "main", exists: false, agent: "claude", prompt: "- fix it's\n\tnow" });
 		const wanted = "git -C '/r' worktree add -b 'a/b' '/r-worktrees/a-b' 'main' && cd '/r-worktrees/a-b' && claude -- '- fix it'\\''s now'";
 		expect(typed === wanted, `the command is ${typed}`);
+		const prepared = taskCommand({ main: "/r", branch: "a", base: "main", exists: false, agent: "claude", prompt: "", include: true, setup: " npm install\n" });
+		expect(prepared.endsWith("&& cd '/r-worktrees/a' && ~/.verterm/worktree-copy.sh '/r' && npm install && claude"), `the command with preparation is ${prepared}`);
+		const badSetups = ["npm ci;", "npm ci; npm run build", "a || b", "a & b", "npm run dev &", "a &&", "npm ci # note", "# note"].filter((setup) => !setupError(setup));
+		expect(badSetups.length === 0 && !setupError("cd a && npm ci 2>&1 | tee a#b && npm run build"), `preparing commands judged wrongly: ${JSON.stringify(badSetups)}`);
+		const tree = { path: "/r-worktrees/a", branch: "a", locked: false, changes: 0, ahead: 0, mergedPr: null };
+		expect(keepReason(tree, false) === null && keepReason({ ...tree, ahead: 2 }, false) === null, "a clean worktree on a branch cannot be chosen");
+		const kept = [keepReason(tree, true), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keepReason({ ...tree, ...change }, false))];
+		expect(kept.every(Boolean), `worktrees that must stay can be chosen: ${JSON.stringify(kept)}`);
+		expect(stateText({ ...tree, mergedPr: 7 }).includes("#7"), "a merged pull request is not named");
+		const cleaning = cleanCommand("/r", [tree, { path: "/r b", branch: null }]);
+		expect(cleaning === "git -C '/r' worktree remove '/r-worktrees/a' && git -C '/r' branch -d 'a'; git -C '/r' worktree remove '/r b'", `the cleaning command is ${cleaning}`);
 
 		const before = workspaces.current;
 		const { root } = await api.smokeTaskRepo();
@@ -6313,17 +6325,43 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const shell = workspaces.primaryTerminal(group)!;
 			await until("the terminal is in the new worktree", () => shell.status?.cwdPath === made, 30_000);
 			await until("on the new branch", () => workspace!.root.path === made && workspace!.root.branch === "smoke/task", 30_000);
+			await until("the named ignored file in the new folder", async () => (await workspace!.files.tree("")).some((entry) => entry.name === ".env"), 10_000);
+			expect(!(await workspace.files.tree("")).some((entry) => entry.name === "kept.txt"), "an ignored file .worktreeinclude does not name was copied");
 			// What the quoting gives the shell is what was written.
 			const awkward = "a'b\\c $(x) `y` !z";
 			shell.send(`printf 'quoted[%s]\\n' ${shellQuote(awkward)}\r`);
 			await until("the quoted text unchanged", () => shell.screenText().includes(`quoted[${awkward}]`), TERMINAL_WAIT_MS);
+
+			// Cleaning up: not while a terminal is in it, then gone with its branch.
+			const openCleaning = async () => {
+				button.click();
+				(await until("the task dialog", () => document.querySelector<HTMLElement>(".task-clean"), 5000)).click();
+				return until("the list of worktrees", () => document.querySelector<HTMLElement>(".clean-list")?.closest<HTMLElement>(".task-dialog"), 20_000);
+			};
+			const busy = await openCleaning();
+			expect(busy.querySelector<HTMLInputElement>(".clean-row input")!.disabled, "a worktree a terminal is in can be chosen");
+			busy.querySelector<HTMLButtonElement>(".task-cancel")!.click();
+			shell.send(`cd ${shellQuote(root.path)}\r`);
+			await until("the terminal and the workspace left the worktree", () => shell.status?.cwdPath === root.path && workspace!.root.path === root.path, 30_000);
+			const cleaningDialog = await openCleaning();
+			await shot("clean-worktrees");
+			const box = cleaningDialog.querySelector<HTMLInputElement>(".clean-row input")!;
+			const remove = cleaningDialog.querySelector<HTMLButtonElement>(".clean-remove")!;
+			expect(!box.disabled && remove.disabled, "the worktree cannot be chosen, or can be removed without being chosen");
+			box.click();
+			remove.click();
+			await until("the worktree and its branch gone", async () => {
+				const { info } = await workspace!.files.gitWorktrees();
+				const { list } = await workspace!.files.gitWorktreeList();
+				return list?.trees.length === 0 && !info?.branches.includes("smoke/task");
+			}, 30_000);
 		} finally {
 			document.querySelector<HTMLButtonElement>(".task-cancel")?.click();
 			if (workspace) workspaces.close(workspace);
 			workspaces.switchTo(before);
 			await api.smokeTaskRepo(root.path);
 		}
-		return "bad names refused; the dialog made a group, whose terminal ran git worktree add and is in the new folder on the new branch";
+		return "bad names refused; the dialog made a group, whose terminal ran git worktree add and is in the new folder on the new branch with the file .worktreeinclude names; cleaning up refused it while in use, then removed it and its branch";
 	});
 
 	await check("cleanup", async () => {

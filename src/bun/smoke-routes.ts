@@ -18,6 +18,7 @@ import { parseAntigravityUsage } from "./usage/antigravity";
 import { codex } from "./usage/codex";
 import { growingLogs } from "./usage/logs";
 import { removeLeftovers } from "./verterm-home";
+import { installWorktreeCopy } from "./worktree-copy";
 import type { SessionState, SmokeReport, VertermConfig } from "../shared/config";
 import { json, fail } from "./respond";
 import type { RootRegistry } from "./roots";
@@ -188,7 +189,13 @@ export async function handleSmokeApi(pathname: string, request: Request, { optio
 			await mkdir(folder);
 			const git = (...args: string[]) => runGit(folder, ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false", ...args]);
 			await Bun.write(join(folder, "one.txt"), "one\n");
-			for (const step of [["init", "-q"], ["add", "one.txt"], ["commit", "-q", "-m", "smoke"]]) {
+			// "kept.txt" is ignored but not named: only .env goes into a new worktree.
+			await Bun.write(join(folder, ".gitignore"), ".env\nkept.txt\n");
+			await Bun.write(join(folder, ".worktreeinclude"), ".env\n");
+			await Bun.write(join(folder, ".env"), "SMOKE=1\n");
+			await Bun.write(join(folder, "kept.txt"), "kept\n");
+			await installWorktreeCopy();
+			for (const step of [["init", "-q"], ["add", "one.txt", ".gitignore", ".worktreeinclude"], ["commit", "-q", "-m", "smoke"]]) {
 				const done = await git(...step);
 				if (!done.ok) return fail(500, `git ${step.join(" ")} failed (${done.code})`);
 			}
