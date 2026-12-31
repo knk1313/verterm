@@ -8,6 +8,7 @@ import { $, h } from "./dom";
 import { icons } from "./icons";
 import { jumpAnywhere } from "./jump";
 import { cleanWorktrees } from "./clean-worktrees";
+import { newParent } from "./new-parent";
 import { newTask } from "./new-task";
 import { setFocusHome, toast } from "./overlay";
 import { type Command, commandPalette, quickOpen } from "./palette";
@@ -67,6 +68,7 @@ const ACTION_TITLES: Record<KeyAction, string> = {
 	openSettings: "設定",
 	newTask: "作業ツリーで新しいタスク",
 	cleanWorktrees: "作業ツリーを片付ける",
+	newParent: "親エージェントを始める",
 };
 
 async function main() {
@@ -122,7 +124,7 @@ async function main() {
 	});
 	statusbar = setupStatusbar($("statusbar"), workspaces, () => boot.config.statusBar.show, boot.platform === "win32");
 	// The `verterm` command's requests (src/bun/control.ts).
-	serveControl(workspaces);
+	serveControl(workspaces, () => taskHost());
 	// Tell the main process this page still runs, so a frozen window is noticed (src/bun/watchdog.ts).
 	startWatchdog(() => workspaces.current.layout.activeView?.kind ?? "none");
 
@@ -188,6 +190,7 @@ async function main() {
 		clearTerminal: () => layout().activeView?.clear?.(),
 		openSettings: () => settings(),
 		newTask: () => void newTask(workspaces, taskHost(), actions.cleanWorktrees),
+		newParent: () => void newParent(workspaces, taskHost()),
 		cleanWorktrees: () => void cleanWorktrees(workspaces, taskHost()),
 		toggleConversation: () => {
 			const view = layout().activeView;
@@ -260,7 +263,7 @@ async function main() {
 	// Built on demand: the shortcuts shown follow the settings.
 	const commands = (): Command[] =>
 		(Object.keys(ACTION_TITLES) as KeyAction[])
-			.filter((action) => action !== "commandPalette" && !(noTask && (action === "newTask" || action === "cleanWorktrees")))
+			.filter((action) => action !== "commandPalette" && !(noTask && (action === "newTask" || action === "cleanWorktrees" || action === "newParent")))
 			.map((action) => ({
 				title: ACTION_TITLES[action],
 				keywords: action,

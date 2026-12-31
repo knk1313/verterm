@@ -88,6 +88,8 @@ src/mainview/            画面（WebView）
   jump.ts                すべてのタブとグループから探して移る画面
   new-task.ts            作業ツリーを作ってエージェントを始めるダイアログ
   clean-worktrees.ts     作業ツリーを片付けるダイアログ
+  new-parent.ts          親エージェントを始める
+  tasks.ts               親が始めた子のエージェントの状態と、伝言
   palette.ts             クイックオープン
   notifications.ts       通知の記録と一覧
   control.ts             verterm コマンドの要求を実行して答える

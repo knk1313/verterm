@@ -33,7 +33,7 @@ export function keepReason(tree: GitWorktree, inUse: boolean): TreeState | null 
 /** What is said of a worktree that can go. */
 export function treeState(tree: GitWorktree): TreeState {
 	if (tree.mergedPr !== null) return { label: "マージ済み", detail: `PR #${tree.mergedPr} でマージ済み` };
-	return tree.ahead ? { label: "未マージ", detail: `マージしていないコミットが ${tree.ahead} 件あります` } : { label: "", detail: "マージしていないコミットはありません" };
+	return tree.ahead ? { label: "未マージ", detail: `マージしていないコミットが ${tree.ahead} 件あります` } : { label: "変更なし", detail: "マージしていないコミットはありません" };
 }
 
 /** `-d`, never `-D`: a branch git does not know to be merged stays. */

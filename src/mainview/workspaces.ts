@@ -27,6 +27,7 @@ import { isAbsolutePath, normalizePath, toPosix } from "./paths";
 import { NotificationCenter } from "./notifications";
 import { copyText, menuUnder, toast } from "./overlay";
 import { restoreScroll, watchScroll } from "./scroll-keeper";
+import { TaskBook } from "./tasks";
 import { createTerminalTab, type TerminalTab } from "./terminal";
 import { commitDiffKey, createBrowserTab, createCommitDiffTab, createDiffTab, createFileTab, diffKey, fileKey, type ViewerContext } from "./viewers";
 
@@ -82,6 +83,8 @@ const isInside = (path: string, folder: string) =>
 
 export class WorkspaceManager {
 	readonly list: Workspace[] = [];
+	/** The child agents (`verterm task`). */
+	readonly tasks = new TaskBook(this);
 	/** Each folder's absolute path by its root id: tabs keep the root they were opened from (see followMove). */
 	private rootPaths = new Map<string, string>();
 	readonly notifications: NotificationCenter<Workspace>;
@@ -238,6 +241,23 @@ export class WorkspaceManager {
 		this.switchGroup(workspace, group);
 		group.layout.newTerminal();
 		return group;
+	}
+
+	/**
+	 * Open a group with one terminal without showing it, after the last of the groups that hold `beside`
+	 * (a child agent goes under its parent and the children before it). Its shell starts at once.
+	 */
+	addBehind(workspace: Workspace, name: string, beside: TerminalTab[]): { group: Group; terminal: TerminalTab } {
+		const last = Math.max(...beside.map((view) => workspace.groups.findIndex((group) => group.layout.views().includes(view))));
+		const group = this.addGroup(workspace, name, last < 0 ? undefined : last + 1);
+		const keyboard = document.activeElement;
+		group.layout.newTerminal();
+		// Behind the group on screen: not focused, and the person types on where they were.
+		group.layout.hide();
+		if (keyboard instanceof HTMLElement && keyboard !== document.activeElement && keyboard.isConnected) keyboard.focus({ preventScroll: true });
+		const terminal = this.groupTerminals(group)[0]!;
+		terminal.startNow();
+		return { group, terminal };
 	}
 
 	/** Show `group` in its workspace (on screen at once if the workspace is in front). */
@@ -871,6 +891,7 @@ export class WorkspaceManager {
 	private onTerminalStatus(workspace: Workspace, group: Group, terminal: TerminalTab, status: TerminalStatus) {
 		if (status.cwd) group.layout.setTitle(terminal, status.cwd);
 		this.noticeAgentState(workspace, terminal, status.agentState);
+		this.tasks.noticeStatus(terminal);
 		// The workspace's folder (file tree, search, git) is where the shell is:
 		// the repository it is in, or else the directory itself, so the tree
 		// matches the folder named in the workspace's row. One exception: a

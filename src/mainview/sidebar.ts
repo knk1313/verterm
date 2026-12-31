@@ -149,7 +149,7 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 	const detail = reported?.detail ?? (unread ? unread.body || unread.title : null);
 	const detailKind = reported?.detail ? (reported.asking ? ".asking" : "") : unread ? ".notice" : "";
 	const row = h(
-		`div.group-row${active ? ".active" : ""}`,
+		`div.group-row${active ? ".active" : ""}${manager.tasks.isChild(workspace, group) ? ".child" : ""}`,
 		{
 			tabindex: "0",
 			"aria-current": active ? "true" : undefined,

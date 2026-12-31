@@ -103,8 +103,10 @@ export interface TerminalTab extends TabView {
 	compose(text: string): boolean;
 	/** Whether the program asked for bracketed paste: without it, pasted line breaks submit. */
 	bracketedPaste(): boolean;
-	/** The text currently on screen, one line per row (for tests). */
+	/** The text currently on screen, one line per row. */
 	screenText(): string;
+	/** What Claude Code shows at the bottom of the screen now: its box, or a question. */
+	agentScreen(): AgentScreen;
 	/** ghostty-web's hidden input element (IME target). */
 	inputElement(): HTMLTextAreaElement | null;
 	/** The compositions that ended without the user ending them, the last 20 (for tests; see CompositionEnding). */
@@ -847,6 +849,10 @@ export function createTerminalTab(
 			// Read from the renderer's private theme: the colours really used for drawing.
 			const drawn = (term?.renderer as unknown as { theme?: { selectionBackground?: string; selectionForeground?: string } } | undefined)?.theme;
 			return drawn?.selectionBackground && drawn.selectionForeground ? { background: drawn.selectionBackground, foreground: drawn.selectionForeground } : null;
+		},
+		agentScreen() {
+			flushOutput();
+			return agentScreen();
 		},
 		screenText() {
 			flushOutput();
