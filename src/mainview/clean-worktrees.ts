@@ -48,6 +48,8 @@ export async function cleanWorktrees(manager: WorkspaceManager, host: { platform
 	if (opening) return;
 	opening = true;
 	const workspace = manager.current;
+	// Asking GitHub for the merged pull requests may take up to 10 s; an answer from git alone needs no notice.
+	const slow = setTimeout(() => toast("作業ツリーを読み込み中…"), 500);
 	try {
 		const { list } = await workspace.files.gitWorktreeList();
 		if (!list) {
@@ -73,6 +75,7 @@ export async function cleanWorktrees(manager: WorkspaceManager, host: { platform
 	} catch (error) {
 		toast(`作業ツリーを読めませんでした: ${error instanceof Error ? error.message : String(error)}`, "error");
 	} finally {
+		clearTimeout(slow);
 		opening = false;
 	}
 }
