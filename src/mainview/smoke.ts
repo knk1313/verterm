@@ -16,7 +16,7 @@ import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
 import { shellQuote } from "../shared/shell-quote";
-import { cleanCommand, keepReason, stateText } from "./clean-worktrees";
+import { cleanCommand, keepReason, treeState } from "./clean-worktrees";
 import { branchNameError, setupError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
@@ -6279,7 +6279,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(keepReason(tree, false) === null && keepReason({ ...tree, ahead: 2 }, false) === null, "a clean worktree on a branch cannot be chosen");
 		const kept = [keepReason(tree, true), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keepReason({ ...tree, ...change }, false))];
 		expect(kept.every(Boolean), `worktrees that must stay can be chosen: ${JSON.stringify(kept)}`);
-		expect(stateText({ ...tree, mergedPr: 7 }).includes("#7"), "a merged pull request is not named");
+		expect(treeState({ ...tree, mergedPr: 7 }).detail.includes("#7"), "a merged pull request is not named");
 		const cleaning = cleanCommand("/r", [tree, { path: "/r b", branch: null }]);
 		expect(cleaning === "git -C '/r' worktree remove '/r-worktrees/a' && git -C '/r' branch -d 'a'; git -C '/r' worktree remove '/r b'", `the cleaning command is ${cleaning}`);
 
