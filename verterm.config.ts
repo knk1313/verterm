@@ -94,6 +94,7 @@ export default defineConfig({
 		newWorkspace: ["cmd+shift+n"],
 		// macOS だけのキー。Windows/Linux では Ctrl+Shift+Alt+N になり、先の newWorkspace が使う。
 		newTask: ["ctrl+cmd+shift+n"],
+		cleanWorktrees: [],
 		closeWorkspace: ["cmd+shift+w"],
 		nextWorkspace: ["ctrl+cmd+right"],
 		prevWorkspace: ["ctrl+cmd+left"],

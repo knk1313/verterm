@@ -23,7 +23,7 @@ import type {
 } from "../shared/config";
 import { Conversations, readConversation, readConversationImage } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
-import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, pullRequest } from "./git";
+import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, gitWorktreeList, pullRequest } from "./git";
 import { defaultShell, expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
 import { keepAwake } from "./keep-awake";
@@ -387,6 +387,11 @@ export function startServer(options: ServerOptions) {
 			case "/api/git/worktrees": {
 				const root = roots.path(rootId);
 				return root ? json({ info: await gitWorktreeInfo(root) }) : fail(404, "unknown root");
+			}
+
+			case "/api/git/worktree-list": {
+				const root = roots.path(rootId);
+				return root ? json({ list: await gitWorktreeList(root) }) : fail(404, "unknown root");
 			}
 
 			case "/api/git/issues": {

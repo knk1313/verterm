@@ -13,6 +13,7 @@ import type {
 	GitHistory,
 	GitIssue,
 	GitStatus,
+	GitWorktree,
 	GitWorktreeInfo,
 	PullRequest,
 	RestoredSession,
@@ -102,6 +103,8 @@ export interface RootApi {
 	pullRequest(): Promise<PullRequest | null>;
 	/** What a new worktree needs to know; null outside a repository. */
 	gitWorktrees(): Promise<{ info: GitWorktreeInfo | null }>;
+	/** The worktrees besides the main one; null outside a repository. */
+	gitWorktreeList(): Promise<{ list: { main: string; trees: GitWorktree[] } | null }>;
 	/** Open GitHub issues; null when `gh` cannot list them. */
 	gitIssues(): Promise<{ issues: GitIssue[] | null }>;
 	/** What building this .tex file works on (its `%!TEX root`) and the PDF it makes. */
@@ -286,6 +289,7 @@ export const api = {
 			gitCommitDiff: async (commit, path) => (await request<{ diff: string }>("/api/git/commit-diff", { root, commit, path })).diff,
 			pullRequest: async () => (await request<{ pr: PullRequest | null }>("/api/git/pr", { root })).pr,
 			gitWorktrees: () => request<{ info: GitWorktreeInfo | null }>("/api/git/worktrees", { root }),
+			gitWorktreeList: () => request<{ list: { main: string; trees: GitWorktree[] } | null }>("/api/git/worktree-list", { root }),
 			gitIssues: () => request<{ issues: GitIssue[] | null }>("/api/git/issues", { root }),
 			texTarget: (path) => request<TexTarget>("/api/tex/target", { root, path }),
 			buildTex: (path) => request<TexBuildResult>("/api/tex/build", { root, path }, post()),

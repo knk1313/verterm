@@ -22,6 +22,7 @@ import { PetMirror, petsBaseDir, smokePetsDir } from "./pets";
 import { cliDir, ControlHub, installCli } from "./control";
 import { configProblem, defaultConfig, projectLayout, saveProjectLayouts, initialWorkspace, isDirectory, loadConfig, loadSession, saveSession, updateConfig, workspaceFromEnv } from "./settings";
 import { dlopen, FFIType } from "bun:ffi";
+import { installWorktreeCopy } from "./worktree-copy";
 
 // VERTERM_SMOKE=1 makes the view test itself and report back (scripts/smoke.mjs).
 const smoke = process.env.VERTERM_SMOKE === "1";
@@ -154,6 +155,7 @@ if (!smoke) {
 	installQuitGuard();
 	void installClaudeHook();
 	void installAgentHook();
+	void installWorktreeCopy();
 }
 
 const mainWindow = new BrowserWindow({

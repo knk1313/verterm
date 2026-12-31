@@ -276,6 +276,7 @@ function sampleRoot(id: string): RootApi {
 		gitCommitDiff: async () => "",
 		pullRequest: async () => null,
 		gitWorktrees: async () => ({ info: null }),
+		gitWorktreeList: async () => ({ list: null }),
 		gitIssues: async () => ({ issues: null }),
 		texTarget: refused("TeX"),
 		buildTex: refused("TeX"),

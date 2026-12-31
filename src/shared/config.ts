@@ -145,7 +145,8 @@ export type KeyAction =
 	| "clearTerminal"
 	| "toggleConversation"
 	| "openSettings"
-	| "newTask";
+	| "newTask"
+	| "cleanWorktrees";
 
 /** An open GitHub issue, as `gh issue list` gives it. The title is anyone's text. */
 export interface GitIssue {
@@ -162,6 +163,22 @@ export interface GitWorktreeInfo {
 	current: string | null;
 	/** Local branches. */
 	branches: string[];
+	/** The main folder has a .worktreeinclude: files to copy into a new worktree. */
+	include: boolean;
+}
+
+/** A worktree besides the main one, and what would be lost with it. */
+export interface GitWorktree {
+	path: string;
+	/** null when detached. */
+	branch: string | null;
+	locked: boolean;
+	/** Files changed or untracked; null if git could not tell. */
+	changes: number | null;
+	/** Commits the default branch does not have (0 once a pull request with them was merged); null if git could not tell. */
+	ahead: number | null;
+	/** The merged pull request whose last commit is the one checked out here. */
+	mergedPr: number | null;
 }
 
 export function defineConfig(config: VertermConfig): VertermConfig {

@@ -139,7 +139,7 @@ function digitJump(event: KeyboardEvent, isMac: boolean): { target: "workspace" 
 const NOT_UNDER_AN_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["closeTab", "closeGroup", "closeWorkspace", "clearTerminal"]);
 
 /** These close or lie over the overlay themselves, or change nothing behind it. */
-const KEEPS_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["toggleSidebar", "zoomIn", "zoomOut", "zoomReset", "quickOpen", "commandPalette", "jumpAnywhere", "toggleNotifications", "openSettings", "newTask"]);
+const KEEPS_OVERLAY: ReadonlySet<KeyAction> = new Set<KeyAction>(["toggleSidebar", "zoomIn", "zoomOut", "zoomReset", "quickOpen", "commandPalette", "jumpAnywhere", "toggleNotifications", "openSettings", "newTask", "cleanWorktrees"]);
 
 let suspended = false;
 let rebuild = () => {};

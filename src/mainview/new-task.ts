@@ -42,11 +42,15 @@ export function branchNameError(name: string): string | null {
 /** Where a task's worktree goes: beside the repository's main folder. */
 export const taskFolder = (main: string, branch: string): string => `${main}-worktrees/${branch.replaceAll("/", "-")}`;
 
-export function taskCommand(task: { main: string; branch: string; base: string; exists: boolean; agent: TaskAgent; prompt: string }): string {
+export function taskCommand(task: { main: string; branch: string; base: string; exists: boolean; agent: TaskAgent; prompt: string; include?: boolean; setup?: string }): string {
 	const { main, branch, base, exists, agent } = task;
 	const dir = shellQuote(taskFolder(main, branch));
 	const add = exists ? `${dir} ${shellQuote(branch)}` : `-b ${shellQuote(branch)} ${dir} ${shellQuote(base)}`;
 	let command = `git -C ${shellQuote(main)} worktree add ${add} && cd ${dir}`;
+	// Written by src/bun/worktree-copy.ts. It never fails: the task goes on without the files.
+	if (task.include) command += ` && ~/.verterm/worktree-copy.sh ${shellQuote(main)}`;
+	const setup = task.setup?.replace(/[\x00-\x20\x7f-\x9f]+/g, " ").trim();
+	if (setup) command += ` && ${setup}`;
 	if (agent === "none") return command;
 	command += ` && ${agent}`;
 	// One line: a line break would run the command early, and a tab would ask the shell to complete.
@@ -57,7 +61,7 @@ export function taskCommand(task: { main: string; branch: string; base: string; 
 }
 
 /** Type `command` once the new shell has drawn its prompt (before that, a long line may be cut short). */
-async function typeAtPrompt(terminal: TerminalTab, command: string) {
+export async function typeAtPrompt(terminal: TerminalTab, command: string) {
 	await terminal.whenReady;
 	const deadline = Date.now() + 5000;
 	let last = "";
@@ -73,14 +77,34 @@ async function typeAtPrompt(terminal: TerminalTab, command: string) {
 	terminal.send(`${command}\r`);
 }
 
+/** The commands typed here are for a POSIX shell or fish (PowerShell 5.1 has no "&&", and quotes otherwise). */
+export const posixShell = (host: { platform: string; shell: string }) => host.platform !== "win32" && /(^|\/)((ba|z|da|k)?sh|fish)$/.test(host.shell);
+
+/** The preparing command last used for a repository. Kept here, not in the repository: only the person's own words are typed. */
+const setupKey = (main: string) => `verterm.taskSetup:${main}`;
+function savedSetup(main: string): string {
+	try {
+		return localStorage.getItem(setupKey(main)) ?? "";
+	} catch {
+		return "";
+	}
+}
+function saveSetup(main: string, setup: string) {
+	try {
+		if (setup) localStorage.setItem(setupKey(main), setup);
+		else localStorage.removeItem(setupKey(main));
+	} catch {
+		// ignore storage errors
+	}
+}
+
 let closeDialog: (() => void) | null = null;
 let opening = false;
 
 /** Open the dialog for the workspace in front; while it is open, close it (the shortcut toggles). */
-export async function newTask(manager: WorkspaceManager, host: { platform: string; home: string; shell: string }) {
+export async function newTask(manager: WorkspaceManager, host: { platform: string; home: string; shell: string }, clean: () => void) {
 	if (closeDialog) return closeDialog();
-	// The command is for a POSIX shell or fish (PowerShell 5.1 has no "&&", and quotes otherwise).
-	if (host.platform === "win32" || !/(^|\/)((ba|z|da|k)?sh|fish)$/.test(host.shell)) {
+	if (!posixShell(host)) {
 		toast("このシェルでは使えません");
 		return;
 	}
@@ -94,7 +118,7 @@ export async function newTask(manager: WorkspaceManager, host: { platform: strin
 			toast("git リポジトリではありません");
 			return;
 		}
-		showDialog(info, host.home, () => files.gitIssues(), (command, branch) => {
+		showDialog(info, host.home, clean, () => files.gitIssues(), (command, branch) => {
 			if (!manager.list.includes(workspace)) return;
 			manager.switchTo(workspace);
 			const group = manager.newGroup(workspace);
@@ -115,6 +139,7 @@ let draft: { main: string; branch: string; prompt: string } | null = null;
 function showDialog(
 	info: GitWorktreeInfo,
 	home: string,
+	clean: () => void,
 	loadIssues: () => ReturnType<ReturnType<typeof api.forRoot>["gitIssues"]>,
 	create: (command: string, branch: string) => void,
 ) {
@@ -129,6 +154,8 @@ function showDialog(
 	const agent = h("select.field.settings-input.task-agent", { "aria-label": "エージェント" }, ...AGENTS.map(([value, label]) => h("option", { value }, label)));
 	agent.value = lastAgent;
 	const prompt = h("textarea.task-prompt", { rows: "3", maxlength: String(MAX_PROMPT), "aria-label": "最初の指示" });
+	const setup = h("input.field.settings-input.task-setup", { type: "text", spellcheck: "false", autocomplete: "off", autocapitalize: "off", placeholder: "npm install", "aria-label": "準備のコマンド" });
+	setup.value = savedSetup(info.main);
 	if (draft?.main === info.main) {
 		branch.value = draft.branch;
 		prompt.value = draft.prompt;
@@ -185,12 +212,13 @@ function showDialog(
 	const panel = h(
 		"div.task-dialog",
 		{ role: "dialog", "aria-modal": "true", "aria-label": "新しいタスク" },
-		h("h2.task-title", null, "新しいタスク"),
+		h("div.task-head", null, h("h2.task-title", null, "新しいタスク"), textButton("片付ける…", () => (close(), clean()), { className: "task-clean", attrs: { title: "作業ツリーを片付ける" } })),
 		h(
 			"div.task-body",
 			null,
 			field("ブランチ名", branch),
 			h("div.task-pair", null, field("元にするブランチ", base), field("エージェント", agent)),
+			field("準備のコマンド（任意）", setup),
 			field("最初の指示（任意）", prompt),
 			h("div.task-field.issues", null, h("span.task-label", null, "Issue から始める"), filter, list),
 		),
@@ -210,7 +238,8 @@ function showDialog(
 		const name = branch.value;
 		if (branchNameError(name)) return;
 		lastAgent = agent.value as TaskAgent;
-		const command = taskCommand({ main: info.main, branch: name, base: base.value || "HEAD", exists: info.branches.includes(name), agent: lastAgent, prompt: prompt.value });
+		saveSetup(info.main, setup.value.trim());
+		const command = taskCommand({ main: info.main, branch: name, base: base.value || "HEAD", exists: info.branches.includes(name), agent: lastAgent, prompt: prompt.value, include: info.include, setup: setup.value });
 		close();
 		draft = null;
 		create(command, name);
@@ -224,7 +253,7 @@ function showDialog(
 			event.stopPropagation();
 			close();
 		} else if (event.key === "Enter") {
-			const submits = event.target === branch || (event.target === prompt && (event.metaKey || event.ctrlKey));
+			const submits = event.target === branch || event.target === setup || (event.target === prompt && (event.metaKey || event.ctrlKey));
 			if (!submits && event.target !== filter) return;
 			event.preventDefault();
 			if (submits) run();
