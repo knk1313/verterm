@@ -6393,6 +6393,9 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const ask = { branch: "smoke/child", base: null, title: "子の作業", prompt: `${root.path}/told.md` };
 			const agent = `sh ${shellQuote(`${root.path}/agent.sh`)}`;
 			const group = workspace.group;
+			parent.focus?.();
+			const keyboard = document.activeElement;
+			expect(keyboard && parent.el.contains(keyboard), "the parent's terminal did not take the keyboard");
 			const child = await workspaces.tasks.start(workspace, parent, host, ask, agent);
 			expect(workspace.group === group && workspace.groups.length === 2, "starting a child changed the group on screen, or made no group");
 			const terminal = workspaces.primaryTerminal(workspace.groups[1]!)!;
@@ -6406,6 +6409,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			parent.send("verterm task wait; echo WAITED_$((3+4))\r");
 			await until("the parent told of the child", () => parent.output().includes("WAITED_7"), 60_000);
 			expect(parent.output().includes("テストはすべて通りました"), `the child's reply is missing: ${JSON.stringify(parent.output().slice(-600))}`);
+			// Also once the child's terminal has started, which it does after the command answered.
+			expect(document.activeElement === keyboard && workspace.group === group, "starting a child took the keyboard or the screen from the parent");
 			await shot("child-agents");
 			const read = async (name: string) => (await workspaces.tasks.list(parent.scrollbackId), await fetch(api.forRoot((terminal.status?.root ?? root).id).fileUrl(name)).then((answer) => answer.text()));
 			expect((await read("told.txt")) === told, `the child was told ${JSON.stringify(await read("told.txt"))}`);
@@ -6425,7 +6430,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			workspaces.switchTo(before);
 			await api.smokeTaskRepo(root.path);
 		}
-		return "a child started behind the parent, indented under it, told its instructions unchanged in its own worktree; wait printed its reply; a message reached it, but not while it asked; a second child on the branch and a child of a child refused";
+		return "a child started behind the parent, which kept the screen and the keyboard, indented under it, told its instructions unchanged in its own worktree; wait printed its reply; a message reached it, but not while it asked; a second child on the branch and a child of a child refused";
 	});
 
 	await check("cleanup", async () => {
