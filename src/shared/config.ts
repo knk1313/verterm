@@ -146,7 +146,8 @@ export type KeyAction =
 	| "toggleConversation"
 	| "openSettings"
 	| "newTask"
-	| "cleanWorktrees";
+	| "cleanWorktrees"
+	| "newParent";
 
 /** An open GitHub issue, as `gh issue list` gives it. The title is anyone's text. */
 export interface GitIssue {

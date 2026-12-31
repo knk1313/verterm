@@ -18,6 +18,7 @@ import { api, ConflictError, smokeTerminals } from "./api";
 import { shellQuote } from "../shared/shell-quote";
 import { cleanCommand, keepReason, treeState } from "./clean-worktrees";
 import { branchNameError, setupError, taskCommand } from "./new-task";
+import { phaseOf } from "./tasks";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened, toast, toastDuration } from "./overlay";
@@ -6362,6 +6363,76 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await api.smokeTaskRepo(root.path);
 		}
 		return "bad names refused; the dialog made a group, whose terminal ran git worktree add and is in the new folder on the new branch with the file .worktreeinclude names; cleaning up refused it while in use, then removed it and its branch";
+	});
+
+	await check("child-agents", async () => {
+		const quiet = { agent: null, process: null, agentState: null };
+		const asks = { agent: "claude", state: "waiting", since: 0 } as const;
+		const phases = [phaseOf(quiet, false), phaseOf(quiet, true), phaseOf({ ...quiet, agentState: asks }, true), phaseOf({ ...quiet, agentState: { ...asks, asking: false } }, true)].join(" ");
+		expect(phases === "starting ended waiting done", `the phases are ${phases}`);
+		if (isWindows) return "phases only on Windows (the commands are for a POSIX shell)";
+
+		const before = workspaces.current;
+		const { root } = await api.smokeTaskRepo();
+		let workspace: Workspace | null = null;
+		try {
+			const made = workspaces.create(root);
+			workspace = made.workspace;
+			const parent = made.terminal;
+			await until("the parent in the repository", () => parent.status?.root?.id === root.id, 30_000);
+			// Stands in for Claude Code: keeps what it was told, finishes, takes a message, then asks.
+			const report = (state: string, transcript = "") => `printf '\\033]7777;verterm-agent;claude;${state};%s\\007' "${transcript}"`;
+			const files = workspace.files;
+			await files.writeNew("agent.sh", new Blob([[
+				`printf '\\033[?2004h'`, report("running"), `printf '%s' "$2" > told.txt`, "sleep 1", report("done", "$VERTERM_SMOKE_TRANSCRIPTS/done.jsonl"),
+				"read -r message", report("running"), `printf '%s' "$message" > message.txt`, "sleep 1", report("waiting"), "sleep 60", "",
+			].join("\n")]));
+			const told = `- "1" $(echo no) 'x'\n\n日本語の2行目`;
+			await files.writeNew("told.md", new Blob([told]));
+			const host = { platform: boot.platform, home: boot.home, shell: boot.config.terminal.shell ?? boot.defaultShell };
+			const ask = { branch: "smoke/child", base: null, title: "子の作業", prompt: `${root.path}/told.md` };
+			const agent = `sh ${shellQuote(`${root.path}/agent.sh`)}`;
+			const group = workspace.group;
+			parent.focus?.();
+			const keyboard = document.activeElement;
+			expect(keyboard && parent.el.contains(keyboard), "the parent's terminal did not take the keyboard");
+			const child = await workspaces.tasks.start(workspace, parent, host, ask, agent);
+			expect(workspace.group === group && workspace.groups.length === 2, "starting a child changed the group on screen, or made no group");
+			const terminal = workspaces.primaryTerminal(workspace.groups[1]!)!;
+			const row = await until("the child's row under its parent's", () => (rowOf(terminal)?.classList.contains("child") ? rowOf(terminal) : null));
+			expect(row!.previousElementSibling === rowOf(parent) && row!.textContent!.includes("子の作業"), "the child's row is not under its parent's, by its title");
+			const state = await until("the child's state", () => rowOf(terminal)?.querySelector(".group-row-state")?.textContent);
+			expect(/^(実行中|完了|入力待ち|待機中)$/.test(state!), `the child's row says "${state}", not the state alone`);
+			const refused = async (what: string, run: () => Promise<unknown>) => expect(await run().then(() => false, () => true), `${what} was not refused`);
+			await refused("a second child on the same branch", () => workspaces.tasks.start(workspace!, parent, host, ask, agent));
+			await refused("a child of a child", () => workspaces.tasks.start(workspace!, terminal, host, { ...ask, branch: "smoke/other" }, agent));
+
+			// As the parent does it: the command waits, and prints what the child said.
+			parent.send("verterm task wait; echo WAITED_$((3+4))\r");
+			await until("the parent told of the child", () => parent.output().includes("WAITED_7"), 60_000);
+			expect(parent.output().includes("テストはすべて通りました"), `the child's reply is missing: ${JSON.stringify(parent.output().slice(-600))}`);
+			// Also once the child's terminal has started, which it does after the command answered.
+			expect(document.activeElement === keyboard && workspace.group === group, "starting a child took the keyboard or the screen from the parent");
+			await shot("child-agents");
+			const read = async (name: string) => (await workspaces.tasks.list(parent.scrollbackId), await fetch(api.forRoot((terminal.status?.root ?? root).id).fileUrl(name)).then((answer) => answer.text()));
+			expect((await read("told.txt")) === told, `the child was told ${JSON.stringify(await read("told.txt"))}`);
+			expect(terminal.status?.cwdPath === child.folder, `the child is in ${terminal.status?.cwdPath}, not ${child.folder}`);
+
+			parent.send("verterm task send smoke/child 'もう一度'; verterm task wait; echo ASKED_$((4+4))\r");
+			await until("the parent told of the question", () => parent.output().includes("ASKED_8"), 60_000);
+			expect((await read("message.txt")).includes("もう一度"), "the message did not reach the child");
+			expect(workspaces.tasks.list(parent.scrollbackId)[0]?.phase === "waiting", "the child that asks is not shown as waiting");
+			await refused("a message to a child that asks", () => workspaces.tasks.send(parent.scrollbackId, "smoke/child", "1"));
+
+			workspaces.closeGroup(workspace, workspace.groups[1]!);
+			const { tasks, working } = await workspaces.tasks.take(parent.scrollbackId);
+			expect(tasks[0]?.phase === "closed" && working === 0 && workspaces.tasks.list(parent.scrollbackId).length === 0, `a closed child is told as ${JSON.stringify(tasks)}`);
+		} finally {
+			if (workspace) workspaces.close(workspace);
+			workspaces.switchTo(before);
+			await api.smokeTaskRepo(root.path);
+		}
+		return "a child started behind the parent, which kept the screen and the keyboard, indented under it, told its instructions unchanged in its own worktree; wait printed its reply; a message reached it, but not while it asked; a second child on the branch and a child of a child refused";
 	});
 
 	await check("cleanup", async () => {

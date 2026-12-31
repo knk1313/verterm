@@ -85,6 +85,7 @@ export const ACTION_TITLES: Record<KeyAction, string> = {
 	openSettings: "設定",
 	newTask: "作業ツリーで新しいタスク",
 	cleanWorktrees: "作業ツリーを片付ける",
+	newParent: "親エージェントを始める",
 };
 
 /** Files of a made-up project, for quick open. */

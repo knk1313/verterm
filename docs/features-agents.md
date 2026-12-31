@@ -73,6 +73,7 @@ verterm send-key [--pane <ID>] <キー>          # enter、tab、escape、backsp
 verterm notify [--pane <ID>] [--title <見出し>] [--body <本文>]  # OSC 9 などと同じ通知（`--body` なしの残りの語は本文）
 verterm status set <キー> <文字> [--pane <ID>]   # グループの一覧の上の、ワークスペースの行に1行出す（同じキーで上書き）
 verterm status clear <キー> [--pane <ID>]       # その行を消す
+verterm task …                                # 子のエージェントに任せる（features-tasks.md の「親エージェントに任せる」）
 ```
 
 - `--pane` を省くと、コマンドを実行したターミナルが対象です。`split` は、そのペインのあるグループの中で分け（そのグループが映っていなくても）、行は増やしません。各ターミナルには、自分の ID が `VERTERM_PANE_ID` に入っています。ID は、セッションの復元で戻したタブでも変わりません。

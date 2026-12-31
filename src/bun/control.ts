@@ -20,6 +20,7 @@
 
 import { join } from "node:path";
 import { type ControlReply, type ControlRequest, parseControlRequest } from "../shared/control";
+import { CHILD_RULES, GUIDE } from "../shared/task-guide";
 import { installScript, VERTERM_HOME } from "./verterm-home";
 
 /** How long a request waits for the view to answer. */
@@ -155,6 +156,10 @@ function sameKey(given: string, expected: string): boolean {
  * address and key verTerm put in its environment; nothing else knows them.
  */
 export const CLI_SCRIPT = `// verTerm's command: written by verTerm at launch, do not edit (see docs/features.md).
+import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+const GUIDE = ${JSON.stringify(GUIDE)};
+const CHILD_RULES = ${JSON.stringify(CHILD_RULES)};
 const USAGE = \`usage:
   verterm list [--json]
   verterm split right|down [--pane <id>] [--cmd <command>]
@@ -163,6 +168,10 @@ const USAGE = \`usage:
   verterm notify [--pane <id>] [--title <title>] [--body <body>]
   verterm status set <key> <text> [--pane <id>]
   verterm status clear <key> [--pane <id>]
+  verterm task start --branch <name> [--base <branch>] [--title <title>]   (instructions on standard input)
+  verterm task wait | list [--json]
+  verterm task send <branch>   (message on standard input)
+  verterm task guide           (how an agent uses these)
 Without --pane, the pane the command runs in.\`;
 const url = process.env.VERTERM_CONTROL;
 const key = process.env.VERTERM_CONTROL_KEY;
@@ -175,13 +184,17 @@ if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
 	console.log(USAGE);
 	process.exit(args.length === 0 ? 2 : 0);
 }
+if (args[0] === "task" && args[1] === "guide") {
+	console.log(GUIDE);
+	process.exit(0);
+}
 if (!url || !key) fail("not in a verTerm terminal (VERTERM_CONTROL is not set)");
 const options = {};
 const words = [];
 for (let i = 0; i < args.length; i++) {
 	const arg = args[i];
 	if (arg === "--json") options.json = true;
-	else if (arg === "--pane" || arg === "--cmd" || arg === "--title" || arg === "--body") {
+	else if (arg === "--pane" || arg === "--cmd" || arg === "--title" || arg === "--body" || arg === "--branch" || arg === "--base") {
 		if (i + 1 >= args.length) fail(arg + " needs a value", 2);
 		options[arg.slice(2)] = args[++i];
 	} else if (arg === "--") {
@@ -191,6 +204,77 @@ for (let i = 0; i < args.length; i++) {
 }
 const pane = options.pane ?? process.env.VERTERM_PANE_ID ?? null;
 const [command, ...rest] = words;
+/** Ask verTerm, and give its answer; on a refusal, say why and end. */
+const ask = async (request) => {
+	let response;
+	try {
+		response = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: JSON.stringify(request) });
+	} catch (error) {
+		fail("verTerm did not answer (" + (error?.message ?? error) + ")");
+	}
+	const reply = await response.json().catch(() => ({ ok: false, error: "HTTP " + response.status }));
+	if (!reply.ok) fail(reply.error);
+	return reply.result ?? {};
+};
+/** The words after the command, or else what is on standard input. */
+const wordsOrInput = async (given) => {
+	const text = given.length > 0 ? given.join(" ") : process.stdin.isTTY ? "" : await Bun.stdin.text();
+	if (!text.trim()) fail("no text (give it on standard input)", 2);
+	return text;
+};
+const PHASES = { starting: "準備中", running: "実行中", waiting: "ユーザーの答えを待っている", done: "完了", failed: "始められなかった", ended: "エージェントが終了した", closed: "画面が閉じられた" };
+const showTask = (task) => {
+	console.log("[" + PHASES[task.phase] + "] " + task.branch + (task.title !== task.branch ? "（" + task.title + "）" : ""));
+	console.log("  元のブランチ: " + task.base + "  フォルダー: " + task.folder);
+	if (task.detail) console.log(task.detail);
+	if (task.reply) console.log("--- 子の返答 ---\\n" + task.reply + "\\n--- ここまで ---");
+};
+async function runTask(name, given) {
+	if (name === "start") {
+		if (!options.branch) fail("task start needs --branch <name>", 2);
+		const instructions = await wordsOrInput(given);
+		if (instructions.length > 50000) fail("instructions too long (up to 50000 characters)");
+		// Beside this script's folder (~/.verterm/tasks), readable by the user only. A day is long enough for the child to have read its own.
+		const folder = join(import.meta.dir, "..", "tasks");
+		await mkdir(folder, { recursive: true, mode: 0o700 });
+		for (const old of await readdir(folder)) {
+			if (!/^[0-9a-f-]{36}[.]md$/.test(old)) continue;
+			const file = join(folder, old);
+			if (Date.now() - ((await stat(file).catch(() => null))?.mtimeMs ?? Date.now()) > 86400000) await rm(file, { force: true });
+		}
+		const prompt = join(folder, crypto.randomUUID() + ".md");
+		await writeFile(prompt, instructions.trimEnd() + CHILD_RULES, { mode: 0o600 });
+		const { tasks } = await ask({ op: "task-start", pane, branch: options.branch, base: options.base ?? null, title: options.title ?? null, prompt });
+		console.log("子を始めました");
+		return showTask(tasks[0]);
+	}
+	if (name === "send") {
+		const [branch, ...message] = given;
+		if (!branch) fail("task send <branch>", 2);
+		await ask({ op: "task-send", pane, branch, text: await wordsOrInput(message) });
+		return console.log("送りました");
+	}
+	if (name === "list") {
+		const { tasks } = await ask({ op: "task-list", pane });
+		if (options.json) return console.log(JSON.stringify(tasks, null, 2));
+		if (tasks.length === 0) console.log("子はいません");
+		return tasks.forEach(showTask);
+	}
+	if (name !== "wait") fail("task start | wait | list | send | guide", 2);
+	for (;;) {
+		const { tasks, working } = await ask({ op: "task-take", pane });
+		if (tasks.length > 0) {
+			tasks.forEach(showTask);
+			return console.log(working > 0 ? "まだ働いている子が " + working + " つあります。続けて待つには、もう一度 verterm task wait を実行してください" : "働いている子はもういません");
+		}
+		if (working === 0) return console.log("働いている子はいません");
+		await Bun.sleep(2000);
+	}
+}
+if (command === "task") {
+	await runTask(rest[0], rest.slice(1));
+	process.exit(0);
+}
 let request;
 switch (command) {
 	case "list":
@@ -219,15 +303,7 @@ switch (command) {
 	default:
 		fail("unknown command " + JSON.stringify(command) + "\\n" + USAGE, 2);
 }
-let response;
-try {
-	response = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + key, "content-type": "application/json" }, body: JSON.stringify(request) });
-} catch (error) {
-	fail("verTerm did not answer (" + (error?.message ?? error) + ")");
-}
-const reply = await response.json().catch(() => ({ ok: false, error: "HTTP " + response.status }));
-if (!reply.ok) fail(reply.error);
-const result = reply.result ?? {};
+const result = await ask(request);
 if (command === "list" && !options.json) {
 	for (const workspace of result.workspaces ?? []) {
 		console.log((workspace.current ? "* " : "  ") + workspace.name + "  " + workspace.path);

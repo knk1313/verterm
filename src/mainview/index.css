@@ -272,6 +272,9 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 /* The close button takes the place of the state while the pointer or the keyboard is on the row, as on the workspace tabs. */
 .group-row { position: relative; box-sizing: border-box; flex: none; height: var(--group-row); padding: var(--space-3) 10px; border-radius: var(--radius-lg); cursor: pointer; color: var(--text-muted); overflow: hidden; transition: background 0.12s; }
 .group-row:hover { background: var(--hover); }
+/* A child agent, under its parent (tasks.ts). */
+.group-row.child { margin-left: 16px; }
+.group-row.child .group-row-state:not(:empty) { width: 68px; }
 /* Shown while the pointer or the keyboard is on the row; hidden by opacity so a redraw can give the keyboard back to it. */
 .group-row-close { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; opacity: 0; pointer-events: none; }
 .group-row:hover .group-row-close, .group-row:focus-within .group-row-close { opacity: 1; pointer-events: auto; }
@@ -877,7 +880,7 @@ body:has(> #statusbar:not([hidden])) > .toasts { bottom: 34px; }
 .clean-row { flex: none; display: flex; align-items: center; gap: var(--space-3); height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-sm); font-size: var(--font-sm); }
 .clean-row:hover { background: var(--hover); }
 .clean-row > input { flex: none; margin: 0; accent-color: var(--accent); }
-.clean-row:has(> input:disabled) { opacity: 0.5; }
+.clean-row:has(> input:disabled) > :is(input, .clean-branch) { opacity: 0.5; }
 .clean-branch { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 .clean-state { flex: none; color: var(--text-muted); }
 /* It cannot be undone: not the accent of the buttons that make something. */

@@ -3,6 +3,7 @@
 
 import { KEYS, MAX_STATUSES, type ControlReply, type ControlRequest, type ControlResult } from "../shared/control";
 import { api } from "./api";
+import type { TaskHost } from "./tasks";
 import type { TerminalTab } from "./terminal";
 import { afterComposition } from "./terminal-input";
 import type { Workspace, WorkspaceManager } from "./workspaces";
@@ -30,7 +31,7 @@ async function ready(view: TerminalTab) {
 }
 
 /** Answer the `verterm` command's requests for as long as the page is open. */
-export function serveControl(workspaces: WorkspaceManager) {
+export function serveControl(workspaces: WorkspaceManager, host: () => TaskHost) {
 	const loop = async () => {
 		for (;;) {
 			let next: Awaited<ReturnType<typeof api.controlNext>>;
@@ -43,7 +44,7 @@ export function serveControl(workspaces: WorkspaceManager) {
 			if (!next) continue;
 			// Not awaited: one request waiting for its terminal does not hold up the others.
 			const { id, request } = next;
-			void carryOut(workspaces, request)
+			void carryOut(workspaces, request, host())
 				.then(
 					(result): ControlReply => ({ ok: true, result }),
 					(error): ControlReply => ({ ok: false, error: error instanceof Error ? error.message : String(error) }),
@@ -65,7 +66,7 @@ function findPane(workspaces: WorkspaceManager, id: string | null): { workspace:
 	throw new Error(`no pane ${id} (verterm list shows them)`);
 }
 
-export async function carryOut(workspaces: WorkspaceManager, request: ControlRequest): Promise<ControlResult> {
+export async function carryOut(workspaces: WorkspaceManager, request: ControlRequest, host: TaskHost): Promise<ControlResult> {
 	switch (request.op) {
 		case "list":
 			return {
@@ -128,5 +129,19 @@ export async function carryOut(workspaces: WorkspaceManager, request: ControlReq
 			workspaces.setStatus(workspace, request.key, null);
 			return {};
 		}
+		case "task-start": {
+			// Without its reports nobody could tell when the child is done.
+			if (!(await api.agentHooks()).claude) throw new Error("Claude Code's state is not registered: the user has to press 登録する in verTerm's settings (エージェント)");
+			await new Promise<void>((resolve) => afterComposition(resolve));
+			const { workspace, view } = findPane(workspaces, request.pane);
+			return { tasks: [await workspaces.tasks.start(workspace, view, host, request)] };
+		}
+		case "task-list":
+			return { tasks: await workspaces.tasks.listWithReplies(findPane(workspaces, request.pane).view.scrollbackId) };
+		case "task-take":
+			return await workspaces.tasks.take(findPane(workspaces, request.pane).view.scrollbackId);
+		case "task-send":
+			await workspaces.tasks.send(findPane(workspaces, request.pane).view.scrollbackId, request.branch, request.text);
+			return {};
 	}
 }

@@ -107,6 +107,7 @@ interface Renaming {
  */
 function groupRow(workspace: Workspace, group: Group, index: number, manager: WorkspaceManager, hooks: SidebarHooks, jumpHint: string, renaming: Renaming | null) {
 	const active = workspace.group === group;
+	const child = manager.tasks.isChild(workspace, group);
 	const activity = manager.activity(group);
 	const terminals = manager.groupTerminals(group);
 	const unread = manager.notifications.latestUnreadIn(new Set(group.layout.views()));
@@ -149,7 +150,7 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 	const detail = reported?.detail ?? (unread ? unread.body || unread.title : null);
 	const detailKind = reported?.detail ? (reported.asking ? ".asking" : "") : unread ? ".notice" : "";
 	const row = h(
-		`div.group-row${active ? ".active" : ""}`,
+		`div.group-row${active ? ".active" : ""}${child ? ".child" : ""}`,
 		{
 			tabindex: "0",
 			"aria-current": active ? "true" : undefined,
@@ -162,8 +163,9 @@ function groupRow(workspace: Workspace, group: Group, index: number, manager: Wo
 			null,
 			unread ? h("span.group-row-dot", { title: "通知あり", role: "img", "aria-label": "通知あり" }) : null,
 			nameBox,
-			// A narrow list keeps the state and leaves the program to the terminal (index.css).
-			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [h("span.group-row-program", null, `${running} · `), h("span.group-row-status", null, state)] : [])),
+			// A narrow list keeps the state and leaves the program to the terminal (index.css). So does a child's row:
+			// its agent is always Claude, and its name needs the room.
+			badge("", tone, "group-row-state", running ? { title: `${running} · ${state}` } : null, ...(running ? [child ? "" : h("span.group-row-program", null, `${running} · `), h("span.group-row-status", null, state)] : [])),
 		),
 		h(
 			"div.group-row-line",

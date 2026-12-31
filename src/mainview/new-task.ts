@@ -90,7 +90,7 @@ export const posixShell = (host: { platform: string; shell: string }) => host.pl
 
 /** The preparing command last used for a repository. Kept here, not in the repository: only the person's own words are typed. */
 const setupKey = (main: string) => `verterm.taskSetup:${main}`;
-function savedSetup(main: string): string {
+export function savedSetup(main: string): string {
 	try {
 		return localStorage.getItem(setupKey(main)) ?? "";
 	} catch {

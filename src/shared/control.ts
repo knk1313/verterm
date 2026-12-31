@@ -37,7 +37,28 @@ export type ControlRequest =
 	| { op: "send-key"; pane: string | null; key: string }
 	| { op: "notify"; pane: string | null; title: string; body: string }
 	| { op: "status-set"; pane: string | null; key: string; text: string }
-	| { op: "status-clear"; pane: string | null; key: string };
+	| { op: "status-clear"; pane: string | null; key: string }
+	// Child agents (src/mainview/tasks.ts); the pane is the parent's. `prompt`: the file with the instructions.
+	| { op: "task-start"; pane: string | null; branch: string; base: string | null; title: string | null; prompt: string }
+	| { op: "task-list"; pane: string | null }
+	| { op: "task-take"; pane: string | null }
+	| { op: "task-send"; pane: string | null; branch: string; text: string };
+
+/** Where a child agent is: "waiting" for the user's answer, "failed" before its agent started, "ended" when the agent quit. */
+export type TaskPhase = "starting" | "running" | "waiting" | "done" | "failed" | "ended" | "closed";
+
+export interface ControlTask {
+	branch: string;
+	title: string;
+	/** The branch it was started from. */
+	base: string;
+	folder: string;
+	phase: TaskPhase;
+	/** What it asks, or the end of its screen when it failed. */
+	detail: string | null;
+	/** What its agent said last, once it is done. */
+	reply: string | null;
+}
 
 export interface ControlPane {
 	id: string;
@@ -58,7 +79,7 @@ export interface ControlWorkspace {
 	status: Record<string, string>;
 }
 
-export type ControlResult = { workspaces: ControlWorkspace[] } | { pane: string } | Record<string, never>;
+export type ControlResult = { workspaces: ControlWorkspace[] } | { pane: string } | { tasks: ControlTask[]; working?: number } | Record<string, never>;
 
 export type ControlReply = { ok: true; result: ControlResult } | { ok: false; error: string };
 
@@ -124,6 +145,25 @@ export function parseControlRequest(body: unknown): ControlRequest | string {
 			const line = text(input.text, MAX_STATUS_TEXT, true);
 			if (line === null || line === "") return `status text: one line without control characters, 1 to ${MAX_STATUS_TEXT} characters`;
 			return { op: "status-set", pane, key: input.key, text: line };
+		}
+		case "task-list":
+			return { op: "task-list", pane };
+		case "task-take":
+			return { op: "task-take", pane };
+		case "task-start":
+		case "task-send": {
+			const branch = text(input.branch, MAX_STATUS_TEXT, true);
+			if (!branch) return `branch: one line without control characters, 1 to ${MAX_STATUS_TEXT} characters`;
+			if (input.op === "task-send") {
+				const message = text(input.text, MAX_SEND_TEXT, false);
+				return message?.trim() ? { op: "task-send", pane, branch, text: message } : `text must be 1 to ${MAX_SEND_TEXT} characters`;
+			}
+			const base = text(input.base ?? "", MAX_STATUS_TEXT, true);
+			const title = text(input.title ?? "", MAX_STATUS_TEXT, true);
+			const prompt = text(input.prompt, MAX_NOTICE_TEXT, true);
+			if (base === null || title === null) return `base and title: one line without control characters, up to ${MAX_STATUS_TEXT} characters`;
+			if (!prompt) return "bad prompt file";
+			return { op: "task-start", pane, branch, base: base || null, title: title.trim() || null, prompt };
 		}
 		default:
 			return "unknown op";
