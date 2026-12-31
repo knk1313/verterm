@@ -155,7 +155,7 @@ export class TaskBook {
 	/** Open a child of the agent in `parent`. `prompt` is the file with its instructions; `agent` stands in for Claude Code in the smoke test. */
 	async start(workspace: Workspace, parent: TerminalTab, host: TaskHost, asked: { branch: string; base: string | null; title: string | null; prompt: string }, agent = "claude"): Promise<ControlTask> {
 		if (!posixShell(host)) throw new Error("this shell is not supported (bash, zsh, fish and the like)");
-		if (this.tasks.some((task) => task.terminal === parent)) throw new Error("a child agent cannot have children of its own");
+		if (this.tasks.some((task) => task.group === this.manager.groupOf(workspace, parent))) throw new Error("a child agent cannot have children of its own");
 		const { branch } = asked;
 		const wrong = branchNameError(branch);
 		if (wrong) throw new Error(`--branch: ${wrong}`);
