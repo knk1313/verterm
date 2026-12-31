@@ -24,6 +24,7 @@ import type {
 import { Conversations, readConversation, readConversationImage } from "./agent-conversation";
 import { applyFsOperation, forgetListing, fsErrorMessage, type FsHost, listFiles, readFsOperation, searchFiles, SearchTooSlow, writeFile } from "./files";
 import { gitCommitDiff, gitCommitFiles, gitDiff, gitIssues, gitLog, gitStatus, gitWorktreeInfo, gitWorktreeList, pullRequest } from "./git";
+import { installWorktreeCopy } from "./worktree-copy";
 import { defaultShell, expectedBackend } from "./pty";
 import { folderLayoutStore } from "./folder-layout";
 import { keepAwake } from "./keep-awake";
@@ -386,7 +387,11 @@ export function startServer(options: ServerOptions) {
 
 			case "/api/git/worktrees": {
 				const root = roots.path(rootId);
-				return root ? json({ info: await gitWorktreeInfo(root) }) : fail(404, "unknown root");
+				if (!root) return fail(404, "unknown root");
+				const info = await gitWorktreeInfo(root);
+				// The command typed next calls the script: put it back if it is gone since the launch.
+				if (info?.include) await installWorktreeCopy();
+				return json({ info });
 			}
 
 			case "/api/git/worktree-list": {

@@ -39,6 +39,9 @@ export function branchNameError(name: string): string | null {
 	return null;
 }
 
+/** Why `setup` would swallow or break the rest of the line it is typed in, or null. */
+export const setupError = (setup: string): string | null => (/[;&|\\]\s*$|(^|\s)#/.test(setup) ? "準備のコマンドの末尾の ; & | \\ と、# は使えません" : null);
+
 /** Where a task's worktree goes: beside the repository's main folder. */
 export const taskFolder = (main: string, branch: string): string => `${main}-worktrees/${branch.replaceAll("/", "-")}`;
 
@@ -47,7 +50,7 @@ export function taskCommand(task: { main: string; branch: string; base: string; 
 	const dir = shellQuote(taskFolder(main, branch));
 	const add = exists ? `${dir} ${shellQuote(branch)}` : `-b ${shellQuote(branch)} ${dir} ${shellQuote(base)}`;
 	let command = `git -C ${shellQuote(main)} worktree add ${add} && cd ${dir}`;
-	// Written by src/bun/worktree-copy.ts. It never fails: the task goes on without the files.
+	// Written by src/bun/worktree-copy.ts. A file it cannot copy does not stop the task.
 	if (task.include) command += ` && ~/.verterm/worktree-copy.sh ${shellQuote(main)}`;
 	const setup = task.setup?.replace(/[\x00-\x20\x7f-\x9f]+/g, " ").trim();
 	if (setup) command += ` && ${setup}`;
@@ -169,10 +172,11 @@ function showDialog(
 		const name = branch.value;
 		const error = branchNameError(name);
 		const exists = info.branches.includes(name);
-		submit.disabled = !!error;
+		const setupProblem = setupError(setup.value);
+		submit.disabled = !!error || !!setupProblem;
 		base.disabled = exists;
 		prompt.disabled = agent.value === "none";
-		const note = name && error ? error : exists ? "既にあるブランチを使います" : "";
+		const note = name && error ? error : setupProblem ? setupProblem : exists ? "既にあるブランチを使います" : "";
 		if (problem.textContent !== note) problem.textContent = problem.title = note;
 		folder.textContent = name && !error ? shortenHome(taskFolder(info.main, name), home) : "";
 		folder.title = folder.textContent;
@@ -218,7 +222,7 @@ function showDialog(
 			null,
 			field("ブランチ名", branch),
 			h("div.task-pair", null, field("元にするブランチ", base), field("エージェント", agent)),
-			field("準備のコマンド（任意）", setup),
+			field("準備のコマンド（任意。そのまま保存されるので、トークンは書かない）", setup),
 			field("最初の指示（任意）", prompt),
 			h("div.task-field.issues", null, h("span.task-label", null, "Issue から始める"), filter, list),
 		),
@@ -236,7 +240,7 @@ function showDialog(
 	};
 	const run = () => {
 		const name = branch.value;
-		if (branchNameError(name)) return;
+		if (branchNameError(name) || setupError(setup.value)) return;
 		lastAgent = agent.value as TaskAgent;
 		saveSetup(info.main, setup.value.trim());
 		const command = taskCommand({ main: info.main, branch: name, base: base.value || "HEAD", exists: info.branches.includes(name), agent: lastAgent, prompt: prompt.value, include: info.include, setup: setup.value });
@@ -261,7 +265,7 @@ function showDialog(
 		}
 	};
 
-	for (const control of [branch, base, agent]) control.addEventListener("input", update);
+	for (const control of [branch, base, agent, setup]) control.addEventListener("input", update);
 	agent.addEventListener("change", update);
 	filter.addEventListener("input", drawIssues);
 	backdrop.addEventListener("mousedown", (down) => {

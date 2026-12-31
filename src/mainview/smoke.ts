@@ -17,7 +17,7 @@ import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
 import { shellQuote } from "../shared/shell-quote";
 import { cleanCommand, keepReason, stateText } from "./clean-worktrees";
-import { branchNameError, taskCommand } from "./new-task";
+import { branchNameError, setupError, taskCommand } from "./new-task";
 import { type Columns, columnMin, columnWidth } from "./columns";
 import { parseTexLog, splitCommand, texRootComment } from "../shared/tex";
 import { contextMenu, overlayClosed, overlayOpened, toast, toastDuration } from "./overlay";
@@ -6273,6 +6273,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(typed === wanted, `the command is ${typed}`);
 		const prepared = taskCommand({ main: "/r", branch: "a", base: "main", exists: false, agent: "claude", prompt: "", include: true, setup: " npm install\n" });
 		expect(prepared.endsWith("&& cd '/r-worktrees/a' && ~/.verterm/worktree-copy.sh '/r' && npm install && claude"), `the command with preparation is ${prepared}`);
+		const badSetups = ["npm ci;", "npm run dev &", "npm ci # note", "# note"].filter((setup) => !setupError(setup));
+		expect(badSetups.length === 0 && !setupError("cd a && npm ci; echo a#b"), `preparing commands judged wrongly: ${JSON.stringify(badSetups)}`);
 		const tree = { path: "/r-worktrees/a", branch: "a", locked: false, changes: 0, ahead: 0, mergedPr: null };
 		expect(keepReason(tree, false) === null && keepReason({ ...tree, ahead: 2 }, false) === null, "a clean worktree on a branch cannot be chosen");
 		const kept = [keepReason(tree, true), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keepReason({ ...tree, ...change }, false))];
