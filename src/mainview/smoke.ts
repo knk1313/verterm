@@ -6401,6 +6401,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const terminal = workspaces.primaryTerminal(workspace.groups[1]!)!;
 			const row = await until("the child's row under its parent's", () => (rowOf(terminal)?.classList.contains("child") ? rowOf(terminal) : null));
 			expect(row!.previousElementSibling === rowOf(parent) && row!.textContent!.includes("子の作業"), "the child's row is not under its parent's, by its title");
+			const state = await until("the child's state", () => rowOf(terminal)?.querySelector(".group-row-state")?.textContent);
+			expect(/^(実行中|完了|入力待ち|待機中)$/.test(state!), `the child's row says "${state}", not the state alone`);
 			const refused = async (what: string, run: () => Promise<unknown>) => expect(await run().then(() => false, () => true), `${what} was not refused`);
 			await refused("a second child on the same branch", () => workspaces.tasks.start(workspace!, parent, host, ask, agent));
 			await refused("a child of a child", () => workspaces.tasks.start(workspace!, terminal, host, { ...ask, branch: "smoke/other" }, agent));

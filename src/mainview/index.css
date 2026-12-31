@@ -274,6 +274,7 @@ body.mac #workspace-bar { height: 42px; padding-left: 80px; }
 .group-row:hover { background: var(--hover); }
 /* A child agent, under its parent (tasks.ts). */
 .group-row.child { margin-left: 16px; }
+.group-row.child .group-row-state:not(:empty) { width: 68px; }
 /* Shown while the pointer or the keyboard is on the row; hidden by opacity so a redraw can give the keyboard back to it. */
 .group-row-close { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; opacity: 0; pointer-events: none; }
 .group-row:hover .group-row-close, .group-row:focus-within .group-row-close { opacity: 1; pointer-events: auto; }
