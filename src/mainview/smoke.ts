@@ -6273,8 +6273,8 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(typed === wanted, `the command is ${typed}`);
 		const prepared = taskCommand({ main: "/r", branch: "a", base: "main", exists: false, agent: "claude", prompt: "", include: true, setup: " npm install\n" });
 		expect(prepared.endsWith("&& cd '/r-worktrees/a' && ~/.verterm/worktree-copy.sh '/r' && npm install && claude"), `the command with preparation is ${prepared}`);
-		const badSetups = ["npm ci;", "npm run dev &", "npm ci # note", "# note"].filter((setup) => !setupError(setup));
-		expect(badSetups.length === 0 && !setupError("cd a && npm ci; echo a#b"), `preparing commands judged wrongly: ${JSON.stringify(badSetups)}`);
+		const badSetups = ["npm ci;", "npm ci; npm run build", "a || b", "a & b", "npm run dev &", "a &&", "npm ci # note", "# note"].filter((setup) => !setupError(setup));
+		expect(badSetups.length === 0 && !setupError("cd a && npm ci 2>&1 | tee a#b && npm run build"), `preparing commands judged wrongly: ${JSON.stringify(badSetups)}`);
 		const tree = { path: "/r-worktrees/a", branch: "a", locked: false, changes: 0, ahead: 0, mergedPr: null };
 		expect(keepReason(tree, false) === null && keepReason({ ...tree, ahead: 2 }, false) === null, "a clean worktree on a branch cannot be chosen");
 		const kept = [keepReason(tree, true), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keepReason({ ...tree, ...change }, false))];
@@ -6342,7 +6342,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			expect(busy.querySelector<HTMLInputElement>(".clean-row input")!.disabled, "a worktree a terminal is in can be chosen");
 			busy.querySelector<HTMLButtonElement>(".task-cancel")!.click();
 			shell.send(`cd ${shellQuote(root.path)}\r`);
-			await until("the terminal left the worktree", () => shell.status?.cwdPath === root.path, 30_000);
+			await until("the terminal and the workspace left the worktree", () => shell.status?.cwdPath === root.path && workspace!.root.path === root.path, 30_000);
 			const cleaningDialog = await openCleaning();
 			await shot("clean-worktrees");
 			const box = cleaningDialog.querySelector<HTMLInputElement>(".clean-row input")!;

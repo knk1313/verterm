@@ -39,8 +39,13 @@ export function branchNameError(name: string): string | null {
 	return null;
 }
 
-/** Why `setup` would swallow or break the rest of the line it is typed in, or null. */
-export const setupError = (setup: string): string | null => (/[;&|\\]\s*$|(^|\s)#/.test(setup) ? "準備のコマンドの末尾の ; & | \\ と、# は使えません" : null);
+/**
+ * Why `setup` cannot stand between the "&&"s of the line, or null. After a ";", "||" or "&" the rest would
+ * run (the agent too, in the folder it started from) even if `git worktree add` failed; a "#" would hide it.
+ * Parentheses around it are no way out: in fish they mean something else. "2>&1" and "&>" are fine.
+ */
+export const setupError = (setup: string): string | null =>
+	/;|\|\||(^|[^&>])&(?![&>])|[&|\\]\s*$|(^|\s)#/.test(setup) ? "準備のコマンドは && でつないでください（; || & # は不可）" : null;
 
 /** Where a task's worktree goes: beside the repository's main folder. */
 export const taskFolder = (main: string, branch: string): string => `${main}-worktrees/${branch.replaceAll("/", "-")}`;

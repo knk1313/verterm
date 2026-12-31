@@ -14,7 +14,7 @@ import type { WorkspaceManager } from "./workspaces";
 
 /** Why a worktree cannot be chosen, or null. */
 export function keepReason(tree: GitWorktree, inUse: boolean): string | null {
-	if (inUse) return "ターミナルで使用中";
+	if (inUse) return "使用中";
 	if (tree.locked) return "ロック中";
 	if (tree.changes === null || tree.ahead === null) return "状態を読めません";
 	if (tree.changes > 0) return `未コミット ${tree.changes} 件`;
@@ -58,12 +58,10 @@ export async function cleanWorktrees(manager: WorkspaceManager, host: { platform
 			toast("片付ける作業ツリーはありません");
 			return;
 		}
+		// A terminal is in it, or a workspace shows it (its terminals may all be closed).
 		const inUse = (path: string) =>
 			manager.list.some((each) =>
-				manager.terminals(each).some((terminal) => {
-					const cwd = terminal.status?.cwdPath;
-					return cwd === path || !!cwd?.startsWith(`${path}/`);
-				}),
+				[each.root.path, ...manager.terminals(each).map((terminal) => terminal.status?.cwdPath)].some((at) => at === path || !!at?.startsWith(`${path}/`)),
 			);
 		showDialog(list.main, list.trees, host.home, inUse, (command) => {
 			if (!manager.list.includes(workspace)) return;
@@ -129,7 +127,7 @@ function showDialog(main: string, trees: GitWorktree[], home: string, inUse: (pa
 		const going = trees.filter((tree) => chosen.has(tree));
 		const busy = going.find((tree) => inUse(tree.path));
 		if (busy) {
-			toast(`${busy.branch ?? busy.path} はターミナルで使用中です`);
+			toast(`${busy.branch ?? busy.path} は使用中です`);
 			return;
 		}
 		if (going.length === 0) return;
