@@ -1,6 +1,7 @@
 // Read-only git integration: status, diffs, and the branch's pull request.
 // Uses the user's `git` (and `gh` for pull requests); both are optional.
 
+import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type GitCommit, type GitCommitFile, type GitFileStatus, type GitHistory, type GitIssue, type GitStatus, type GitWorktree, type GitWorktreeInfo, parseGitRefs, type PullRequest } from "../shared/config";
@@ -339,8 +340,9 @@ export async function gitWorktreeList(root: string): Promise<{ main: string; tre
 		blocks.slice(1).map(async (block): Promise<GitWorktree> => {
 			const path = value(block, "worktree")!;
 			const head = value(block, "HEAD");
+			const missing = !existsSync(path);
 			const [status, commits] = await Promise.all([
-				runGit(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", NO_SUBMODULE_FILES]),
+				missing ? { ok: true, stdout: "" } : runGit(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", NO_SUBMODULE_FILES]),
 				base && head ? runGit(main, ["rev-list", "--count", `${base}..${head}`]) : null,
 			]);
 			const mergedPr = (head && merged.get(head)) || null;
@@ -348,6 +350,7 @@ export async function gitWorktreeList(root: string): Promise<{ main: string; tre
 				path,
 				branch: value(block, "branch")?.replace(/^refs\/heads\//, "") ?? null,
 				locked: /^locked\b/m.test(block),
+				missing,
 				changes: status.ok ? status.stdout.split("\0").filter(Boolean).length : null,
 				ahead: mergedPr !== null ? 0 : commits?.ok ? Number(commits.stdout) : null,
 				mergedPr,
