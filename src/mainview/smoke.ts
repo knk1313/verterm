@@ -6366,7 +6366,11 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			const gone = await until("a worktree without its folder", async () => (await workspace!.files.gitWorktreeList()).list?.trees.find((each) => each.missing && !each.locked), 30_000);
 			expect(keepReason(gone, false, [gone]) === null, "a worktree whose folder is gone cannot be chosen");
 			shell.send(`${cleanCommand(root.path, [gone])}\r`);
-			await until("no record of it left", async () => (await workspace!.files.gitWorktreeList()).list?.trees.length === 0, 30_000);
+			await until("no record of it left, nor its branch", async () => {
+				const { info } = await workspace!.files.gitWorktrees();
+				const { list } = await workspace!.files.gitWorktreeList();
+				return list?.trees.length === 0 && !info?.branches.includes("smoke/gone");
+			}, 30_000);
 		} finally {
 			document.querySelector<HTMLButtonElement>(".task-cancel")?.click();
 			if (workspace) workspaces.close(workspace);
