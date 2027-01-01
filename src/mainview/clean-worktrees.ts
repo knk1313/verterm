@@ -11,6 +11,7 @@ import { composing } from "./ime";
 import { posixShell, typeAtPrompt } from "./new-task";
 import { closeOverlays, focusOwner, giveBack, keepFocusIn, overlayClosed, overlayOpened, toast } from "./overlay";
 import { baseName } from "./paths";
+import type { TerminalTab } from "./terminal";
 import type { WorkspaceManager } from "./workspaces";
 
 /** What the list says of a worktree: a word or two in the row, the whole of it in the tooltip. */
@@ -19,12 +20,15 @@ export interface TreeState {
 	detail: string;
 }
 
-/** Why a worktree cannot be chosen, or null. */
-export function keepReason(tree: GitWorktree, inUse: boolean): TreeState | null {
+/** Why a worktree cannot be chosen, or null. `trees`: all of them. */
+export function keepReason(tree: GitWorktree, inUse: boolean, trees: GitWorktree[]): TreeState | null {
 	if (inUse) return { label: "使用中", detail: "ターミナルかワークスペースで開いています" };
 	if (tree.locked) return { label: "ロック中", detail: "git worktree lock でロックされています" };
 	if (tree.changes === null || tree.ahead === null) return { label: "不明", detail: "状態を読めません" };
 	if (tree.changes > 0) return { label: "未コミット", detail: `コミットしていない変更が ${tree.changes} 件あります` };
+	// One made inside it, in an ignored folder: git would remove it along, with what is not committed there.
+	const inner = trees.find((each) => !each.missing && each.path.startsWith(`${tree.path}/`));
+	if (inner) return { label: "入れ子", detail: `別の作業ツリー ${inner.branch ?? baseName(inner.path)} が中にあります` };
 	// Without a branch, nothing would point at its commits any more.
 	if (!tree.branch && tree.ahead > 0) return { label: "ブランチなし", detail: `どのブランチにもないコミットが ${tree.ahead} 件あります` };
 	return null;
@@ -32,6 +36,7 @@ export function keepReason(tree: GitWorktree, inUse: boolean): TreeState | null 
 
 /** What is said of a worktree that can go. */
 export function treeState(tree: GitWorktree): TreeState {
+	if (tree.missing) return { label: "フォルダーなし", detail: `フォルダーは、もうありません${tree.ahead ? `。マージしていないコミットが ${tree.ahead} 件あります` : ""}` };
 	if (tree.mergedPr !== null) return { label: "マージ済み", detail: `PR #${tree.mergedPr} でマージ済み` };
 	return tree.ahead ? { label: "未マージ", detail: `マージしていないコミットが ${tree.ahead} 件あります` } : { label: "変更なし", detail: "マージしていないコミットはありません" };
 }
@@ -41,6 +46,12 @@ export function cleanCommand(main: string, trees: Pick<GitWorktree, "path" | "br
 	const git = `git -C ${shellQuote(main)}`;
 	const each = trees.map(({ path, branch }) => `${git} worktree remove ${shellQuote(path)}${branch ? ` && ${git} branch -d ${shellQuote(branch)}` : ""}`);
 	return each.join("; ");
+}
+
+/** Where a terminal is, or, before its shell is started, where it will be. */
+export function folderOf(terminal: Pick<TerminalTab, "state">): string | null {
+	const saved = terminal.state?.();
+	return saved?.kind === "terminal" ? saved.cwd : null;
 }
 
 let closeDialog: (() => void) | null = null;
@@ -67,10 +78,10 @@ export async function cleanWorktrees(manager: WorkspaceManager, host: { platform
 			toast("片付ける作業ツリーはありません");
 			return;
 		}
-		// A terminal is in it, or a workspace shows it (its terminals may all be closed).
+		// A terminal is in it (or will be: a restored tab not shown yet has no shell), or a workspace shows it (its terminals may all be closed).
 		const inUse = (path: string) =>
 			manager.list.some((each) =>
-				[each.root.path, ...manager.terminals(each).map((terminal) => terminal.status?.cwdPath)].some((at) => at === path || !!at?.startsWith(`${path}/`)),
+				[each.root.path, ...manager.terminals(each).map(folderOf)].some((at) => at === path || !!at?.startsWith(`${path}/`)),
 			);
 		showDialog(list.main, list.trees, host.home, inUse, (command) => {
 			if (!manager.list.includes(workspace)) return;
@@ -99,7 +110,7 @@ function showDialog(main: string, trees: GitWorktree[], home: string, inUse: (pa
 		count.textContent = `${chosen.size} 件を選択`;
 	};
 	// What can go first; what has to stay is below, dimmed.
-	const states = trees.map((tree) => ({ tree, kept: keepReason(tree, inUse(tree.path)) }));
+	const states = trees.map((tree) => ({ tree, kept: keepReason(tree, inUse(tree.path), trees) }));
 	const rows = [...states.filter(({ kept }) => !kept), ...states.filter(({ kept }) => kept)].map(({ tree, kept }) => {
 		const box = h("input", { type: "checkbox", disabled: kept !== null });
 		box.addEventListener("change", () => {

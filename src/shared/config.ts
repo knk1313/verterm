@@ -174,6 +174,8 @@ export interface GitWorktree {
 	/** null when detached. */
 	branch: string | null;
 	locked: boolean;
+	/** Its folder is gone (deleted by hand): only git's record of it, and its branch, are left. */
+	missing: boolean;
 	/** Files changed or untracked; null if git could not tell. */
 	changes: number | null;
 	/** Commits the default branch does not have (0 once a pull request with them was merged); null if git could not tell. */

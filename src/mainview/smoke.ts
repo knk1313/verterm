@@ -9,14 +9,14 @@ import { parseConversation, readEntries } from "../shared/conversation";
 import { readBeat } from "../shared/watchdog";
 import { MAX_SEND_TEXT, parseControlRequest } from "../shared/control";
 import { parseLsof, unescapeLsof } from "../shared/lsof-name";
-import { configOverrides, sameJson, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type FsOperation, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
+import { configOverrides, sameJson, MAX_SCROLLBACK_LINES, parseGitRefs, withoutResume, type ClientBootstrap, type FolderLayoutSpec, type FsOperation, type GitWorktree, type LayoutState, type SmokeReport, type TabState } from "../shared/config";
 import { contrast, hexChannels, onColor, readableOn } from "../shared/color";
 import { THEMES } from "../shared/themes";
 import { Ghostty, init, Terminal } from "ghostty-web";
 import { readRows } from "./terminal-search";
 import { api, ConflictError, smokeTerminals } from "./api";
 import { shellQuote } from "../shared/shell-quote";
-import { cleanCommand, keepReason, treeState } from "./clean-worktrees";
+import { cleanCommand, folderOf, keepReason, treeState } from "./clean-worktrees";
 import { branchNameError, setupError, taskCommand } from "./new-task";
 import { phaseOf } from "./tasks";
 import { type Columns, columnMin, columnWidth } from "./columns";
@@ -1697,6 +1697,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		try {
 			const [front, back] = workspaces.terminals(behind.workspace);
 			expect(front && back && back.status === null, "the terminal behind another has started");
+			expect(folderOf(back) === inDocs, `a terminal not started yet is said to be in ${folderOf(back)}`); // what keeps its worktree from being cleaned up
 			expect(front.title === boot.root.display && back.title === `${boot.root.display}${separator}docs`, `restored terminals are named ${JSON.stringify([front.title, back.title])}`);
 			const named = back.title;
 			behind.workspace.layout.revealView(back);
@@ -6276,9 +6277,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 		expect(prepared.endsWith("&& cd '/r-worktrees/a' && ~/.verterm/worktree-copy.sh '/r' && npm install && claude"), `the command with preparation is ${prepared}`);
 		const badSetups = ["npm ci;", "npm ci; npm run build", "a || b", "a & b", "npm run dev &", "a &&", "npm ci # note", "# note"].filter((setup) => !setupError(setup));
 		expect(badSetups.length === 0 && !setupError("cd a && npm ci 2>&1 | tee a#b && npm run build"), `preparing commands judged wrongly: ${JSON.stringify(badSetups)}`);
-		const tree = { path: "/r-worktrees/a", branch: "a", locked: false, changes: 0, ahead: 0, mergedPr: null };
-		expect(keepReason(tree, false) === null && keepReason({ ...tree, ahead: 2 }, false) === null, "a clean worktree on a branch cannot be chosen");
-		const kept = [keepReason(tree, true), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keepReason({ ...tree, ...change }, false))];
+		const tree: GitWorktree = { path: "/r-worktrees/a", branch: "a", locked: false, missing: false, changes: 0, ahead: 0, mergedPr: null };
+		const beside = { ...tree, path: "/r-worktrees/a-b", branch: "a-b" };
+		const inside = { ...tree, path: "/r-worktrees/a/.claude/worktrees/b", branch: "b" };
+		const keep = (each: GitWorktree, used = false, others: GitWorktree[] = []) => keepReason(each, used, [each, beside, ...others]);
+		expect(keep(tree) === null && keep({ ...tree, ahead: 2 }) === null && keep(tree, false, [{ ...inside, missing: true }]) === null, "a clean worktree on a branch cannot be chosen");
+		const kept = [keep(tree, true), keep(tree, false, [inside]), ...[{ locked: true }, { changes: 1 }, { changes: null }, { ahead: null }, { branch: null, ahead: 1 }].map((change) => keep({ ...tree, ...change }))];
 		expect(kept.every(Boolean), `worktrees that must stay can be chosen: ${JSON.stringify(kept)}`);
 		expect(treeState({ ...tree, mergedPr: 7 }).detail.includes("#7"), "a merged pull request is not named");
 		const cleaning = cleanCommand("/r", [tree, { path: "/r b", branch: null }]);
@@ -6356,6 +6360,13 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 				const { list } = await workspace!.files.gitWorktreeList();
 				return list?.trees.length === 0 && !info?.branches.includes("smoke/task");
 			}, 30_000);
+
+			// Its folder deleted by hand: git still has it on record, and it can be cleaned up.
+			shell.send(`git worktree add -q -b smoke/gone ${shellQuote(made)} && rm -r ${shellQuote(made)}\r`);
+			const gone = await until("a worktree without its folder", async () => (await workspace!.files.gitWorktreeList()).list?.trees.find((each) => each.missing && !each.locked), 30_000);
+			expect(keepReason(gone, false, [gone]) === null, "a worktree whose folder is gone cannot be chosen");
+			shell.send(`${cleanCommand(root.path, [gone])}\r`);
+			await until("no record of it left", async () => (await workspace!.files.gitWorktreeList()).list?.trees.length === 0, 30_000);
 		} finally {
 			document.querySelector<HTMLButtonElement>(".task-cancel")?.click();
 			if (workspace) workspaces.close(workspace);
