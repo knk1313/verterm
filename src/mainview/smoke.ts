@@ -6386,6 +6386,7 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			await files.writeNew("agent.sh", new Blob([[
 				`printf '\\033[?2004h'`, report("running"), `printf '%s' "$2" > told.txt`, "sleep 1", report("done", "$VERTERM_SMOKE_TRANSCRIPTS/done.jsonl"),
 				"read -r idle", report("waiting", "$VERTERM_SMOKE_TRANSCRIPTS/done.jsonl"),
+				"read -r ask", report("waiting", "$VERTERM_SMOKE_TRANSCRIPTS/waiting.jsonl"), "read -r answer", report("done", "$VERTERM_SMOKE_TRANSCRIPTS/done.jsonl"),
 				"read -r message", report("running"), `printf '%s' "$message" > message.txt`, "sleep 1", report("waiting"), "sleep 60", "",
 			].join("\n")]));
 			const told = `- "1" $(echo no) 'x'\n\n日本語の2行目`;
@@ -6423,6 +6424,12 @@ export async function runSmoke({ boot, workspaces, sidebar, columns, first, term
 			terminal.send("\r");
 			await until("the child idle", () => terminal.status?.agentState?.state === "waiting" && terminal.status.agentState.asking === false, 30_000);
 			expect((await workspaces.tasks.take(parent.scrollbackId)).tasks.length === 0, "a child that is done was told again when it went idle");
+			// A question of its own, though it was done, is told, and so is being done after it.
+			terminal.send("\r");
+			await until("the child asking", () => terminal.status?.agentState?.asking, 30_000);
+			expect((await workspaces.tasks.take(parent.scrollbackId)).tasks[0]?.phase === "waiting", "a question from a child that was done is not told");
+			terminal.send("\r");
+			await until("the child told as done again", async () => (await workspaces.tasks.take(parent.scrollbackId)).tasks[0]?.phase === "done", 30_000);
 
 			parent.send("verterm task send smoke/child 'もう一度'; verterm task wait; echo ASKED_$((4+4))\r");
 			await until("the parent told of the question", () => parent.output().includes("ASKED_8"), 60_000);
