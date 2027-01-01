@@ -90,6 +90,8 @@ export class TaskBook {
 			if (!status) return;
 			task.reported ||= status.agentState !== null;
 			phase = phaseOf(status, task.reported);
+			// Done, then idle for a minute: "waiting" again, said to ask nothing only once its transcript is read. Not news.
+			if (phase === "waiting" && task.phase === "done" && !status.agentState!.asking) return;
 			if (phase === "done" && status.agentState!.since <= task.sentAt && Date.now() - task.sentAt < TAKEN_UP_MS) phase = "running";
 			if (phase === "starting") {
 				const quiet = status.agent ? "agent" : status.process ? null : "prompt";
